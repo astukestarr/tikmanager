@@ -3,7 +3,7 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
-## 4.10.0-beta.1 - 2026-11-29
+## 4.10.0 - 2026-11-29
 
 - **IPAM: DHCP pools on the block map.** A subnet's DHCP pool range is now drawn on the visual IP map - the addresses
   inside the pool are outlined so you can see at a glance which part of the subnet the DHCP server hands out, with a
