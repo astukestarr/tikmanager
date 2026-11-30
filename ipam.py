@@ -151,6 +151,11 @@ class Ipam:
             out["usage"] = round(100 * used / usable) if usable else 0
         if s.get("dhcp_size"):   # how full the DHCP pool is (separate from overall subnet usage)
             out["dhcp_usage"] = round(100 * (s.get("dhcp_used") or 0) / s["dhcp_size"])
+        if s.get("dhcp_ranges"):   # the pool's address range(s), for the block map and the edit form
+            try:
+                out["dhcp_ranges"] = json.loads(s["dhcp_ranges"]) or []
+            except (ValueError, TypeError):
+                out["dhcp_ranges"] = []
         if s.get("device_id"):   # the router this subnet was discovered on / is gatewayed by - so you can jump to it
             dev = self.db.one("SELECT name FROM devices WHERE id=?", (s["device_id"],))
             out["router"] = dev["name"] if dev else None
@@ -400,15 +405,37 @@ class Ipam:
                       name=str(b.get("name") or "")[:120], gateway=str(b.get("gateway") or "")[:64] or None,
                       is_pool=1 if b.get("is_pool") else 0, mark_full=1 if b.get("mark_full") else 0,
                       notes=str(b.get("notes") or "")[:2000], updated_at=now)
+        # Define a DHCP pool by hand (for a subnet with no router-synced pool). Blank clears it.
+        if "dhcp_start" in b or "dhcp_end" in b:
+            fields["dhcp_ranges"] = self._dhcp_range_json(b.get("dhcp_start"), b.get("dhcp_end"), netobj)
         if sid:
             cols = ", ".join(f"{k}=?" for k in fields)
             self.db.run(f"UPDATE ipam_subnets SET {cols} WHERE id=?", (*fields.values(), int(sid)))
             return int(sid)
         return self.db.run("INSERT INTO ipam_subnets (cidr, family, org_id, section_id, vlan_id, vrf_id, name, gateway, is_pool, "
-                           "mark_full, notes, source, first_seen, created_by, created_at, updated_at) "
-                           "VALUES (?,?,?,?,?,?,?,?,?,?,?,'manual',?,?,?,?)",
+                           "mark_full, notes, dhcp_ranges, source, first_seen, created_by, created_at, updated_at) "
+                           "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'manual',?,?,?,?)",
                            (cidr, netobj.version, org_id, section_id, fields["vlan_id"], fields["vrf_id"], fields["name"],
-                            fields["gateway"], fields["is_pool"], fields["mark_full"], fields["notes"], now, user, now, now))
+                            fields["gateway"], fields["is_pool"], fields["mark_full"], fields["notes"],
+                            fields.get("dhcp_ranges"), now, user, now, now))
+
+    @staticmethod
+    def _dhcp_range_json(start, end, netobj):
+        """Validate a hand-entered DHCP range and return it as JSON [["start","end"]], or None if blank."""
+        start, end = str(start or "").strip(), str(end or "").strip()
+        if not start and not end:
+            return None
+        if not start or not end:
+            raise IpamError("A DHCP range needs both a start and an end address.")
+        try:
+            a, b2 = ipaddress.ip_address(start), ipaddress.ip_address(end)
+        except ValueError:
+            raise IpamError("The DHCP start and end must be valid IP addresses.")
+        if a.version != netobj.version or a not in netobj or b2 not in netobj:
+            raise IpamError(f"The DHCP range must be inside {netobj}.")
+        if int(a) > int(b2):
+            a, b2 = b2, a
+        return json.dumps([[str(a), str(b2)]])
 
     def subnet_delete(self, sid):
         self.db.run("DELETE FROM ipam_subnets WHERE id=?", (int(sid),))
@@ -1096,20 +1123,21 @@ class Ipam:
 
     def _sync_dhcp(self, d, topo, sub_by_net, now):
         """Store each of this router's subnets' DHCP pool capacity / usage (cleared first, so a removed server/pool clears)."""
-        self.db.run("UPDATE ipam_subnets SET dhcp_size=NULL, dhcp_used=NULL, dhcp_pools=NULL WHERE device_id=?", (d["id"],))
-        per_subnet = {}   # subnet_id -> {size, used, pools}  (a subnet may host more than one DHCP server)
+        self.db.run("UPDATE ipam_subnets SET dhcp_size=NULL, dhcp_used=NULL, dhcp_pools=NULL, dhcp_ranges=NULL WHERE device_id=?", (d["id"],))
+        per_subnet = {}   # subnet_id -> {size, used, pools, ranges}  (a subnet may host more than one DHCP server)
         for srv in self._dhcp_pool_stats(topo).values():
             first = srv["ranges"][0][0]
             match = next(((sid, no) for (sid, no) in sub_by_net.values() if ipaddress.ip_address(first) in no), None)
             if not match:
                 continue
-            agg = per_subnet.setdefault(match[0], {"size": 0, "used": 0, "pools": []})
+            agg = per_subnet.setdefault(match[0], {"size": 0, "used": 0, "pools": [], "ranges": []})
             agg["size"] += srv["size"]
             agg["used"] += srv["used"]
             agg["pools"] += srv["pools"]
+            agg["ranges"] += [[str(ipaddress.ip_address(lo)), str(ipaddress.ip_address(hi))] for lo, hi in srv["ranges"]]
         for sid, agg in per_subnet.items():
-            self.db.run("UPDATE ipam_subnets SET dhcp_size=?, dhcp_used=?, dhcp_pools=?, updated_at=? WHERE id=?",
-                        (agg["size"], agg["used"], ",".join(dict.fromkeys(agg["pools"])), now, sid))
+            self.db.run("UPDATE ipam_subnets SET dhcp_size=?, dhcp_used=?, dhcp_pools=?, dhcp_ranges=?, updated_at=? WHERE id=?",
+                        (agg["size"], agg["used"], ",".join(dict.fromkeys(agg["pools"])), json.dumps(agg["ranges"]) if agg["ranges"] else None, now, sid))
 
     # --- ingest from a network collector (collectors.py: an on-site agent scans the LAN and reports) --------------
     def ingest(self, org_id, payload, user="collector"):

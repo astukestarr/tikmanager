@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.10.0-beta.1 - 2026-11-29
+
+- **IPAM: DHCP pools on the block map.** A subnet's DHCP pool range is now drawn on the visual IP map - the addresses
+  inside the pool are outlined so you can see at a glance which part of the subnet the DHCP server hands out, with a
+  **DHCP pool** entry added to the map legend. Router-synced pools fill this in automatically on the next sync.
+- **IPAM: define a DHCP pool by hand.** The subnet edit dialog now has **DHCP pool start / end** fields, so you can
+  record the pool range on a subnet that wasn't imported from a router (or correct one) and have it show on the map.
+  Leaving them blank clears a hand-set range; the range must sit inside the subnet.
+- **IPAM: faster address entry.** Adding an address to a subnet now pre-fills the first three octets from the subnet
+  (e.g. `10.1.20.`) and drops the cursor at the end, so you only type the last octet.
+- **Dev: the simulated-Winbox stand-in no longer crashes a second dev instance.** If its port is already taken, dev mode
+  now skips the optional stand-in instead of failing to start.
+
 ## 4.9.0-beta.4 - 2026-11-27
 
 - **Removed the hybrid test lab.** The per-device simulator flag, the "Seed demo fleet" seeder, the dev-only **TikLab**

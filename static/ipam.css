@@ -90,6 +90,8 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .cell-used { background: var(--st-used); border-color: transparent; } .cell-reserved { background: var(--st-reserved); border-color: transparent; }
 .cell-dhcp { background: var(--st-dhcp); border-color: transparent; } .cell-offline { background: var(--st-offline); border-color: transparent; }
 .cell-gateway { background: var(--st-gateway); border-color: transparent; }
+.dot-dhcppool { background: #7c5cff; }
+.cell.in-dhcp { box-shadow: inset 0 0 0 2px #7c5cff; }   /* address sits inside a DHCP pool range (any status) */
 .heatblocks { display: grid; grid-template-columns: repeat(auto-fill, 54px); gap: 4px; }
 .heatcell { width: 54px; height: 30px; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 11px; cursor: pointer; background: var(--st-free); color: var(--text); }
 .heat-0 { background: var(--st-free); } .heat-1 { background: color-mix(in srgb, var(--info) 30%, var(--panel)); }

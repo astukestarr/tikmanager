@@ -237,6 +237,7 @@ function renderMap(d, byIp) {
   const wrap = el("div", "map-wrap");
   const legend = el("div", "legend");
   STATUSES.forEach((s) => { const l = el("span", "legend-item"); l.appendChild(el("span", "dot dot-" + s)); l.appendChild(document.createTextNode(s)); legend.appendChild(l); });
+  if ((d.dhcp_ranges || []).length) { const l = el("span", "legend-item"); l.appendChild(el("span", "dot dot-dhcppool")); l.appendChild(document.createTextNode("DHCP pool")); legend.appendChild(l); }
   wrap.appendChild(legend);
   const p = parseCidr(d.cidr);
   if (p.v6) { wrap.appendChild(el("p", "muted", "Visual map is IPv4-only for now.")); return wrap; }
@@ -247,9 +248,15 @@ function renderMap(d, byIp) {
   wrap.appendChild(grid(d, byIp, p.first, p.last));
   return wrap;
 }
+// The subnet's DHCP pool range(s) as unsigned-int [lo, hi] pairs, for shading the map.
+function dhcpRangeInts(d) {
+  return (d.dhcp_ranges || []).map((r) => [ipToInt(r[0]) >>> 0, ipToInt(r[1]) >>> 0]).filter((r) => r[0] && r[1]);
+}
 function grid(d, byIp, first, last) {
   const g = el("div", "ipgrid");
   const netIp = intToIp(first), bcast = intToIp(last);
+  const dr = dhcpRangeInts(d);
+  const inDhcp = (n) => dr.some(([lo, hi]) => (n >>> 0) >= lo && (n >>> 0) <= hi);
   for (let n = first; n <= last; n++) {
     const ip = intToIp(n);
     let status = "free";
@@ -258,7 +265,9 @@ function grid(d, byIp, first, last) {
     else if (ip === d.gateway) status = "gateway";
     else if ((last - first) >= 3 && (ip === netIp || ip === bcast)) status = "reserved";
     const cell = el("span", "cell cell-" + status);
-    cell.title = ip + (a ? " · " + a.status + (a.hostname ? " · " + a.hostname : "") : " · free");
+    const dhcp = inDhcp(n) && status !== "gateway";
+    if (dhcp) cell.classList.add("in-dhcp");
+    cell.title = ip + (a ? " · " + a.status + (a.hostname ? " · " + a.hostname : "") : " · free") + (dhcp ? " · in DHCP pool" : "");
     cell.dataset.ip = ip; cell.dataset.subnet = d.id; if (a) cell.dataset.addr = a.id;
     g.appendChild(cell);
   }
@@ -331,16 +340,30 @@ function subnetDialog(s) {
   const vrfOpts = [{ value: "", label: "(none)" }, ...vrfsCache.map((v) => ({ value: v.id, label: `${v.name} (${v.rd})` }))];
   box.appendChild(field("VRF", sel("f_vrf", vrfOpts, s?.vrf_id || "")));
   box.appendChild(field("Gateway", inp("f_gw", s?.gateway || "")));
+  // DHCP pool range - fill in to show the pool on the block map when it wasn't imported from a router.
+  const r0 = (s?.dhcp_ranges || [])[0] || ["", ""];
+  box.appendChild(field("DHCP pool start", inp("f_dhcp_start", r0[0] || "", "e.g. 192.168.10.100")));
+  box.appendChild(field("DHCP pool end", inp("f_dhcp_end", r0[1] || "", "e.g. 192.168.10.200")));
   box.appendChild(field("Notes", inp("f_notes", s?.notes || "")));
   openDlg(s?.id ? "Edit subnet" : "New subnet", box, async () => {
     await post("/api/ipam/subnets", { id: s?.id, cidr: $("f_cidr").value, name: $("f_name").value, org_id: $("f_org").value || null,
-      section_id: $("f_section").value || null, vlan_id: $("f_vlan").value || null, vrf_id: $("f_vrf").value || null, gateway: $("f_gw").value, notes: $("f_notes").value });
+      section_id: $("f_section").value || null, vlan_id: $("f_vlan").value || null, vrf_id: $("f_vrf").value || null, gateway: $("f_gw").value,
+      dhcp_start: $("f_dhcp_start").value, dhcp_end: $("f_dhcp_end").value, notes: $("f_notes").value });
     await reload();
   });
 }
 function addrDialog(subnetId, a, ip) {
   const box = el("div");
-  box.appendChild(field("IP", inp("f_ip", a?.ip || ip || "")));
+  // Pre-fill the first three octets from the subnet so you only type the last octet when adding an address.
+  let ipVal = a?.ip || ip || "";
+  if (!ipVal) {
+    const sub = (tree.subnets || []).find((s) => s.id === subnetId);
+    const net = sub && sub.cidr && !sub.cidr.includes(":") ? sub.cidr.split("/")[0].split(".") : null;
+    if (net && net.length === 4) ipVal = net.slice(0, 3).join(".") + ".";
+  }
+  const ipInput = inp("f_ip", ipVal);
+  box.appendChild(field("IP", ipInput));
+  if (ipVal.endsWith(".")) setTimeout(() => { ipInput.focus(); ipInput.setSelectionRange(ipVal.length, ipVal.length); }, 30);
   box.appendChild(field("Status", sel("f_status", ["used", "reserved", "dhcp", "offline", "gateway"].map((x) => ({ value: x, label: x })), a?.status || "used")));
   box.appendChild(field("Hostname", inp("f_host", a?.hostname || "")));
   box.appendChild(field("MAC", inp("f_mac", a?.mac || "")));

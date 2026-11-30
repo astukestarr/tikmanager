@@ -53,7 +53,10 @@ class WinboxRelay:
         threading.Thread(target=self._run_loop, daemon=True, name="winbox-relay").start()
         threading.Thread(target=self._sweeper, daemon=True, name="winbox-sweep").start()
         if getattr(settings, "dev", False):   # dev: a stand-in "router Winbox" on this PC so sessions can be tried end to end
-            self._call(asyncio.start_server(self._dev_winbox, host="127.0.0.1", port=18291))
+            try:
+                self._call(asyncio.start_server(self._dev_winbox, host="127.0.0.1", port=18291))
+            except OSError:
+                pass   # the stand-in is optional; another dev instance already holds the port - don't crash startup
 
     async def _dev_winbox(self, reader, writer):
         writer.write(b"TikManager dev: simulated router Winbox - you're connected through the relay.\r\n")
