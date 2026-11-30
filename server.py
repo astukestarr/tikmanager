@@ -745,15 +745,16 @@ class Handler(BaseHTTPRequestHandler):
         return s
 
     def require_vpn(self, write=False):
-        """Technicians (write needs a non-read-only account), or a client admin whose organization has VPNs turned on."""
+        """Technicians (write needs a non-read-only account), or a client admin. A client admin may *see* their routers'
+        VPNs and tunnels; *managing* site-to-site VPNs (write) still needs their organization's VPN switch turned on."""
         s = self.require()
         if s["kind"] == "tech":
             if write and not self.can(s, "vpn"):
                 raise HttpError(403, f"Your role doesn't allow this - it needs: {PERM_LABEL['vpn']}.")
             return s
         if s["role"] != "admin":
-            raise HttpError(403, "Only your organization's admins can manage site-to-site VPNs.")
-        if not self.client_access(s)[1]:
+            raise HttpError(403, "Only your organization's admins can see or manage VPNs.")
+        if write and not self.client_access(s)[1]:
             raise HttpError(403, "Site-to-site VPNs aren't turned on for your organization - ask your IT provider.")
         return s
 
@@ -1784,7 +1785,9 @@ class Handler(BaseHTTPRequestHandler):
             self.require(tech=True, admin=True)
             return self.json(archive.public())
         if path == "/api/tunnels":   # live per-router WireGuard tunnel bandwidth (Tunnels page)
-            s = self.require(tech=True)
+            s = self.require()
+            if s["kind"] == "client" and s["role"] != "admin":
+                raise HttpError(403, "Only your organization's admins can see this.")
             where, args = self.org_scope(s, q.get("org_id"), "d.org_id")
             rows = db.q(f"""SELECT d.id, d.name, o.name AS client, d.tunnel_ip, d.online, d.public_ip, d.wan_ip
                             FROM devices d LEFT JOIN orgs o ON o.id=d.org_id WHERE d.state='adopted' AND {where} ORDER BY d.name""", args)
@@ -3246,6 +3249,28 @@ class Handler(BaseHTTPRequestHandler):
             except RouterError as e:
                 out = f"error: {e}"
             return self.json({"output": out})
+        if m := re.fullmatch(r"/api/devices/(\d+)/reboot", path):   # reboot the router (technicians with config; any client admin)
+            s = self.require()
+            if s["kind"] == "tech":
+                if not self.can(s, "config"):
+                    raise HttpError(403, f"Your role doesn't allow this - it needs: {PERM_LABEL['config']}.")
+            elif s["role"] != "admin":
+                raise HttpError(403, "Only your organization's admins can reboot routers.")
+            d = self.device_for(s, m.group(1))
+            if d["state"] != "adopted":
+                raise HttpError(409, "This router isn't adopted yet.")
+            if not d["online"]:
+                raise HttpError(409, f"{d['name']} is offline.")
+            if s["kind"] == "client" and not router_act_limit.allow(s["email"]):
+                raise HttpError(429, "Please wait a moment before trying that again.")
+            db.audit(s["email"], "router reboot", d["name"], self.client_ip(), org_id=d["org_id"])
+            # mark it so the poller reads the coming restart as "requested", not "unexpected" (which would raise an alert)
+            db.run("UPDATE devices SET reboot_req=? WHERE id=?", (time.time(), d["id"]))
+            try:
+                poller.client(d).reboot()
+            except RouterError as e:
+                raise HttpError(502, f"Couldn't reach {d['name']} to reboot it: {e}") from None
+            return self.json({"ok": True})
         if m := re.fullmatch(r"/api/diag/runs/(\d+)/cancel", path):
             s = self.require(tech=True, write=True)
             diag.cancel(int(m.group(1)), s["email"])

@@ -164,11 +164,12 @@ class Poller:
         if new + 90 < old + (now - d["last_seen"]):
             at = now - new
             upgrading = self.db.one("SELECT 1 FROM upgrades WHERE device_id=? AND (status='running' OR finished_at > ?)", (d["id"], now - 1800))
-            why = "upgrade" if upgrading else "unexpected"
-            self.db.run("UPDATE devices SET last_reboot=?, last_reboot_why=? WHERE id=?", (at, why, d["id"]))
+            requested = (d.get("reboot_req") or 0) > now - 1800   # someone pressed Reboot in TikManager in the last half hour
+            why = "upgrade" if upgrading else "requested" if requested else "unexpected"
+            self.db.run("UPDATE devices SET last_reboot=?, last_reboot_why=?, reboot_req=NULL WHERE id=?", (at, why, d["id"]))
             was = f"{old // 86400}d {old % 86400 // 3600}h" if old >= 86400 else f"{old // 3600}h {old % 3600 // 60}m"
             self.db.event(d["id"], d["org_id"], "rebooted", f"Restarted at {time.strftime('%Y-%m-%d %H:%M', time.localtime(at))}"
-                          + (" (upgrade)" if upgrading else f" - it had been up {was}"))
+                          + (" (upgrade)" if upgrading else " (requested)" if requested else f" - it had been up {was}"))
 
     @staticmethod
     def wan_counters(ifaces):

@@ -3,7 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
-## 4.10.0 - 2026-11-29
+## 4.11.0-beta.1 - 2026-11-30
+
+- **Client admins can see VPN tunnels.** A client's own admin accounts can now open the **Monitoring › Tunnels** page
+  (live WireGuard bandwidth of each of their routers' link to TikManager, scoped to their own routers) and the
+  read-only **VPNs** view (the site-to-site and other VPNs found on their routers). Seeing VPNs needs only an admin
+  account; **creating or changing** site-to-site VPNs still requires the per-client *"Client admins: site-to-site VPNs"*
+  switch (Admin › Clients). Client viewers see neither.
+- **Reboot a router.** The router page has a **Reboot router** button for technicians (who can change configuration)
+  and for any client admin (their own routers). It asks for confirmation, is audited, and a reboot started this way is
+  recorded as *requested* so it is no longer reported as an unexpected restart (no false "restarted unexpectedly"
+  alert). Client reboots are rate-limited.
 
 - **IPAM: DHCP pools on the block map.** A subnet's DHCP pool range is now drawn on the visual IP map - the addresses
   inside the pool are outlined so you can see at a glance which part of the subnet the DHCP server hands out, with a

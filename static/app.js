@@ -64,6 +64,10 @@ const adminArea = () => ["settings", "techs", "integrations", "alerts"].some(can
 // client admins get Winbox / site-to-site VPNs only where a TikManager administrator turned them on for their organization
 const canWinbox = () => isTech() || (me.client_winbox && me.client_winbox !== "off");
 const canVpn = () => canWrite() || (me.kind === "client" && !!me.client_vpn);
+// any client admin may SEE their routers' VPNs and tunnels; MANAGING site-to-site VPNs still needs canVpn (the per-client switch)
+const canSeeVpn = () => isTech() || (me.kind === "client" && me.role === "admin");
+// reboot a router: technicians who can change config, or any client admin (their own routers)
+const canReboot = () => (isTech() ? can("config") : me.role === "admin");
 // "Acme staff" once Admin > Branding has a company name, otherwise "Staff"
 const staffName = () => (window.BRAND && window.BRAND.company ? `${window.BRAND.company} staff` : "Staff");
 
@@ -628,7 +632,7 @@ async function router(id) {
   const adopted = d.state === "adopted";
   const radios = (d.interfaces || []).some(isRadio);
   const tabs = adopted ? [["overview", "Overview"], ["network", "Network"], ...(d.online && isTech() ? [["ports", "Ports"]] : []), ...(radios ? [["wireless", "Wireless"]] : []),
-    ...(d.online && isTech() ? [["firewall", "Firewall"]] : []), ...(isTech() ? [["routing", "Routing"], ["flows", "Flows"]] : []), ...(canVpn() ? [["vpns", "VPNs"]] : []), ...(isTech() ? [["remote", "Remote access"]] : []),
+    ...(d.online && isTech() ? [["firewall", "Firewall"]] : []), ...(isTech() ? [["routing", "Routing"], ["flows", "Flows"]] : []), ...(canSeeVpn() ? [["vpns", "VPNs"]] : []), ...(isTech() ? [["remote", "Remote access"]] : []),
     ["backups", "Backups"], ["events", "Events"], ...(isTech() ? [["logs", "Logs"]] : []), ...(d.online && can("winbox") ? [["console", "Console"]] : []), ["settings", canWrite() ? "Settings" : "Location"]] : [];
   if (adopted && !tabs.some(([k]) => k === rView.rtab)) rView.rtab = "overview";
   const tab = adopted ? rView.rtab : "events";
@@ -672,7 +676,8 @@ async function router(id) {
       <svg class="spark" id="spark" role="img" aria-label="Last hour of WAN traffic"></svg>
       ${canWrite() ? `<button class="btn wide" type="button" id="sideBackup">Back up now</button>
       <button class="btn wide" type="button" id="sideScript" ${d.online ? "" : "disabled"}>Run script...</button>` : ""}
-      ${isTech() ? `<button class="btn wide" type="button" id="sideDiag" title="A scrubbed support bundle - no IPs, serials or keys">Diagnostics bundle...</button>` : ""}` : ""}
+      ${isTech() ? `<button class="btn wide" type="button" id="sideDiag" title="A scrubbed support bundle - no IPs, serials or keys">Diagnostics bundle...</button>` : ""}
+      ${canReboot() ? `<button class="btn wide danger" type="button" id="sideReboot" ${d.online ? "" : "disabled"} title="${d.online ? "Restart this router - it drops off the network for about a minute" : "The router is offline"}">Reboot router</button>` : ""}` : ""}
     </aside>
     <section class="dev-main">
       ${adopted ? `<div class="tabs rtabs" role="tablist" aria-label="Router sections">${tabs.map(([k, l]) =>
@@ -822,6 +827,12 @@ async function router(id) {
   });
   $("sideScript")?.addEventListener("click", () => runScriptOn(d));
   $("sideDiag")?.addEventListener("click", () => diagBundle(d));
+  $("sideReboot")?.addEventListener("click", async (e) => {
+    if (!confirm(`Reboot ${d.name}? It will drop off the network for about a minute while it restarts.`)) return;
+    const b = e.currentTarget; b.disabled = true; b.textContent = "Rebooting…";
+    try { await post(`/api/devices/${d.id}/reboot`); b.textContent = "Reboot sent"; }
+    catch (err) { alert(err.message); b.disabled = false; b.textContent = "Reboot router"; }
+  });
   $("rUpgrade")?.addEventListener("click", () => upgradeDialog([d], () => router(d.id)));
   $("rUpCancel")?.addEventListener("click", async () => { await post(`/api/upgrades/${d.upgrade.id}/cancel`); router(d.id); });
   if ($("bkCard")) loadBackups(d).then(() => { if (rView.backupNow) { rView.backupNow = false; $("bkNow")?.click(); } });
@@ -7662,7 +7673,7 @@ const NAV = [
     { view: "sites", label: "Site map" }, { view: "isps", label: "ISPs" }, { view: "discovered", label: "Discovered", who: "tech" },
     { link: "/ipam", label: "Subnets (IPAM)", who: "ipam" }, { view: "vpns", label: "Site-to-site VPN", who: "vpn" }] },
   { group: "Monitoring", icon: "monitor", count: "alerts", items: [
-    { view: "health", label: "Router health", who: "tech" }, { view: "tunnels", label: "Tunnels", who: "tech" }, { view: "checks", label: "Critical checks", who: "tech" },
+    { view: "health", label: "Router health", who: "tech" }, { view: "tunnels", label: "Tunnels", who: "admin" }, { view: "checks", label: "Critical checks", who: "tech" },
     { view: "alerts", label: "Alerts", who: "tech", count: "alerts" },
     { view: "logs", label: "Logs", who: "tech" }] },
   { group: "Security", icon: "security", items: [
@@ -7675,7 +7686,7 @@ const NAV = [
   { group: "Admin", icon: "admin", items: [{ view: "audit", label: "Audit log", who: "techadmin" }, { view: "admin", label: "Settings", who: "techadmin" }] },
 ];
 const navCounts = {};
-const navOk = (who) => !who || (who === "unifi" ? !!me.unifi : who === "tech" ? isTech() : who === "vpn" ? isTech() || canVpn() : who === "ipam" ? isTech() || (me.kind === "client" && !!me.client_ipam) : who === "admin" ? isTech() || (me.kind === "client" && me.role === "admin") : adminArea());
+const navOk = (who) => !who || (who === "unifi" ? !!me.unifi : who === "tech" ? isTech() : who === "vpn" ? canSeeVpn() : who === "ipam" ? isTech() || (me.kind === "client" && !!me.client_ipam) : who === "admin" ? isTech() || (me.kind === "client" && me.role === "admin") : adminArea());
 const navOpen = () => { try { return new Set(JSON.parse(localStorage.getItem("tmNavOpen") || '["Devices"]')); } catch (e) { return new Set(["Devices"]); } };
 function renderNav() {
   const open = navOpen();
