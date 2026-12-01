@@ -983,3 +983,10 @@ button.btn, a.btn, #custSel, input, select, textarea { border-radius: 9px; }
 .tic { flex: none; width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center;
   background: color-mix(in srgb, var(--k) 15%, var(--panel)); color: var(--k); }
 .tic svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+/* card-header icon chip (dashboard cards via dCard) */
+.card-head { margin-bottom: 12px; align-items: center; }
+.card-head h2 { margin: 0; }
+.card-ic { flex: none; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent); }
+.card-ic svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }

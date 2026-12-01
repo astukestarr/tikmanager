@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.19.0-beta.2 - 2026-12-01
+
+- **Visual refresh: card-header icons.** Dashboard cards now show a small accent-tinted icon next to their title, chosen
+  from the title - a download glyph for upgrade/firmware cards, an alert for "...down/failed/problems", layers for
+  hardware/discontinued, a shield for security, an activity pulse for latency/health, and a list glyph otherwise - so the
+  dashboard reads at a glance and matches the mockup's icon+title headers.
+
 ## 4.19.0-beta.1 - 2026-12-01
 
 - **Visual refresh (light and dark).** A tasteful polish across the app: metric tiles now carry a soft, colour-matched

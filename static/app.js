@@ -251,7 +251,28 @@ const TILE_ICONS = {
 const tIcon = (cls) => `<span class="tic">${TILE_ICONS[/\bgood\b/.test(cls) ? "good" : /\bwarn\b/.test(cls) ? "warn" : /\bbad\b/.test(cls) ? "bad" : "neutral"]}</span>`;
 const dTile = (v, l, cls = "", sub = "", act = "") => `<button type="button" class="tile tile-btn ${cls}" data-tact="${esc(act)}" title="${act.startsWith("@") ? "Show the list" : "Open"}">
   ${tIcon(cls)}<span class="tcol"><div class="v">${v}</div><div class="l">${l}</div>${sub ? `<div class="small muted">${sub}</div>` : ""}</span></button>`;
-const dCard = (title, body, more = "", id = "") => `<div class="card"${id ? ` id="${id}"` : ""}><div class="row"><h2>${title}</h2><span class="spacer"></span>${more}</div>${body}</div>`;
+// A small icon chip for a card header, chosen from the title (dashboard cards). Pass icon=false to a dCard to omit it.
+const CARD_ICONS = {
+  alert: TILE_ICONS.warn, activity: TILE_ICONS.neutral,
+  save: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h7V3M8 14h8"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4 3 7 7 9 4-2 7-5 7-9V6l-7-3z"/></svg>',
+  download: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11M7.5 10 12 14.5 16.5 10M5 20h14"/></svg>',
+  layers: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5zM3 13l9 5 9-5M3 17l9 5 9-5"/></svg>',
+  globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>',
+  list: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>',
+};
+const cardIcon = (title) => { const t = String(title).toLowerCase();
+  const k = /down|fail|problem|drop|flap|loss|stuck/.test(t) ? "alert"
+    : /latency|cpu|memor|busiest|health|quality|traffic/.test(t) ? "activity"
+    : /backup/.test(t) ? "save"
+    : /cve|security|block|threat|attack|getting in|unauthor/.test(t) ? "shield"
+    : /upgrade|firmware|routeros|behind|scheduled|apply/.test(t) ? "download"
+    : /discontinued|model|hardware|lifecycle/.test(t) ? "layers"
+    : /country|region|geo/.test(t) ? "globe"
+    : "list";
+  return `<span class="card-ic">${CARD_ICONS[k]}</span>`;
+};
+const dCard = (title, body, more = "", id = "", icon) => `<div class="card"${id ? ` id="${id}"` : ""}><div class="row card-head">${icon === false ? "" : (icon && CARD_ICONS[icon] ? `<span class="card-ic">${CARD_ICONS[icon]}</span>` : cardIcon(title))}<h2>${title}</h2><span class="spacer"></span>${more}</div>${body}</div>`;
 const dTable = (rows, cols, empty) => rows.length ? `<div class="table-wrap"><table><thead><tr>${cols.map(([, h]) => `<th>${h}</th>`).join("")}</tr></thead><tbody>
   ${rows.map((r) => `<tr${r.id ? ` class="click" data-dev="${r.id}"` : ""}>${cols.map(([k, , f]) => `<td class="small">${f ? f(r[k], r) : esc(String(r[k] ?? ""))}</td>`).join("")}</tr>`).join("")}
   </tbody></table></div>` : `<p class="small muted">${empty}</p>`;
