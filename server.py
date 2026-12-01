@@ -3644,9 +3644,9 @@ class Handler(BaseHTTPRequestHandler):
             b = self.body()
             if b.get("id") and not db.one("SELECT 1 FROM dualwan_builds WHERE id=?", (int(b["id"]),)):
                 raise HttpError(404, "Setup not found.")
-            build = {"org_id": int(b.get("org_id") or 0), "name": str(b.get("name") or "").strip()[:80] or "Dual-WAN failover",
+            build = {"org_id": int(b.get("org_id") or 0), "name": str(b.get("name") or "").strip()[:80] or "Dual-WAN",
                      "device_id": int(b.get("device_id") or 0), "mode": str(b.get("mode") or "failover").strip()[:20],
-                     **{k: str(b.get(k) or "").strip()[:60] for k in ("pri_iface", "sec_iface", "pri_gateway", "sec_gateway", "pri_monitor", "sec_monitor")}}
+                     **{k: str(b.get(k) or "").strip()[:60] for k in ("lan_iface", "pri_iface", "sec_iface", "pri_gateway", "sec_gateway", "pri_monitor", "sec_monitor")}}
             try:
                 bid = dualwanbuilds.save(int(b["id"]) if b.get("id") else None, build, s["email"])
             except (DualWanError, KeyError, TypeError, ValueError) as e:

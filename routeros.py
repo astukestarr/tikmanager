@@ -1218,37 +1218,79 @@ class RouterOS:
 
     # --- Dual-WAN failover wizard (experimental) ----------------------------------------------------------------
     def dualwan_apply(self, cfg, tag):
-        """Dual-WAN failover on one router (RouterOS 7). Everything carries `tag` for exact removal. For each WAN: a srcnat
-        masquerade on its out-interface, and a /32 route to that WAN's monitor host via its gateway (so the monitor is
-        reached only through that WAN). Two recursive default routes then prefer the primary (distance 1) and fall back to
-        the secondary (distance 2); each pings its monitor (check-gateway), so a WAN whose internet is down - even with the
-        link still up - drops out and traffic moves to the other uplink. cfg: {pri:{iface,gateway,monitor}, sec:{...}}."""
+        """Dual-WAN on one router (RouterOS 7). Everything carries `tag` for exact removal. A srcnat masquerade is added on
+        each WAN, then either failover (default) or load balancing (PCC). cfg: {mode, id, pri:{iface,gateway,monitor},
+        sec:{...}, lan (balance only)}."""
         self.dualwan_clear(tag)
         for w in (cfg["pri"], cfg["sec"]):
             self._req("PUT", "/ip/firewall/nat", {"chain": "srcnat", "out-interface": w["iface"], "action": "masquerade", "comment": tag})
-        self._req("PUT", "/ip/route", {"dst-address": cfg["pri"]["monitor"] + "/32", "gateway": cfg["pri"]["gateway"], "scope": "10", "comment": tag})
-        self._req("PUT", "/ip/route", {"dst-address": cfg["sec"]["monitor"] + "/32", "gateway": cfg["sec"]["gateway"], "scope": "10", "comment": tag})
-        self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": cfg["pri"]["monitor"], "target-scope": "10",
-                                       "distance": "1", "check-gateway": "ping", "comment": tag})
-        self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": cfg["sec"]["monitor"], "target-scope": "10",
-                                       "distance": "2", "check-gateway": "ping", "comment": tag})
+        if cfg.get("mode") == "balance":
+            self._dualwan_balance(cfg, tag)
+        else:
+            self._dualwan_failover(cfg, tag)
+
+    def _dualwan_failover(self, cfg, tag):
+        """Primary preferred, secondary backup, via recursive routing: a /32 route sends each WAN's monitor host out that
+        WAN, and two recursive default routes (primary distance 1, secondary 2) each ping their monitor, so a WAN that
+        can't reach the internet - even with its link up - drops out and traffic moves to the other."""
+        pri, sec = cfg["pri"], cfg["sec"]
+        self._req("PUT", "/ip/route", {"dst-address": pri["monitor"] + "/32", "gateway": pri["gateway"], "scope": "10", "comment": tag})
+        self._req("PUT", "/ip/route", {"dst-address": sec["monitor"] + "/32", "gateway": sec["gateway"], "scope": "10", "comment": tag})
+        self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": pri["monitor"], "target-scope": "10", "distance": "1", "check-gateway": "ping", "comment": tag})
+        self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": sec["monitor"], "target-scope": "10", "distance": "2", "check-gateway": "ping", "comment": tag})
+
+    def _dualwan_balance(self, cfg, tag):
+        """PCC load balancing: new connections from the LAN are split across both WANs by a per-connection classifier, with
+        connection-marks keeping each flow on one WAN (and replies returning the same way). Two marked routing tables carry
+        the split traffic (each with the other WAN as failover); the main table keeps primary-preferred defaults for the
+        router's own traffic. check-gateway=ping drops a WAN whose gateway stops responding."""
+        pri, sec, lan = cfg["pri"], cfg["sec"], cfg["lan"]
+        base = f"tm-dw-{cfg['id']}"
+        c1, c2, r1, r2, t1, t2 = f"{base}-c1", f"{base}-c2", f"{base}-r1", f"{base}-r2", f"{base}-t1", f"{base}-t2"
+        for t in (t1, t2):
+            self._req("PUT", "/routing/table", {"name": t, "fib": "yes", "comment": tag})
+        M = "/ip/firewall/mangle"
+        # mark inbound connections per WAN, so replies go back out the same WAN
+        self._req("PUT", M, {"chain": "prerouting", "in-interface": pri["iface"], "connection-mark": "no-mark", "action": "mark-connection", "new-connection-mark": c1, "passthrough": "yes", "comment": tag})
+        self._req("PUT", M, {"chain": "prerouting", "in-interface": sec["iface"], "connection-mark": "no-mark", "action": "mark-connection", "new-connection-mark": c2, "passthrough": "yes", "comment": tag})
+        # split NEW LAN -> internet connections across the two WANs (two buckets, 0 and 1)
+        self._req("PUT", M, {"chain": "prerouting", "in-interface": lan, "connection-mark": "no-mark", "dst-address-type": "!local", "per-connection-classifier": "both-addresses-and-ports:2/0", "action": "mark-connection", "new-connection-mark": c1, "passthrough": "yes", "comment": tag})
+        self._req("PUT", M, {"chain": "prerouting", "in-interface": lan, "connection-mark": "no-mark", "dst-address-type": "!local", "per-connection-classifier": "both-addresses-and-ports:2/1", "action": "mark-connection", "new-connection-mark": c2, "passthrough": "yes", "comment": tag})
+        # route marked connections via the matching table (LAN traffic, and the router's own replies)
+        for chain, iface in (("prerouting", lan), ("output", None)):
+            for cm, rm in ((c1, r1), (c2, r2)):
+                body = {"chain": chain, "connection-mark": cm, "action": "mark-routing", "new-routing-mark": rm, "passthrough": "yes", "comment": tag}
+                if iface:
+                    body["in-interface"] = iface
+                self._req("PUT", M, body)
+        # marked tables: each prefers its WAN, falls back to the other
+        self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": pri["gateway"], "routing-table": t1, "check-gateway": "ping", "comment": tag})
+        self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": sec["gateway"], "routing-table": t1, "distance": "2", "check-gateway": "ping", "comment": tag})
+        self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": sec["gateway"], "routing-table": t2, "check-gateway": "ping", "comment": tag})
+        self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": pri["gateway"], "routing-table": t2, "distance": "2", "check-gateway": "ping", "comment": tag})
+        # main table (router's own traffic, anything unmarked): primary preferred, secondary backup
+        self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": pri["gateway"], "distance": "1", "check-gateway": "ping", "comment": tag})
+        self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": sec["gateway"], "distance": "2", "check-gateway": "ping", "comment": tag})
 
     def dualwan_clear(self, tag):
-        """Remove every object a Dual-WAN build added (matched by its exact `tag`): the default + monitor routes and the
-        two NAT rules."""
+        """Remove every object a Dual-WAN build added (matched by its exact `tag`): routes, mangle rules, NAT rules, and any
+        routing tables (balance mode). Routes first, tables last (routes reference the tables)."""
         q = urllib.parse.quote(tag)
-        for menu in ("/ip/route", "/ip/firewall/nat"):
+        for menu in ("/ip/route", "/ip/firewall/mangle", "/ip/firewall/nat", "/routing/table"):
             for r in self.optional(lambda menu=menu: self.get(f"{menu}?comment={q}"), []) or []:
                 if r.get("comment") == tag:
                     self._req("DELETE", f"{menu}/{r['.id']}")
 
-    def dualwan_status(self, tag, pri_monitor, sec_monitor):
-        """Which uplink is carrying traffic now: 'primary', 'secondary', or 'down' - the active tagged default route with
-        the lowest distance, matched to its monitor."""
+    def dualwan_status(self, tag, pri_ids, sec_ids):
+        """Which uplink the main-table default is using now: 'primary', 'secondary', or 'down' - the active tagged default
+        route in the main table with the lowest distance, matched to a side by its gateway (a monitor IP in failover mode,
+        a WAN gateway in balance mode). pri_ids/sec_ids are the acceptable gateway values for each side."""
         best = None
         for r in self.optional(lambda: self.get("/ip/route"), []) or []:
             if r.get("comment") != tag or str(r.get("dst-address") or "") != "0.0.0.0/0":
                 continue
+            if str(r.get("routing-table") or "main") not in ("", "main"):
+                continue   # skip the balance-mode marked tables; the main-table defaults reflect primary/secondary health
             if str(r.get("active")) in ("true", "yes") and str(r.get("disabled")) not in ("true", "yes"):
                 try:
                     dist = int(r.get("distance") or 999)
@@ -1258,7 +1300,7 @@ class RouterOS:
                 if best is None or dist < best[0]:
                     best = (dist, gw)
         if best:
-            return "primary" if best[1] == pri_monitor else "secondary" if best[1] == sec_monitor else "down"
+            return "primary" if best[1] in pri_ids else "secondary" if best[1] in sec_ids else "down"
         return "down"
 
     def bgp_instance(self):
@@ -2364,7 +2406,7 @@ class SimRouter:
     def dualwan_clear(self, tag):
         (self._sim().get("dualwan") or {}).pop(tag, None)
 
-    def dualwan_status(self, tag, pri_monitor, sec_monitor):
+    def dualwan_status(self, tag, pri_ids, sec_ids):
         return "primary" if (self._sim().get("dualwan") or {}).get(tag) else "down"
 
     def bgp_existing_as(self):

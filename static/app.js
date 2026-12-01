@@ -6846,40 +6846,45 @@ async function dualWanForm(isNew, build, cands, orgs) {
   if (!allOrgs.length) { try { allOrgs = await api("/api/orgs"); } catch { allOrgs = []; } }
   if (isNew && !allOrgs.length) { $("main").innerHTML = `<p><a href="#dualwan">← Dual-WAN failover</a></p><div class="card"><p class="muted">Add a client first.</p></div>`; return; }
   const b = build || {};
-  const st = { org_id: build ? build.org_id : allOrgs[0].id };
+  const st = { org_id: build ? build.org_id : allOrgs[0].id, mode: b.mode || "failover" };
   const loadCands = async () => { try { cands = (await api(`/api/dualwan-candidates?org_id=${st.org_id}`)).candidates; } catch { cands = []; } };
   if (isNew) await loadCands();
   const say = (m, ok) => { const s = $("dwSay"); if (s) { s.textContent = m; s.className = `status ${ok ? "ok" : "err"}`; } };
   const devOpts = (sel) => `<option value="">Pick a router…</option>` + cands.map((d) => `<option value="${d.id}" ${d.id === sel ? "selected" : ""}>${esc(d.name)}${d.online ? "" : " (offline)"}</option>`).join("");
   const draw = () => {
+    const bal = st.mode === "balance";
     $("main").innerHTML = `<p><a href="#dualwan">← Dual-WAN failover</a></p>
-      <div class="row"><h1>${isNew ? "New dual-WAN setup" : esc(b.name || "Dual-WAN failover")}</h1> <span class="pill">Experimental</span></div>
-      <div class="card wiz-note"><p class="small">The router keeps a default route out each WAN - the <b>primary</b> preferred, the <b>secondary</b> as backup. Each WAN is proved by pinging a <b>monitor host</b>
-        (a reliable public IP) through it, so a primary whose internet is down - even with the cable still up - fails over to the secondary, and back when it recovers. A NAT
-        masquerade is added on each WAN. Give each WAN its <b>gateway</b> (the next hop your ISP provides) and a <b>different monitor IP</b> per WAN. Back up first; test on a non-production router.</p></div>
+      <div class="row"><h1>${isNew ? "New dual-WAN setup" : esc(b.name || "Dual-WAN")}</h1> <span class="pill">Experimental</span></div>
+      <div class="card wiz-note"><p class="small">${bal
+        ? "<b>Load balancing (PCC):</b> new connections from the LAN are split across both WANs by a per-connection classifier - each connection stays on one WAN (so sessions don't break), and if one WAN's gateway stops responding its share moves to the other. A NAT masquerade is added on each WAN, with mangle rules and two routing tables. Give each WAN its <b>interface</b> and <b>gateway</b>, and the <b>LAN interface</b> whose traffic to split."
+        : "<b>Failover:</b> the router prefers the <b>primary</b> and falls back to the <b>secondary</b>. Each WAN is proved by pinging a <b>monitor host</b> (a reliable public IP) through it, so a primary whose internet is down - even with the cable up - fails over, and back when it recovers. A NAT masquerade is added on each WAN. Give each WAN its <b>gateway</b> and a <b>different monitor IP</b>."}
+        Back up first; test on a non-production router.</p></div>
       <div class="card"><div class="grid2">
         ${isNew ? `<label class="field">Client <select id="dwOrg">${allOrgs.map((o) => `<option value="${o.id}" ${o.id === st.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>` : `<div class="kv"><span>Client</span><span>${esc(b.org || "")}</span></div>`}
-        <label class="field">Name <input id="dwName" maxlength="80" value="${esc(b.name || "Dual-WAN failover")}"></label>
+        <label class="field">Name <input id="dwName" maxlength="80" value="${esc(b.name || "Dual-WAN")}"></label>
         <label class="field">Router <select id="dwDev">${devOpts(b.device_id)}</select></label>
+        <label class="field">Mode <select id="dwMode"><option value="failover" ${!bal ? "selected" : ""}>Failover (primary preferred)</option><option value="balance" ${bal ? "selected" : ""}>Load-balance (split across both)</option></select></label>
+        ${bal ? `<label class="field">LAN interface <input id="dwLan" maxlength="60" value="${esc(b.lan_iface || "bridge")}" placeholder="bridge"></label>` : ""}
       </div></div>
       <div class="grid2">
-        <div class="card"><h2>Primary WAN</h2>
+        <div class="card"><h2>${bal ? "First WAN" : "Primary WAN"}</h2>
           <label class="field">Interface <input id="dwPif" maxlength="60" value="${esc(b.pri_iface || "")}" placeholder="ether1"></label>
           <label class="field">Gateway (next hop) <input id="dwPgw" maxlength="60" value="${esc(b.pri_gateway || "")}" placeholder="the ISP gateway IP"></label>
-          <label class="field">Monitor host <input id="dwPmon" maxlength="60" value="${esc(b.pri_monitor || "8.8.8.8")}"></label>
+          ${bal ? "" : `<label class="field">Monitor host <input id="dwPmon" maxlength="60" value="${esc(b.pri_monitor || "8.8.8.8")}"></label>`}
         </div>
-        <div class="card"><h2>Secondary WAN</h2>
+        <div class="card"><h2>${bal ? "Second WAN" : "Secondary WAN"}</h2>
           <label class="field">Interface <input id="dwSif" maxlength="60" value="${esc(b.sec_iface || "")}" placeholder="ether2"></label>
           <label class="field">Gateway (next hop) <input id="dwSgw" maxlength="60" value="${esc(b.sec_gateway || "")}" placeholder="the ISP gateway IP"></label>
-          <label class="field">Monitor host <input id="dwSmon" maxlength="60" value="${esc(b.sec_monitor || "1.1.1.1")}"></label>
+          ${bal ? "" : `<label class="field">Monitor host <input id="dwSmon" maxlength="60" value="${esc(b.sec_monitor || "1.1.1.1")}"></label>`}
         </div>
       </div>
       <div class="actions"><button class="btn primary" type="button" id="dwApply">Save &amp; apply</button><button class="btn" type="button" id="dwSave">Save draft</button>
         <span class="status" id="dwSay"></span></div>`;
     $("dwOrg")?.addEventListener("change", async (e) => { st.org_id = +e.target.value; await loadCands(); draw(); });
-    const collect = () => ({ id: b.id || null, org_id: st.org_id, name: $("dwName").value, device_id: +$("dwDev").value, mode: "failover",
-      pri_iface: $("dwPif").value, pri_gateway: $("dwPgw").value, pri_monitor: $("dwPmon").value,
-      sec_iface: $("dwSif").value, sec_gateway: $("dwSgw").value, sec_monitor: $("dwSmon").value });
+    $("dwMode").addEventListener("change", (e) => { st.mode = e.target.value; draw(); });
+    const collect = () => ({ id: b.id || null, org_id: st.org_id, name: $("dwName").value, device_id: +$("dwDev").value, mode: st.mode, lan_iface: $("dwLan")?.value || "",
+      pri_iface: $("dwPif").value, pri_gateway: $("dwPgw").value, pri_monitor: $("dwPmon")?.value || "",
+      sec_iface: $("dwSif").value, sec_gateway: $("dwSgw").value, sec_monitor: $("dwSmon")?.value || "" });
     const save = async (apply) => { try { const r = await post("/api/dualwan-builds", { ...collect(), apply }); dualWanEdit = false; go("dualwan", apply ? String(r.id) : ""); } catch (e) { say(e.message); } };
     $("dwSave").addEventListener("click", () => save(false));
     $("dwApply").addEventListener("click", () => save(true));
@@ -6889,20 +6894,23 @@ async function dualWanForm(isNew, build, cands, orgs) {
 
 async function dualWanStatus(build, cands) {
   const ro = !isTech();
+  const bal = build.mode === "balance";
   $("main").innerHTML = `<p><a href="#dualwan">← Dual-WAN failover</a></p>
-    <div class="row"><h1>${esc(build.name)}</h1> <span class="pill">Experimental</span> <span id="dwPill">${vpnPill(build.status)}</span></div>
+    <div class="row"><h1>${esc(build.name)}</h1> <span class="pill">Experimental</span> <span class="pill">${bal ? "Load-balance" : "Failover"}</span> <span id="dwPill">${vpnPill(build.status)}</span></div>
     ${build.last_error ? `<div class="card"><p class="status err">${esc(build.last_error)}</p></div>` : ""}
-    <div class="card"><h2>Failover</h2>
+    <div class="card"><h2>${bal ? "Load balancing" : "Failover"}</h2>
       <div class="kv"><span>Router</span><span>${esc(build.device || "")}</span></div>
-      <div class="kv"><span>Currently using</span><span>${dwActive(build)}</span></div>
+      ${bal ? `<div class="kv"><span>LAN interface (split)</span><span class="mono">${esc(build.lan_iface || "")}</span></div>
+        <div class="kv"><span>Router's own traffic via</span><span>${dwActive(build)}</span></div>`
+        : `<div class="kv"><span>Currently using</span><span>${dwActive(build)}</span></div>`}
       <div class="grid2"><div>
-        <div class="kv"><span>Primary WAN</span><span class="mono">${esc(build.pri_iface || "")}</span></div>
+        <div class="kv"><span>${bal ? "First WAN" : "Primary WAN"}</span><span class="mono">${esc(build.pri_iface || "")}</span></div>
         <div class="kv"><span>Gateway</span><span class="mono">${esc(build.pri_gateway || "")}</span></div>
-        <div class="kv"><span>Monitor</span><span class="mono">${esc(build.pri_monitor || "")}</span></div>
+        ${bal ? "" : `<div class="kv"><span>Monitor</span><span class="mono">${esc(build.pri_monitor || "")}</span></div>`}
       </div><div>
-        <div class="kv"><span>Secondary WAN</span><span class="mono">${esc(build.sec_iface || "")}</span></div>
+        <div class="kv"><span>${bal ? "Second WAN" : "Secondary WAN"}</span><span class="mono">${esc(build.sec_iface || "")}</span></div>
         <div class="kv"><span>Gateway</span><span class="mono">${esc(build.sec_gateway || "")}</span></div>
-        <div class="kv"><span>Monitor</span><span class="mono">${esc(build.sec_monitor || "")}</span></div>
+        ${bal ? "" : `<div class="kv"><span>Monitor</span><span class="mono">${esc(build.sec_monitor || "")}</span></div>`}
       </div></div>
       ${ro ? "" : `<div class="actions"><button class="btn primary" type="button" id="dwEditBtn">Edit settings</button><button class="btn" type="button" id="dwReapply">Re-apply</button>
         ${build.status !== "disabled" ? `<button class="btn" type="button" id="dwDisable">Disable</button>` : ""}<button class="btn danger" type="button" id="dwDelete">Delete</button>

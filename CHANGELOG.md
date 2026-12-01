@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.17.0-beta.1 - 2026-12-01
+
+- **Dual-WAN: load-balancing (PCC) mode.** The Dual-WAN wizard now offers **Load-balance** alongside Failover. In
+  load-balance mode, new connections from the LAN are split across both WANs by a **per-connection classifier** - each
+  connection stays on one WAN (so sessions don't break mid-stream), replies return the same way, and if one WAN's gateway
+  stops responding its share moves to the other. Pick the mode, give each WAN its interface + gateway, and the **LAN
+  interface** whose traffic to split; the wizard adds the NAT masquerade, the mangle marking rules and two routing tables,
+  all tagged for clean removal, with the router backed up first. Failover mode is unchanged.
+  **Experimental:** PCC assumes a standard inside/outside layout and even 2-way split; verify on a non-production router.
+
 ## 4.16.0-beta.1 - 2026-12-01
 
 - **Backups: a fleet-wide "Recent changes" feed - what changed on which router, and when.** The Backups page gets a

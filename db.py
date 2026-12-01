@@ -193,9 +193,10 @@ CREATE TABLE IF NOT EXISTS mpls_builds (             -- MPLS/VPLS wizard (experi
 CREATE TABLE IF NOT EXISTS dualwan_builds (          -- Dual-WAN wizard (experimental): failover between two WAN uplinks on one router
   id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, name TEXT NOT NULL,
   device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
-  mode TEXT NOT NULL DEFAULT 'failover',             -- failover (recursive routing, primary preferred)
+  mode TEXT NOT NULL DEFAULT 'failover',             -- failover (recursive routing, primary preferred) / balance (PCC load balancing across both)
   pri_iface TEXT, pri_gateway TEXT, pri_monitor TEXT,   -- primary WAN: out-interface, next-hop gateway, a host pinged through it to prove the link really works
   sec_iface TEXT, sec_gateway TEXT, sec_monitor TEXT,   -- secondary WAN
+  lan_iface TEXT,                                    -- balance mode only: the inside/LAN interface whose new connections are split across the two WANs
   status TEXT NOT NULL DEFAULT 'draft',              -- draft / applying / active / failed / disabled
   last_error TEXT, active_wan TEXT, checked_at REAL,    -- active_wan: which uplink is currently carrying traffic (primary / secondary / down)
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
@@ -555,6 +556,9 @@ class DB:
         if "mpls_builds" in tables:
             if "core_id" not in {r[1] for r in c.execute("PRAGMA table_info(mpls_builds)")}:
                 c.execute("ALTER TABLE mpls_builds ADD COLUMN core_id INTEGER REFERENCES mpls_cores(id) ON DELETE SET NULL")
+        if "dualwan_builds" in tables:
+            if "lan_iface" not in {r[1] for r in c.execute("PRAGMA table_info(dualwan_builds)")}:
+                c.execute("ALTER TABLE dualwan_builds ADD COLUMN lan_iface TEXT")
         if "devices" in tables:
             info = {r[1]: r for r in c.execute("PRAGMA table_info(devices)")}
             for col, ddl in (("hdd_free", "INTEGER"), ("hdd_total", "INTEGER"), ("bad_blocks", "TEXT"), ("fw_current", "TEXT"),
