@@ -6733,6 +6733,7 @@ async function mplsCoreForm(isNew, core, cands, orgs) {
   if (isNew && !allOrgs.length) { $("main").innerHTML = `<p><a href="#mplscore">← MPLS Core</a></p><div class="card"><p class="muted">Add a client first.</p></div>`; return; }
   const c = core || {};
   const st = { org_id: core ? core.org_id : allOrgs[0].id, name: c.name || "MPLS core", area_id: c.area_id || "0.0.0.0",
+    auto_addr: !!c.auto_addr, transit_base: c.transit_base || "10.254.0.0/24",
     members: (c.members && c.members.length ? c.members.map((m) => ({ device_id: m.device_id, loopback: m.loopback, ifaces: (m.ifaces || []).join(", ") }))
       : [{ device_id: 0, loopback: "10.255.0.1", ifaces: "" }, { device_id: 0, loopback: "10.255.0.2", ifaces: "" }]) };
   const loadCands = async () => { try { cands = (await api(`/api/mpls-candidates?org_id=${st.org_id}`)).candidates; } catch { cands = []; } };
@@ -6740,18 +6741,22 @@ async function mplsCoreForm(isNew, core, cands, orgs) {
   const say = (m, ok) => { const s = $("mcSay"); if (s) { s.textContent = m; s.className = `status ${ok ? "ok" : "err"}`; } };
   const devOpts = (sel) => `<option value="">Pick a router…</option>` + cands.map((d) => `<option value="${d.id}" ${d.id === sel ? "selected" : ""}>${esc(d.name)}${d.online ? "" : " (offline)"}</option>`).join("");
   const readInputs = () => { st.name = $("mcName")?.value ?? st.name; st.area_id = $("mcArea")?.value ?? st.area_id;
+    if ($("mcAuto")) st.auto_addr = $("mcAuto").checked; if ($("mcBase")) st.transit_base = $("mcBase").value;
     st.members = st.members.map((m, i) => ({ device_id: +($(`mcDev${i}`)?.value || 0), loopback: $(`mcLo${i}`)?.value ?? m.loopback, ifaces: $(`mcIf${i}`)?.value ?? m.ifaces })); };
   const draw = () => {
     $("main").innerHTML = `<p><a href="#mplscore">← MPLS Core</a></p>
       <div class="row"><h1>${isNew ? "New MPLS core" : esc(c.name || "MPLS core")}</h1> <span class="pill">Experimental</span></div>
       <div class="card wiz-note"><p class="small">Each router gets a loopback (its OSPF router-id and LDP transport). OSPF (area ${esc(st.area_id)}) advertises the loopbacks and forms adjacency on the
-        core-facing interfaces you list; LDP runs on the same interfaces. <b>The core-facing links must already be IP-addressed and reach each other</b> - this adds the OSPF+LDP
-        control plane, not the link addressing. Test on a lab first.</p></div>
+        core-facing interfaces you list; LDP runs on the same interfaces. ${st.auto_addr
+          ? "<b>Auto-address the backbone</b> is on: the wizard gives each router's <b>first</b> core interface an address in the backbone subnet below, so you don't pre-address the links - this assumes all core routers share one L2 segment (a core switch or VLAN)."
+          : "<b>The core-facing links must already be IP-addressed and reach each other</b> - this adds the OSPF+LDP control plane, not the link addressing. Turn on auto-addressing below to have the wizard address a shared backbone segment for you."} Test on a lab first.</p></div>
       <div class="card"><div class="grid2">
         ${isNew ? `<label class="field">Client <select id="mcOrg">${allOrgs.map((o) => `<option value="${o.id}" ${o.id === st.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>` : `<div class="kv"><span>Client</span><span>${esc(c.org || "")}</span></div>`}
         <label class="field">Name <input id="mcName" maxlength="80" value="${esc(st.name)}"></label>
         <label class="field">OSPF area <input id="mcArea" maxlength="20" value="${esc(st.area_id)}"></label>
-      </div></div>
+        ${st.auto_addr ? `<label class="field">Backbone subnet <input id="mcBase" class="mono" maxlength="40" value="${esc(st.transit_base)}" placeholder="10.254.0.0/24"></label>` : ""}
+      </div>
+        <div class="row"><label class="chk"><input type="checkbox" id="mcAuto" ${st.auto_addr ? "checked" : ""}> Auto-address the backbone (assign each router's first core interface an address in a shared subnet)</label></div></div>
       <div class="card"><h2>Routers in the core</h2>
         <div class="table-wrap"><table><thead><tr><th>Router</th><th>Loopback (/32)</th><th>Core-facing interfaces</th><th></th></tr></thead><tbody>
         ${st.members.map((m, i) => `<tr>
@@ -6765,9 +6770,10 @@ async function mplsCoreForm(isNew, core, cands, orgs) {
       <div class="actions"><button class="btn primary" type="button" id="mcApply">Save &amp; apply</button><button class="btn" type="button" id="mcSave">Save draft</button>
         <span class="status" id="mcSay"></span></div>`;
     $("mcOrg")?.addEventListener("change", async (e) => { readInputs(); st.org_id = +e.target.value; st.members = st.members.map((m) => ({ ...m, device_id: 0 })); await loadCands(); draw(); });
+    $("mcAuto").addEventListener("change", (e) => { readInputs(); st.auto_addr = e.target.checked; draw(); });
     $("mcAdd").addEventListener("click", () => { readInputs(); st.members.push({ device_id: 0, loopback: `10.255.0.${st.members.length + 1}`, ifaces: "" }); draw(); });
     document.querySelectorAll("[data-mcrm]").forEach((bt) => bt.addEventListener("click", () => { readInputs(); st.members.splice(+bt.dataset.mcrm, 1); draw(); }));
-    const collect = () => { readInputs(); return { id: c.id || null, org_id: st.org_id, name: st.name, area_id: st.area_id,
+    const collect = () => { readInputs(); return { id: c.id || null, org_id: st.org_id, name: st.name, area_id: st.area_id, auto_addr: st.auto_addr, transit_base: st.transit_base,
       members: st.members.map((m) => ({ device_id: m.device_id, loopback: m.loopback, ifaces: String(m.ifaces || "").split(",").map((x) => x.trim()).filter(Boolean) })) }; };
     const save = async (apply) => { try { const r = await post("/api/mpls-cores", { ...collect(), apply }); mplsCoreEdit = false; go("mplscore", apply ? String(r.id) : ""); } catch (e) { say(e.message); } };
     $("mcSave").addEventListener("click", () => save(false));
@@ -6784,8 +6790,10 @@ async function mplsCoreStatus(core, cands) {
     <div class="row"><h1>${esc(core.name)}</h1> <span class="pill">Experimental</span> <span id="mcPill">${vpnPill(core.status)}${core.up ? ` <span class="pill up-done">up</span>` : ""}</span></div>
     ${core.last_error ? `<div class="card"><p class="status err">${esc(core.last_error)}</p></div>` : ""}
     <div class="card"><h2>Core</h2><div class="kv"><span>OSPF area</span><span class="mono">${esc(core.area_id || "0.0.0.0")}</span></div>
-      <div class="table-wrap"><table><thead><tr><th>Router</th><th>Loopback</th><th>Interfaces</th><th>Neighbours</th></tr></thead><tbody>
+      ${core.auto_addr ? `<div class="kv"><span>Backbone subnet (auto-addressed)</span><span class="mono">${esc(core.transit_base || "")}</span></div>` : ""}
+      <div class="table-wrap"><table><thead><tr><th>Router</th><th>Loopback</th>${core.auto_addr ? "<th>Backbone IP</th>" : ""}<th>Interfaces</th><th>Neighbours</th></tr></thead><tbody>
       ${(core.members || []).map((m) => `<tr><td>${esc(byId[m.device_id] || ("#" + m.device_id))}</td><td class="mono">${esc(m.loopback)}</td>
+        ${core.auto_addr ? `<td class="mono small">${esc(m.addr || "")}</td>` : ""}
         <td class="mono small">${(m.ifaces || []).map(esc).join(", ")}</td><td>${nb((core.state || {})[String(m.device_id)])}</td></tr>`).join("")}
       </tbody></table></div>
       ${ro ? "" : `<div class="actions"><button class="btn primary" type="button" id="mcEditBtn">Edit settings</button><button class="btn" type="button" id="mcReapply">Re-apply</button>

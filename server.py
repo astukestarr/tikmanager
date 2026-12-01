@@ -3613,7 +3613,8 @@ class Handler(BaseHTTPRequestHandler):
                         "ifaces": [str(x).strip()[:60] for x in (m.get("ifaces") or [])][:20]}
                        for m in (b.get("members") or [])[:50]]
             build = {"org_id": int(b.get("org_id") or 0), "name": str(b.get("name") or "").strip()[:80] or "MPLS core",
-                     "area_id": str(b.get("area_id") or "0.0.0.0").strip()[:20], "members": members}
+                     "area_id": str(b.get("area_id") or "0.0.0.0").strip()[:20], "members": members,
+                     "auto_addr": bool(b.get("auto_addr")), "transit_base": str(b.get("transit_base") or "").strip()[:40]}
             try:
                 cid = mplscores.save(int(b["id"]) if b.get("id") else None, build, s["email"])
             except (MplsError, KeyError, TypeError, ValueError) as e:

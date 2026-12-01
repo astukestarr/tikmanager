@@ -1172,11 +1172,14 @@ class RouterOS:
     def mpls_core_apply(self, cfg, tag):
         """One router's share of an experimental MPLS core: a loopback (/32 - OSPF router-id and LDP transport); OSPF (an
         instance, a backbone area, the loopback advertised passive and each core-facing interface active); and MPLS LDP on
-        each core-facing interface. All tagged with `tag`. Idempotent. RouterOS 7. The core-facing links must already be
-        IP-addressed and reach the other members - this adds the OSPF+LDP control plane and the loopback, not link addresses."""
+        each core-facing interface. All tagged with `tag`. Idempotent. RouterOS 7. With `cfg['addr']` ({iface, cidr}) the
+        wizard also addresses this router's backbone interface (auto-addressing); without it the core-facing links must
+        already be IP-addressed and reach the other members - this always adds the OSPF+LDP control plane and the loopback."""
         self.mpls_core_clear(tag)
         self._req("PUT", "/interface/bridge", {"name": cfg["lo_name"], "comment": tag})
         self._req("PUT", "/ip/address", {"address": cfg["loopback"] + "/32", "interface": cfg["lo_name"], "comment": tag})
+        if cfg.get("addr"):   # auto-addressing: give the backbone interface its address in the shared transit subnet
+            self._req("PUT", "/ip/address", {"address": cfg["addr"]["cidr"], "interface": cfg["addr"]["iface"], "comment": tag})
         self._req("PUT", "/routing/ospf/instance", {"name": cfg["ospf_instance"], "router-id": cfg["loopback"], "comment": tag})
         self._req("PUT", "/routing/ospf/area", {"name": cfg["ospf_area"], "instance": cfg["ospf_instance"], "area-id": cfg["area_id"], "comment": tag})
         self._req("PUT", "/routing/ospf/interface-template", {"interfaces": cfg["lo_name"], "area": cfg["ospf_area"], "passive": "yes", "comment": tag})

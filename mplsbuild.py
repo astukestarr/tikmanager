@@ -304,6 +304,18 @@ class MplsCores:
             ipaddress.ip_address(area_id)   # an OSPF area id is written like an IPv4 address (0.0.0.0 = backbone)
         except ValueError:
             raise MplsError(f"The OSPF area id {area_id!r} isn't valid - use a dotted form like 0.0.0.0.") from None
+        auto = bool(b.get("auto_addr"))
+        transit_base, base_net = "", None
+        if auto:
+            try:
+                base_net = ipaddress.ip_network((b.get("transit_base") or "10.254.0.0/24").strip(), strict=False)
+            except ValueError:
+                raise MplsError(f"The backbone subnet {b.get('transit_base')!r} isn't valid (example: 10.254.0.0/24).") from None
+            if base_net.prefixlen > 30:
+                raise MplsError("The backbone subnet needs room for every router - use a /30 or larger (a /24 is typical).")
+            if base_net.overlaps(RESERVED):
+                raise MplsError(f"The backbone subnet {base_net} overlaps TikManager's management network 10.77.0.0/16 - pick another.")
+            transit_base = str(base_net)
         members, seen_dev, seen_lo = [], set(), set()
         for m in raw:
             if not m.get("device_id"):
@@ -318,31 +330,43 @@ class MplsCores:
             seen_lo.add(str(lo))
             if ipaddress.ip_network(f"{lo}/32").overlaps(RESERVED):
                 raise MplsError(f"The loopback {lo} overlaps TikManager's management network 10.77.0.0/16 - pick another.")
+            if base_net is not None and lo in base_net:
+                raise MplsError(f"The loopback {lo} is inside the backbone subnet {base_net} - give loopbacks their own range.")
             ifaces = [s.strip() for s in (m.get("ifaces") or []) if s.strip()][:20]
             if not ifaces:
                 raise MplsError(f"Give {d['name']} at least one core-facing interface (the ports that connect to the other members).")
             members.append({"device": d, "device_id": d["id"], "loopback": str(lo), "ifaces": ifaces})
-        return {"area_id": area_id, "members": members}
+        if auto:   # one shared-subnet host address per member, on its first core interface
+            hosts = list(base_net.hosts())
+            if len(members) > len(hosts):
+                raise MplsError(f"The backbone subnet {base_net} has only {len(hosts)} usable addresses but the core has {len(members)} routers - use a larger subnet.")
+            for i, m in enumerate(members):
+                m["addr"] = f"{hosts[i]}/{base_net.prefixlen}"
+        return {"area_id": area_id, "auto_addr": auto, "transit_base": transit_base, "members": members}
 
     def save(self, core_id, b, user):
         v = self.validate(b)
         now = time.time()
-        mem_json = json.dumps([{"device_id": m["device_id"], "loopback": m["loopback"], "ifaces": m["ifaces"]} for m in v["members"]])
-        fields = (b["org_id"], b.get("name") or "MPLS core", v["area_id"], mem_json)
+        mem_json = json.dumps([{"device_id": m["device_id"], "loopback": m["loopback"], "ifaces": m["ifaces"],
+                                **({"addr": m["addr"]} if m.get("addr") else {})} for m in v["members"]])
+        fields = (b["org_id"], b.get("name") or "MPLS core", v["area_id"], 1 if v["auto_addr"] else 0, v["transit_base"] or None, mem_json)
         if core_id:
             row = self.db.one("SELECT * FROM mpls_cores WHERE id=?", (core_id,))
             if not row or row["org_id"] != b["org_id"]:
                 raise MplsError("This core no longer exists.")
             if row["id"] in self.busy:
                 raise MplsError("This core is being applied right now - try again in a minute.")
-            self.db.run("UPDATE mpls_cores SET org_id=?, name=?, area_id=?, members=?, updated_at=? WHERE id=?", (*fields, now, core_id))
+            self.db.run("UPDATE mpls_cores SET org_id=?, name=?, area_id=?, auto_addr=?, transit_base=?, members=?, updated_at=? WHERE id=?", (*fields, now, core_id))
             return core_id
-        return self.db.run("""INSERT INTO mpls_cores (org_id, name, area_id, members, created_by, created_at, updated_at)
-                              VALUES (?,?,?,?,?,?,?)""", (*fields, user, now, now))
+        return self.db.run("""INSERT INTO mpls_cores (org_id, name, area_id, auto_addr, transit_base, members, created_by, created_at, updated_at)
+                              VALUES (?,?,?,?,?,?,?,?,?)""", (*fields, user, now, now))
 
     def _cfg(self, core_id, m, area_id):
-        return {"lo_name": f"tm-core-lo-{core_id}", "loopback": m["loopback"], "ifaces": m["ifaces"],
-                "ospf_instance": f"tm-core-{core_id}", "ospf_area": f"tm-core-{core_id}-a", "area_id": area_id}
+        cfg = {"lo_name": f"tm-core-lo-{core_id}", "loopback": m["loopback"], "ifaces": m["ifaces"],
+               "ospf_instance": f"tm-core-{core_id}", "ospf_area": f"tm-core-{core_id}-a", "area_id": area_id}
+        if m.get("addr") and m.get("ifaces"):   # auto-addressing: address the first core interface
+            cfg["addr"] = {"iface": m["ifaces"][0], "cidr": m["addr"]}
+        return cfg
 
     def apply(self, core_id, user):
         with self.lock:
@@ -357,7 +381,8 @@ class MplsCores:
         row = self.db.one("SELECT * FROM mpls_cores WHERE id=?", (core_id,))
         tag = core_tag_for(core_id)
         try:
-            v = self.validate({"org_id": row["org_id"], "area_id": row["area_id"], "members": json.loads(row["members"] or "[]")})
+            v = self.validate({"org_id": row["org_id"], "area_id": row["area_id"], "auto_addr": row["auto_addr"],
+                               "transit_base": row["transit_base"], "members": json.loads(row["members"] or "[]")})
             members = v["members"]
             offline = [m["device"]["name"] for m in members if not m["device"]["online"]]
             if offline:

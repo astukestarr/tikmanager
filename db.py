@@ -173,6 +173,8 @@ CREATE TABLE IF NOT EXISTS ipsec_builds (            -- IPsec Tunnel wizard: a M
 CREATE TABLE IF NOT EXISTS mpls_cores (              -- MPLS Core wizard (experimental): an OSPF area-0 + LDP backbone across N of a client's routers
   id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, name TEXT NOT NULL,
   area_id TEXT NOT NULL DEFAULT '0.0.0.0',           -- OSPF area id (0.0.0.0 = backbone)
+  auto_addr INTEGER NOT NULL DEFAULT 0,              -- 1 = the wizard addresses the backbone: each member gets an address in transit_base on its first core interface (all members share one L2 backbone segment)
+  transit_base TEXT,                                 -- auto_addr: the shared backbone subnet (e.g. 10.254.0.0/24), one host address per member
   members TEXT NOT NULL DEFAULT '[]',                -- JSON: [{device_id, loopback (/32 - OSPF router-id + LDP transport), ifaces:[core-facing interfaces]}]
   status TEXT NOT NULL DEFAULT 'draft',              -- draft / applying / active / failed / disabled
   last_error TEXT, state TEXT, checked_at REAL,      -- state: JSON summary of live OSPF/LDP neighbour counts per member
@@ -559,6 +561,12 @@ class DB:
         if "dualwan_builds" in tables:
             if "lan_iface" not in {r[1] for r in c.execute("PRAGMA table_info(dualwan_builds)")}:
                 c.execute("ALTER TABLE dualwan_builds ADD COLUMN lan_iface TEXT")
+        if "mpls_cores" in tables:
+            cc = {r[1] for r in c.execute("PRAGMA table_info(mpls_cores)")}
+            if "auto_addr" not in cc:
+                c.execute("ALTER TABLE mpls_cores ADD COLUMN auto_addr INTEGER NOT NULL DEFAULT 0")
+            if "transit_base" not in cc:
+                c.execute("ALTER TABLE mpls_cores ADD COLUMN transit_base TEXT")
         if "devices" in tables:
             info = {r[1]: r for r in c.execute("PRAGMA table_info(devices)")}
             for col, ddl in (("hdd_free", "INTEGER"), ("hdd_total", "INTEGER"), ("bad_blocks", "TEXT"), ("fw_current", "TEXT"),

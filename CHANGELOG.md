@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.18.0-beta.1 - 2026-12-01
+
+- **MPLS Core: auto-address the backbone.** The MPLS Core wizard can now address the backbone for you instead of requiring
+  the core-facing links to be pre-addressed. Turn on **Auto-address the backbone** and give a **backbone subnet** (e.g.
+  10.254.0.0/24); the wizard assigns each router a host address in it on its first core interface, so OSPF adjacency forms
+  without you touching the links. (This assumes all core routers share one L2 segment - a core switch or VLAN.) The core
+  status page shows the subnet and each router's assigned backbone IP. Leaving it off keeps the original behaviour (you've
+  already addressed the links). Still experimental - test on a lab first.
+
 ## 4.17.0-beta.1 - 2026-12-01
 
 - **Dual-WAN: load-balancing (PCC) mode.** The Dual-WAN wizard now offers **Load-balance** alongside Failover. In
