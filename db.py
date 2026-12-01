@@ -170,6 +170,14 @@ CREATE TABLE IF NOT EXISTS ipsec_builds (            -- IPsec Tunnel wizard: a M
   last_error TEXT, peer_state TEXT, checked_at REAL,
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
 );
+CREATE TABLE IF NOT EXISTS mpls_cores (              -- MPLS Core wizard (experimental): an OSPF area-0 + LDP backbone across N of a client's routers
+  id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, name TEXT NOT NULL,
+  area_id TEXT NOT NULL DEFAULT '0.0.0.0',           -- OSPF area id (0.0.0.0 = backbone)
+  members TEXT NOT NULL DEFAULT '[]',                -- JSON: [{device_id, loopback (/32 - OSPF router-id + LDP transport), ifaces:[core-facing interfaces]}]
+  status TEXT NOT NULL DEFAULT 'draft',              -- draft / applying / active / failed / disabled
+  last_error TEXT, state TEXT, checked_at REAL,      -- state: JSON summary of live OSPF/LDP neighbour counts per member
+  created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
+);
 CREATE TABLE IF NOT EXISTS mpls_builds (             -- MPLS/VPLS wizard (experimental): an L2 VPLS pseudowire between two of a client's MikroTik routers
   id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, name TEXT NOT NULL,
   a_device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,   -- end A
@@ -177,6 +185,7 @@ CREATE TABLE IF NOT EXISTS mpls_builds (             -- MPLS/VPLS wizard (experi
   b_device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,   -- end B
   b_iface TEXT, b_transit TEXT, b_loopback TEXT, b_bridge TEXT,
   vpls_id INTEGER,                                   -- the VPLS/VC id (same on both ends)
+  core_id INTEGER REFERENCES mpls_cores(id) ON DELETE SET NULL,    -- set = ride an existing MPLS core (loopbacks/LDP already there); null = self-contained (builds its own transit + LDP)
   status TEXT NOT NULL DEFAULT 'draft',              -- draft / applying / active / failed / disabled
   last_error TEXT, a_ldp TEXT, b_ldp TEXT, vpls_state TEXT, checked_at REAL,   -- live LDP-neighbour + VPLS running state
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
@@ -533,6 +542,9 @@ class DB:
             for col in ("latency", "loss"):
                 if col not in mcols:
                     c.execute(f"ALTER TABLE metrics ADD COLUMN {col} REAL")
+        if "mpls_builds" in tables:
+            if "core_id" not in {r[1] for r in c.execute("PRAGMA table_info(mpls_builds)")}:
+                c.execute("ALTER TABLE mpls_builds ADD COLUMN core_id INTEGER REFERENCES mpls_cores(id) ON DELETE SET NULL")
         if "devices" in tables:
             info = {r[1]: r for r in c.execute("PRAGMA table_info(devices)")}
             for col, ddl in (("hdd_free", "INTEGER"), ("hdd_total", "INTEGER"), ("bad_blocks", "TEXT"), ("fw_current", "TEXT"),

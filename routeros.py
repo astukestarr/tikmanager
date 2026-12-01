@@ -25,6 +25,7 @@ RA_TAG = "TikManager remote access"   # comment on everything remote access adds
 WGB_TAG = "TikManager WG"   # WireGuard Builder wizard; each build's objects carry "TikManager WG #<id>" so they remove exactly
 IPSEC_TAG = "TikManager IPsec"   # IPsec Tunnel wizard; each build's objects carry "TikManager IPsec #<id>"
 MPLS_TAG = "TikManager MPLS"   # MPLS/VPLS wizard (experimental); each build's objects carry "TikManager MPLS #<id>"
+MPLS_CORE_TAG = "TikManager MPLS-Core"   # MPLS Core wizard (experimental); each core's objects carry "TikManager MPLS-Core #<id>"
 
 
 class RouterError(Exception):
@@ -1111,32 +1112,34 @@ class RouterOS:
 
     # --- MPLS / VPLS wizard (experimental) --------------------------------------------------------------------
     def mpls_apply(self, cfg, tag):
-        """One end of an experimental VPLS pseudowire. Sets up, all tagged with `tag` so mpls_clear removes exactly what
-        it added: a loopback (a port-less bridge carrying a /32, used as the LDP transport address / LSR id); the transit
-        link address on the interface facing the peer (optional); a route to the peer's loopback via the transit next-hop;
-        an MPLS LDP instance + LDP on the transit interface; the VPLS interface to the peer's loopback; and that VPLS as a
-        port on the chosen LAN bridge. Idempotent - clears its own tag first. RouterOS 7."""
+        """One end of an experimental VPLS pseudowire. Everything is tagged with `tag` so mpls_clear removes exactly what
+        it added. Self-contained (default): a loopback (a port-less bridge carrying a /32 - the LDP transport / LSR id), the
+        transit-link address on the interface facing the peer (optional), a route to the peer's loopback, an MPLS LDP
+        instance + LDP on the transit interface, then the VPLS. When `cfg['core']` is set, the loopback / transit / route /
+        LDP are assumed to come from an MPLS core already on the router, so only the VPLS interface (to the peer's loopback)
+        and its bridge port are added. Idempotent - clears its own tag first. RouterOS 7."""
         self.mpls_clear(tag)
-        self._req("PUT", "/interface/bridge", {"name": cfg["lo_name"], "comment": tag})
-        self._req("PUT", "/ip/address", {"address": cfg["loopback"] + "/32", "interface": cfg["lo_name"], "comment": tag})
-        if cfg.get("transit_addr"):
-            self._req("PUT", "/ip/address", {"address": cfg["transit_addr"], "interface": cfg["transit_iface"], "comment": tag})
-        self._req("PUT", "/ip/route", {"dst-address": cfg["peer_loopback"] + "/32", "gateway": cfg["peer_transit_ip"], "comment": tag})
-        # LDP instance (transport = our loopback). RouterOS 7 spellings vary across versions, so try richer forms first.
-        base = {"lsr-id": cfg["loopback"], "transport-addresses": cfg["loopback"], "comment": tag}
-        for extra in ({"vrf": "main", "afi": "ip"}, {"vrf": "main"}, {}):
-            try:
-                self._req("PUT", "/mpls/ldp", {**base, **extra})
-                break
-            except RouterError:
-                if not extra:
-                    raise
-        inst = next((x for x in (self.optional(lambda: self.get(f"/mpls/ldp?comment={urllib.parse.quote(tag)}"), []) or [])
-                     if x.get("comment") == tag), None)
-        ifbody = {"interface": cfg["transit_iface"], "comment": tag}
-        if inst and inst.get(".id"):
-            ifbody["ldp"] = inst[".id"]
-        self._req("PUT", "/mpls/ldp/interface", ifbody)
+        if not cfg.get("core"):   # self-contained: build the loopback, transit link, route and LDP ourselves
+            self._req("PUT", "/interface/bridge", {"name": cfg["lo_name"], "comment": tag})
+            self._req("PUT", "/ip/address", {"address": cfg["loopback"] + "/32", "interface": cfg["lo_name"], "comment": tag})
+            if cfg.get("transit_addr"):
+                self._req("PUT", "/ip/address", {"address": cfg["transit_addr"], "interface": cfg["transit_iface"], "comment": tag})
+            self._req("PUT", "/ip/route", {"dst-address": cfg["peer_loopback"] + "/32", "gateway": cfg["peer_transit_ip"], "comment": tag})
+            # LDP instance (transport = our loopback). RouterOS 7 spellings vary across versions, so try richer forms first.
+            base = {"lsr-id": cfg["loopback"], "transport-addresses": cfg["loopback"], "comment": tag}
+            for extra in ({"vrf": "main", "afi": "ip"}, {"vrf": "main"}, {}):
+                try:
+                    self._req("PUT", "/mpls/ldp", {**base, **extra})
+                    break
+                except RouterError:
+                    if not extra:
+                        raise
+            inst = next((x for x in (self.optional(lambda: self.get(f"/mpls/ldp?comment={urllib.parse.quote(tag)}"), []) or [])
+                         if x.get("comment") == tag), None)
+            ifbody = {"interface": cfg["transit_iface"], "comment": tag}
+            if inst and inst.get(".id"):
+                ifbody["ldp"] = inst[".id"]
+            self._req("PUT", "/mpls/ldp/interface", ifbody)
         self._req("PUT", "/interface/vpls", {"name": cfg["vpls_name"], "peer": cfg["peer_loopback"],
                                              "vpls-id": str(cfg["vpls_id"]), "disabled": "no", "comment": tag})
         self._req("PUT", "/interface/bridge/port", {"bridge": cfg["bridge"], "interface": cfg["vpls_name"], "comment": tag})
@@ -1164,6 +1167,53 @@ class RouterOS:
             if v.get("name") == vpls_name:
                 running = str(v.get("running")) in ("true", "yes")
         return ldp_up, running
+
+    def mpls_core_apply(self, cfg, tag):
+        """One router's share of an experimental MPLS core: a loopback (/32 - OSPF router-id and LDP transport); OSPF (an
+        instance, a backbone area, the loopback advertised passive and each core-facing interface active); and MPLS LDP on
+        each core-facing interface. All tagged with `tag`. Idempotent. RouterOS 7. The core-facing links must already be
+        IP-addressed and reach the other members - this adds the OSPF+LDP control plane and the loopback, not link addresses."""
+        self.mpls_core_clear(tag)
+        self._req("PUT", "/interface/bridge", {"name": cfg["lo_name"], "comment": tag})
+        self._req("PUT", "/ip/address", {"address": cfg["loopback"] + "/32", "interface": cfg["lo_name"], "comment": tag})
+        self._req("PUT", "/routing/ospf/instance", {"name": cfg["ospf_instance"], "router-id": cfg["loopback"], "comment": tag})
+        self._req("PUT", "/routing/ospf/area", {"name": cfg["ospf_area"], "instance": cfg["ospf_instance"], "area-id": cfg["area_id"], "comment": tag})
+        self._req("PUT", "/routing/ospf/interface-template", {"interfaces": cfg["lo_name"], "area": cfg["ospf_area"], "passive": "yes", "comment": tag})
+        for ifc in cfg["ifaces"]:
+            self._req("PUT", "/routing/ospf/interface-template", {"interfaces": ifc, "area": cfg["ospf_area"], "comment": tag})
+        base = {"lsr-id": cfg["loopback"], "transport-addresses": cfg["loopback"], "comment": tag}
+        for extra in ({"vrf": "main", "afi": "ip"}, {"vrf": "main"}, {}):
+            try:
+                self._req("PUT", "/mpls/ldp", {**base, **extra})
+                break
+            except RouterError:
+                if not extra:
+                    raise
+        inst = next((x for x in (self.optional(lambda: self.get(f"/mpls/ldp?comment={urllib.parse.quote(tag)}"), []) or [])
+                     if x.get("comment") == tag), None)
+        for ifc in cfg["ifaces"]:
+            body = {"interface": ifc, "comment": tag}
+            if inst and inst.get(".id"):
+                body["ldp"] = inst[".id"]
+            self._req("PUT", "/mpls/ldp/interface", body)
+
+    def mpls_core_clear(self, tag):
+        """Remove every object an MPLS core added on this router (matched by its exact `tag`), in reverse-dependency order."""
+        q = urllib.parse.quote(tag)
+        for menu in ("/mpls/ldp/interface", "/mpls/ldp", "/routing/ospf/interface-template", "/routing/ospf/area",
+                     "/routing/ospf/instance", "/ip/address", "/interface/bridge"):
+            for r in self.optional(lambda menu=menu: self.get(f"{menu}?comment={q}"), []) or []:
+                if r.get("comment") == tag:
+                    self._req("DELETE", f"{menu}/{r['.id']}")
+
+    def core_status(self, loopback):
+        """(ospf_neighbours, ldp_neighbours): how many OSPF neighbours are Full/2-Way and how many LDP neighbours are
+        operational on this router. Best-effort - field names vary across RouterOS 7, and this feature is experimental."""
+        ospf = sum(1 for nb in (self.optional(lambda: self.get("/routing/ospf/neighbor"), []) or [])
+                   if str(nb.get("state") or "").lower().replace(" ", "-") in ("full", "2-way", "two-way"))
+        ldp = sum(1 for nb in (self.optional(lambda: self.get("/mpls/ldp/neighbor"), []) or [])
+                  if str(nb.get("operational") or nb.get("state") or "").lower() in ("yes", "true", "operational", "established"))
+        return ospf, ldp
 
     def bgp_instance(self):
         """The router's existing BGP instance as {name, as}, or None. A router has one AS, so the builder reuses this
@@ -2250,6 +2300,16 @@ class SimRouter:
     def vpls_status(self, vpls_name, peer_loopback):
         on = any(c.get("vpls_name") == vpls_name for c in (self._sim().get("mpls") or {}).values())
         return (True, True) if on else (False, None)
+
+    def mpls_core_apply(self, cfg, tag):
+        time.sleep(0.3)
+        self._sim().setdefault("mpls_core", {})[tag] = cfg
+
+    def mpls_core_clear(self, tag):
+        (self._sim().get("mpls_core") or {}).pop(tag, None)
+
+    def core_status(self, loopback):
+        return (2, 2) if (self._sim().get("mpls_core")) else (0, 0)
 
     def bgp_existing_as(self):
         return None   # simulated routers have no pre-existing BGP, so the wizard exercises the create-new path

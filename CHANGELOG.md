@@ -3,6 +3,20 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.14.0-beta.2 - 2026-12-01
+
+- **New wizard: MPLS Core - experimental**, and VPLS can now ride it. A second Router Wizard card builds an **OSPF
+  area-0 + LDP backbone** across several of a client's routers: each member gets a loopback (its OSPF router-id and LDP
+  transport), OSPF advertises the loopbacks and forms adjacency on the core-facing interfaces you list, and LDP runs on
+  the same interfaces - so **any two members can carry a VPLS even when they aren't directly linked** (multi-hop), not
+  just a directly-cabled pair. Each router is backed up first; everything is tagged `TikManager MPLS-Core #<id>` for
+  clean removal; the status page shows live OSPF/LDP neighbour counts per router.
+- The **MPLS (VPLS)** wizard now has an **"MPLS core"** option: attach a circuit to a core and it skips its own
+  loopback/transit/LDP (the core provides them) - you just pick two member routers and the LAN bridge at each end. A core
+  that a VPLS circuit is riding can't be disabled or deleted until the circuit is removed.
+  **Experimental:** the core-facing links must already be IP-addressed and reach each other (this adds the OSPF+LDP
+  control plane, not the link addressing); verify on a lab before production.
+
 ## 4.14.0-beta.1 - 2026-12-01
 
 - **New wizard: MPLS (VPLS) - experimental.** A new card in the Router Wizard builds an **L2 VPLS pseudowire** between

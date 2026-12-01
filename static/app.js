@@ -6513,8 +6513,10 @@ const WIZARDS = [
     desc: "Connect two routers with a point-to-point WireGuard tunnel - static routes or BGP, step by step." },
   { view: "ipsec", title: "IPsec Tunnel", icon: "security",
     desc: "Connect a MikroTik to an any-brand firewall (Fortinet, Cisco, pfSense...) with a policy-based IPsec tunnel." },
+  { view: "mplscore", title: "MPLS Core", icon: "wizards", experimental: true,
+    desc: "Build an OSPF + LDP backbone across several routers, so loopbacks are reachable and VPLS can span more than a directly-linked pair." },
   { view: "mpls", title: "MPLS (VPLS)", icon: "wizards", experimental: true,
-    desc: "Stretch a LAN between two sites over MPLS - an L2 VPLS pseudowire between two of a client's routers." },
+    desc: "Stretch a LAN between two sites over MPLS - an L2 VPLS pseudowire, self-contained or riding an MPLS core." },
 ];
 function wizardsLanding() {
   $("main").innerHTML = `<div class="row"><h1>Router Wizard</h1></div>
@@ -6565,44 +6567,46 @@ async function mplsForm(isNew, build, cands, orgs) {
   if (!allOrgs.length) { try { allOrgs = await api("/api/orgs"); } catch { allOrgs = []; } }
   if (isNew && !allOrgs.length) { $("main").innerHTML = `<p><a href="#mpls">← MPLS (VPLS)</a></p><div class="card"><p class="muted">Add a client first.</p></div>`; return; }
   const b = build || {};
-  const st = { org_id: build ? build.org_id : allOrgs[0].id };
-  if (isNew) cands = (await api(`/api/mpls-candidates?org_id=${st.org_id}`)).candidates;
+  const st = { org_id: build ? build.org_id : allOrgs[0].id, core_id: b.core_id || 0 };
+  let cores = [];
+  const loadCands = async () => { try { const r = await api(`/api/mpls-candidates?org_id=${st.org_id}`); cands = r.candidates; cores = r.cores || []; } catch { cands = []; cores = []; } };
+  await loadCands();
   const vplsDefault = b.vpls_id || (100 + Math.floor(Math.random() * 900));
   const say = (m, ok) => { const s = $("mplsSay"); if (s) { s.textContent = m; s.className = `status ${ok ? "ok" : "err"}`; } };
-  const devOpts = (sel) => `<option value="">Pick a router…</option>` + cands.map((d) => `<option value="${d.id}" ${d.id === sel ? "selected" : ""}>${esc(d.name)}${d.online ? "" : " (offline)"}</option>`).join("");
+  const core = () => cores.find((c) => c.id === st.core_id);
+  const devOpts = (sel) => { const c = core(); const list = c ? cands.filter((d) => c.device_ids.includes(d.id)) : cands;
+    return `<option value="">Pick a router…</option>` + list.map((d) => `<option value="${d.id}" ${d.id === sel ? "selected" : ""}>${esc(d.name)}${d.online ? "" : " (offline)"}</option>`).join(""); };
   const draw = () => {
+    const onCore = !!st.core_id;
+    const endFields = (x, dev, lo) => `<label class="field">Router <select id="mpls${x.toUpperCase()}">${devOpts(dev)}</select></label>
+      ${onCore ? "" : `<label class="field">Link interface (facing the other site) <input id="mpls${x.toUpperCase()}if" maxlength="60" value="${esc(b[x + "_iface"] || "")}" placeholder="ether1"></label>`}
+      <label class="field">LAN bridge to extend <input id="mpls${x.toUpperCase()}br" maxlength="60" value="${esc(b[x + "_bridge"] || "bridge")}"></label>
+      ${onCore ? "" : `<label class="field">Loopback (/32) <input id="mpls${x.toUpperCase()}lo" maxlength="40" value="${esc(b[x + "_loopback"] || lo)}"></label>
+      <label class="field">Transit address <input id="mpls${x.toUpperCase()}tr" maxlength="40" value="${esc(b[x + "_transit"] || (lo === "10.255.0.1" ? "10.255.255.1/30" : "10.255.255.2/30"))}"></label>`}`;
     $("main").innerHTML = `<p><a href="#mpls">← MPLS (VPLS)</a></p>
       <div class="row"><h1>${isNew ? "New VPLS circuit" : esc(b.name || "VPLS circuit")}</h1> <span class="pill">Experimental</span></div>
-      <div class="card wiz-note"><p class="small">This builds MPLS/LDP and a VPLS pseudowire on both routers to bridge two LANs into one L2 domain. The two routers must share a link on
-        the interfaces you choose. MPLS is sensitive to the wider topology and RouterOS version - <b>test on a lab or non-production pair first</b>. Both routers are backed up before any change.</p></div>
+      <div class="card wiz-note"><p class="small">${onCore
+        ? "Riding the selected <b>MPLS core</b>: pick two of its routers - the core already provides the loopbacks and MPLS, so you only choose the LAN bridge to extend at each end. Both routers are backed up before any change."
+        : "This builds MPLS/LDP and a VPLS pseudowire on both routers to bridge two LANs into one L2 domain. The two routers must share a link on the interfaces you choose. To span more than a directly-linked pair, build an <b>MPLS Core</b> first and attach it below. <b>Test on a lab or non-production pair first.</b> Both routers are backed up before any change."}</p></div>
       <div class="card"><div class="grid2">
         ${isNew ? `<label class="field">Client <select id="mplsOrg">${allOrgs.map((o) => `<option value="${o.id}" ${o.id === st.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>` : `<div class="kv"><span>Client</span><span>${esc(b.org || "")}</span></div>`}
         <label class="field">Name <input id="mplsName" maxlength="80" value="${esc(b.name || "VPLS circuit")}"></label>
-      </div></div>
+        <label class="field">MPLS core <select id="mplsCore"><option value="0">None - self-contained</option>${cores.map((c) => `<option value="${c.id}" ${c.id === st.core_id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
+      </div>${!cores.length && isNew ? `<p class="small muted">No MPLS cores for this client yet - build one in the <a href="#mplscore">MPLS Core</a> wizard to span more than a directly-linked pair.</p>` : ""}</div>
       <div class="grid2">
-        <div class="card"><h2>Site A</h2>
-          <label class="field">Router <select id="mplsA">${devOpts(b.a_device_id)}</select></label>
-          <label class="field">Link interface (facing site B) <input id="mplsAif" maxlength="60" value="${esc(b.a_iface || "")}" placeholder="ether1"></label>
-          <label class="field">LAN bridge to extend <input id="mplsAbr" maxlength="60" value="${esc(b.a_bridge || "bridge")}"></label>
-          <label class="field">Loopback (/32) <input id="mplsAlo" maxlength="40" value="${esc(b.a_loopback || "10.255.0.1")}"></label>
-          <label class="field">Transit address <input id="mplsAtr" maxlength="40" value="${esc(b.a_transit || "10.255.255.1/30")}"></label>
-        </div>
-        <div class="card"><h2>Site B</h2>
-          <label class="field">Router <select id="mplsB">${devOpts(b.b_device_id)}</select></label>
-          <label class="field">Link interface (facing site A) <input id="mplsBif" maxlength="60" value="${esc(b.b_iface || "")}" placeholder="ether1"></label>
-          <label class="field">LAN bridge to extend <input id="mplsBbr" maxlength="60" value="${esc(b.b_bridge || "bridge")}"></label>
-          <label class="field">Loopback (/32) <input id="mplsBlo" maxlength="40" value="${esc(b.b_loopback || "10.255.0.2")}"></label>
-          <label class="field">Transit address <input id="mplsBtr" maxlength="40" value="${esc(b.b_transit || "10.255.255.2/30")}"></label>
-        </div>
+        <div class="card"><h2>Site A</h2>${endFields("a", b.a_device_id, "10.255.0.1")}</div>
+        <div class="card"><h2>Site B</h2>${endFields("b", b.b_device_id, "10.255.0.2")}</div>
       </div>
       <div class="card"><label class="field">VPLS id <input id="mplsVid" type="number" min="1" value="${esc(String(vplsDefault))}"></label>
-        <p class="small muted">A number identifying this pseudowire; the same on both ends. The two transit addresses must be on the same small subnet (a /30 is typical), one per router.</p></div>
+        <p class="small muted">A number identifying this pseudowire; the same on both ends.${onCore ? "" : " The two transit addresses must be on the same small subnet (a /30 is typical), one per router."}</p></div>
       <div class="actions"><button class="btn primary" type="button" id="mplsApply">Save &amp; apply</button><button class="btn" type="button" id="mplsSave">Save draft</button>
         <span class="status" id="mplsSay"></span></div>`;
-    $("mplsOrg")?.addEventListener("change", async (e) => { st.org_id = +e.target.value; try { cands = (await api(`/api/mpls-candidates?org_id=${st.org_id}`)).candidates; } catch { cands = []; } draw(); });
-    const collect = () => ({ id: b.id || null, org_id: st.org_id, name: $("mplsName").value, a_device_id: +$("mplsA").value, b_device_id: +$("mplsB").value,
-      a_iface: $("mplsAif").value, b_iface: $("mplsBif").value, a_bridge: $("mplsAbr").value, b_bridge: $("mplsBbr").value,
-      a_loopback: $("mplsAlo").value, b_loopback: $("mplsBlo").value, a_transit: $("mplsAtr").value, b_transit: $("mplsBtr").value, vpls_id: +$("mplsVid").value });
+    $("mplsOrg")?.addEventListener("change", async (e) => { st.org_id = +e.target.value; st.core_id = 0; await loadCands(); draw(); });
+    $("mplsCore").addEventListener("change", (e) => { st.core_id = +e.target.value; draw(); });
+    const collect = () => ({ id: b.id || null, org_id: st.org_id, name: $("mplsName").value, core_id: st.core_id || null,
+      a_device_id: +$("mplsA").value, b_device_id: +$("mplsB").value,
+      a_iface: $("mplsAif")?.value || "", b_iface: $("mplsBif")?.value || "", a_bridge: $("mplsAbr").value, b_bridge: $("mplsBbr").value,
+      a_loopback: $("mplsAlo")?.value || "", b_loopback: $("mplsBlo")?.value || "", a_transit: $("mplsAtr")?.value || "", b_transit: $("mplsBtr")?.value || "", vpls_id: +$("mplsVid").value });
     const save = async (apply) => {
       try { const r = await post("/api/mpls-builds", { ...collect(), apply }); mplsEdit = false; go("mpls", apply ? String(r.id) : ""); }
       catch (e) { say(e.message); }
@@ -6647,6 +6651,118 @@ async function mplsStatus(build, cands) {
   clearTimeout(window._mplsStatusT);
   if (["active", "applying", "failed"].includes(build.status)) window._mplsStatusT = setTimeout(async () => {
     if (location.hash === `#mpls/${build.id}`) { try { const r = await api(`/api/mpls-builds/${build.id}`); if (!mplsEdit) mplsStatus(r.build, r.candidates); } catch (e) { /* keep showing */ } }
+  }, 5000);
+}
+
+// ===== Router Wizard > MPLS Core - experimental (mplsbuild.py MplsCores) =============================================
+let mplsCoreEdit = false;
+async function mplsCoreView(arg) {
+  if (!arg) return mplsCoreList();
+  const isNew = arg === "new";
+  let core = null, cands = [];
+  const orgs = isNew ? await api("/api/orgs") : [];
+  if (!isNew) {
+    try { ({ core, candidates: cands } = await api(`/api/mpls-cores/${arg}`)); }
+    catch { return go("mplscore"); }
+    if (core.status !== "draft" && !mplsCoreEdit) return mplsCoreStatus(core, cands);
+  }
+  return mplsCoreForm(isNew, core, cands, orgs);
+}
+
+async function mplsCoreList() {
+  const rows = await api("/api/mpls-cores");
+  $("main").innerHTML = `<p><a href="#wizards">← Router Wizard</a></p>
+    <div class="row"><h1>MPLS Core</h1> <span class="pill">Experimental</span><span class="spacer"></span>
+      ${isTech() ? `<button class="btn primary" type="button" id="mcNew">New core</button>` : ""}</div>
+    <p class="muted">Build an <b>OSPF area-0 + LDP backbone</b> across several of a client's routers: each gets a loopback, OSPF advertises the loopbacks, and LDP exchanges
+      MPLS labels - so any two members can carry a VPLS even when they aren't directly linked. The core-facing links must already be IP-addressed and reach each other; the
+      wizard adds the control plane. Each router is backed up first and everything is tagged for clean removal. <b>Experimental - verify on real hardware.</b></p>
+    <div class="card">${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Core</th><th>Client</th><th>Routers</th><th>Status</th><th>Last applied</th></tr></thead><tbody>
+      ${rows.map((c) => `<tr class="click" data-mc="${c.id}"><td><b>${esc(c.name)}</b></td><td>${esc(c.org)}</td><td>${c.members.length} router${c.members.length === 1 ? "" : "s"}</td>
+        <td>${vpnPill(c.status)}${c.up ? ` <span class="pill up-done">up</span>` : ""}${c.last_error ? `<div class="small status err">${esc(c.last_error)}</div>` : ""}</td>
+        <td class="small">${c.last_applied ? ago(c.last_applied) : "never"}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No cores yet.${isTech() ? " Click New core to create one." : ""}</p>`}</div>`;
+  $("mcNew")?.addEventListener("click", () => go("mplscore", "new"));
+  document.querySelectorAll("[data-mc]").forEach((r) => r.addEventListener("click", () => go("mplscore", r.dataset.mc)));
+  clearTimeout(window._mcListT);
+  if (rows.some((c) => c.status === "applying")) window._mcListT = setTimeout(() => { if (location.hash === "#mplscore") mplsCoreList(); }, 3000);
+}
+
+async function mplsCoreForm(isNew, core, cands, orgs) {
+  let allOrgs = orgs.length ? orgs : [];
+  if (!allOrgs.length) { try { allOrgs = await api("/api/orgs"); } catch { allOrgs = []; } }
+  if (isNew && !allOrgs.length) { $("main").innerHTML = `<p><a href="#mplscore">← MPLS Core</a></p><div class="card"><p class="muted">Add a client first.</p></div>`; return; }
+  const c = core || {};
+  const st = { org_id: core ? core.org_id : allOrgs[0].id, name: c.name || "MPLS core", area_id: c.area_id || "0.0.0.0",
+    members: (c.members && c.members.length ? c.members.map((m) => ({ device_id: m.device_id, loopback: m.loopback, ifaces: (m.ifaces || []).join(", ") }))
+      : [{ device_id: 0, loopback: "10.255.0.1", ifaces: "" }, { device_id: 0, loopback: "10.255.0.2", ifaces: "" }]) };
+  const loadCands = async () => { try { cands = (await api(`/api/mpls-candidates?org_id=${st.org_id}`)).candidates; } catch { cands = []; } };
+  if (isNew) await loadCands();
+  const say = (m, ok) => { const s = $("mcSay"); if (s) { s.textContent = m; s.className = `status ${ok ? "ok" : "err"}`; } };
+  const devOpts = (sel) => `<option value="">Pick a router…</option>` + cands.map((d) => `<option value="${d.id}" ${d.id === sel ? "selected" : ""}>${esc(d.name)}${d.online ? "" : " (offline)"}</option>`).join("");
+  const readInputs = () => { st.name = $("mcName")?.value ?? st.name; st.area_id = $("mcArea")?.value ?? st.area_id;
+    st.members = st.members.map((m, i) => ({ device_id: +($(`mcDev${i}`)?.value || 0), loopback: $(`mcLo${i}`)?.value ?? m.loopback, ifaces: $(`mcIf${i}`)?.value ?? m.ifaces })); };
+  const draw = () => {
+    $("main").innerHTML = `<p><a href="#mplscore">← MPLS Core</a></p>
+      <div class="row"><h1>${isNew ? "New MPLS core" : esc(c.name || "MPLS core")}</h1> <span class="pill">Experimental</span></div>
+      <div class="card wiz-note"><p class="small">Each router gets a loopback (its OSPF router-id and LDP transport). OSPF (area ${esc(st.area_id)}) advertises the loopbacks and forms adjacency on the
+        core-facing interfaces you list; LDP runs on the same interfaces. <b>The core-facing links must already be IP-addressed and reach each other</b> - this adds the OSPF+LDP
+        control plane, not the link addressing. Test on a lab first.</p></div>
+      <div class="card"><div class="grid2">
+        ${isNew ? `<label class="field">Client <select id="mcOrg">${allOrgs.map((o) => `<option value="${o.id}" ${o.id === st.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>` : `<div class="kv"><span>Client</span><span>${esc(c.org || "")}</span></div>`}
+        <label class="field">Name <input id="mcName" maxlength="80" value="${esc(st.name)}"></label>
+        <label class="field">OSPF area <input id="mcArea" maxlength="20" value="${esc(st.area_id)}"></label>
+      </div></div>
+      <div class="card"><h2>Routers in the core</h2>
+        <div class="table-wrap"><table><thead><tr><th>Router</th><th>Loopback (/32)</th><th>Core-facing interfaces</th><th></th></tr></thead><tbody>
+        ${st.members.map((m, i) => `<tr>
+          <td><select id="mcDev${i}">${devOpts(m.device_id)}</select></td>
+          <td><input id="mcLo${i}" class="mono" maxlength="40" value="${esc(m.loopback)}"></td>
+          <td><input id="mcIf${i}" maxlength="200" value="${esc(m.ifaces)}" placeholder="ether1, ether2"></td>
+          <td>${st.members.length > 2 ? `<button class="btn" type="button" data-mcrm="${i}">Remove</button>` : ""}</td></tr>`).join("")}
+        </tbody></table></div>
+        <div class="row"><button class="btn" type="button" id="mcAdd">Add a router</button></div>
+        <p class="small muted">List each router's interfaces that connect to the other core members (comma-separated). OSPF + LDP run on those.</p></div>
+      <div class="actions"><button class="btn primary" type="button" id="mcApply">Save &amp; apply</button><button class="btn" type="button" id="mcSave">Save draft</button>
+        <span class="status" id="mcSay"></span></div>`;
+    $("mcOrg")?.addEventListener("change", async (e) => { readInputs(); st.org_id = +e.target.value; st.members = st.members.map((m) => ({ ...m, device_id: 0 })); await loadCands(); draw(); });
+    $("mcAdd").addEventListener("click", () => { readInputs(); st.members.push({ device_id: 0, loopback: `10.255.0.${st.members.length + 1}`, ifaces: "" }); draw(); });
+    document.querySelectorAll("[data-mcrm]").forEach((bt) => bt.addEventListener("click", () => { readInputs(); st.members.splice(+bt.dataset.mcrm, 1); draw(); }));
+    const collect = () => { readInputs(); return { id: c.id || null, org_id: st.org_id, name: st.name, area_id: st.area_id,
+      members: st.members.map((m) => ({ device_id: m.device_id, loopback: m.loopback, ifaces: String(m.ifaces || "").split(",").map((x) => x.trim()).filter(Boolean) })) }; };
+    const save = async (apply) => { try { const r = await post("/api/mpls-cores", { ...collect(), apply }); mplsCoreEdit = false; go("mplscore", apply ? String(r.id) : ""); } catch (e) { say(e.message); } };
+    $("mcSave").addEventListener("click", () => save(false));
+    $("mcApply").addEventListener("click", () => save(true));
+  };
+  draw();
+}
+
+async function mplsCoreStatus(core, cands) {
+  const ro = !isTech();
+  const nb = (v) => v == null ? "<span class='muted'>unknown</span>" : `<span class="${v.ospf && v.ldp ? "status ok" : "status err"}">OSPF ${v.ospf} · LDP ${v.ldp}</span>`;
+  const byId = {}; (cands || []).forEach((d) => (byId[d.id] = d.name));
+  $("main").innerHTML = `<p><a href="#mplscore">← MPLS Core</a></p>
+    <div class="row"><h1>${esc(core.name)}</h1> <span class="pill">Experimental</span> <span id="mcPill">${vpnPill(core.status)}${core.up ? ` <span class="pill up-done">up</span>` : ""}</span></div>
+    ${core.last_error ? `<div class="card"><p class="status err">${esc(core.last_error)}</p></div>` : ""}
+    <div class="card"><h2>Core</h2><div class="kv"><span>OSPF area</span><span class="mono">${esc(core.area_id || "0.0.0.0")}</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Router</th><th>Loopback</th><th>Interfaces</th><th>Neighbours</th></tr></thead><tbody>
+      ${(core.members || []).map((m) => `<tr><td>${esc(byId[m.device_id] || ("#" + m.device_id))}</td><td class="mono">${esc(m.loopback)}</td>
+        <td class="mono small">${(m.ifaces || []).map(esc).join(", ")}</td><td>${nb((core.state || {})[String(m.device_id)])}</td></tr>`).join("")}
+      </tbody></table></div>
+      ${ro ? "" : `<div class="actions"><button class="btn primary" type="button" id="mcEditBtn">Edit settings</button><button class="btn" type="button" id="mcReapply">Re-apply</button>
+        ${core.status !== "disabled" ? `<button class="btn" type="button" id="mcDisable">Disable</button>` : ""}<button class="btn danger" type="button" id="mcDelete">Delete</button>
+        <span class="status" id="mcSay"></span></div>`}</div>`;
+  const say = (m, ok) => { const s = $("mcSay"); if (s) { s.textContent = m; s.className = `status ${ok ? "ok" : "err"}`; } };
+  $("mcEditBtn")?.addEventListener("click", () => { mplsCoreEdit = true; mplsCoreForm(false, core, cands, []); });
+  $("mcReapply")?.addEventListener("click", async () => { try { await post(`/api/mpls-cores/${core.id}/apply`); say("Applying to the routers…", true); } catch (e) { say(e.message); } });
+  $("mcDisable")?.addEventListener("click", async () => { try { await post(`/api/mpls-cores/${core.id}/disable`); say("Removing from the routers…", true); } catch (e) { say(e.message); } });
+  $("mcDelete")?.addEventListener("click", async (e) => {
+    if (e.target.dataset.confirm !== "1") { e.target.dataset.confirm = "1"; e.target.textContent = "Click again to delete"; return; }
+    try { await post(`/api/mpls-cores/${core.id}/delete`); go("mplscore"); } catch (err) { say(err.message); }
+  });
+  clearTimeout(window._mcStatusT);
+  if (["active", "applying", "failed"].includes(core.status)) window._mcStatusT = setTimeout(async () => {
+    if (location.hash === `#mplscore/${core.id}`) { try { const r = await api(`/api/mpls-cores/${core.id}`); if (!mplsCoreEdit) mplsCoreStatus(r.core, r.candidates); } catch (e) { /* keep showing */ } }
   }, 5000);
 }
 
@@ -7925,7 +8041,7 @@ function renderNav() {
 }
 function navActive() {
   const [h, arg] = location.hash.slice(1).split("/");
-  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls") ? "wizards" : h || "dashboard";
+  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore") ? "wizards" : h || "dashboard";
   const a = h === "routers" ? arg || "" : "";
   document.querySelectorAll("#navItems [data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === v && (v !== "routers" || (b.dataset.arg || "") === a)));
   document.querySelectorAll("#navItems .nav-group").forEach((g) => {   // the open page's group stays open
@@ -8060,7 +8176,7 @@ async function refreshNavCounts() {
   } catch (e) { return; }
   renderNav();
 }
-const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
+const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
 async function go(v, arg) {
   view = v;
   rView.hold = false;
@@ -8161,7 +8277,7 @@ async function init() {
   });
   const route = () => {
     const [h, arg] = location.hash.slice(1).split("/");
-    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
+    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
   };
   window.addEventListener("hashchange", route);   // links, typed URLs and Back (go() uses replaceState, which doesn't fire this)
   route();

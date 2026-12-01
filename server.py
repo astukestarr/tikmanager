@@ -39,7 +39,7 @@ from diagnostics import Diagnostics
 import diagbundle
 from ipam import Ipam, IpamError
 from ipsecbuild import IpsecBuilds, IpsecError
-from mplsbuild import MplsBuilds, MplsError
+from mplsbuild import MplsBuilds, MplsCores, MplsError
 from firewall import Firewall, FirewallError
 from ports import Ports, PortsError
 from secevents import SecurityEvents
@@ -149,6 +149,7 @@ vpns = Vpns(db, poller.client, backups)
 wgbuilds = WgBuilds(db, poller.client, backups)   # Router Wizard > WireGuard Builder: point-to-point tunnel between two routers
 ipsecbuilds = IpsecBuilds(db, poller.client, backups, backups.vault)   # Router Wizard > IPsec Tunnel: MikroTik to any-brand far end
 mplsbuilds = MplsBuilds(db, poller.client, backups)   # Router Wizard > MPLS (VPLS): experimental L2 pseudowire between two routers
+mplscores = MplsCores(db, poller.client, backups)   # Router Wizard > MPLS Core: experimental OSPF+LDP backbone across routers
 diag = Diagnostics(db, poller.client, settings, poller.api_password)   # Diagnostics: Traffic Watch, Speed Test, Link test
 ipam = Ipam(db, poller.client, settings)   # IPAM: separated /ipam workspace - subnets/addresses discovered from routers + manual
 remote = RemoteAccess(db, poller.client, backups)   # Router page > Remote access (WireGuard for Windows into a router)
@@ -501,6 +502,23 @@ class Handler(BaseHTTPRequestHandler):
         b["up"] = b["status"] == "active" and b.get("vpls_state") == "up"
         b["busy"] = b["id"] in mplsbuilds.busy
         return b
+
+    def mplscore_row(self, c):
+        """Decode an mpls_cores row for the API: members + live neighbour state JSON out, a busy flag, and whether the core
+        looks up (every member reporting at least one OSPF and one LDP neighbour)."""
+        c = dict(c)
+        c["members"] = json.loads(c.get("members") or "[]")
+        state = json.loads(c.get("state") or "{}")
+        c["state"] = state
+        vals = [state.get(str(m["device_id"])) for m in c["members"]]
+        c["up"] = c["status"] == "active" and bool(vals) and all(v and v.get("ospf") and v.get("ldp") for v in vals)
+        c["busy"] = c["id"] in mplscores.busy
+        return c
+
+    def mpls_cores_for(self, org_id):
+        """Active MPLS cores for a client, for the VPLS wizard to offer as an attach point: id, name and member device ids."""
+        return [{"id": c["id"], "name": c["name"], "device_ids": [m["device_id"] for m in json.loads(c["members"] or "[]")]}
+                for c in db.q("SELECT id, name, members FROM mpls_cores WHERE org_id=? AND status='active' ORDER BY name", (org_id,))]
 
     def diag_row(self, r):
         """A diag_runs row decoded for the API (params/result JSON out), with a busy flag."""
@@ -1803,10 +1821,21 @@ class Handler(BaseHTTPRequestHandler):
                           LEFT JOIN devices a ON a.id = b.a_device_id LEFT JOIN devices bd ON bd.id = b.b_device_id WHERE b.id=?""", (m.group(1),))
             if not b:
                 raise HttpError(404, "Circuit not found.")
-            return self.json({"build": self.mpls_row(b), "candidates": self.vpn_candidates(b["org_id"], None)})
+            return self.json({"build": self.mpls_row(b), "candidates": self.vpn_candidates(b["org_id"], None), "cores": self.mpls_cores_for(b["org_id"])})
         if path == "/api/mpls-candidates":
             self.require(tech=True)
-            return self.json({"candidates": self.vpn_candidates(int(q.get("org_id") or 0), None)})
+            oid = int(q.get("org_id") or 0)
+            return self.json({"candidates": self.vpn_candidates(oid, None), "cores": self.mpls_cores_for(oid)})
+        if path == "/api/mpls-cores":
+            self.require(tech=True)
+            rows = db.q("SELECT c.*, o.name AS org FROM mpls_cores c JOIN orgs o ON o.id = c.org_id ORDER BY o.name, c.name")
+            return self.json([self.mplscore_row(c) for c in rows])
+        if m := re.fullmatch(r"/api/mpls-cores/(\d+)", path):
+            self.require(tech=True)
+            c = db.one("SELECT c.*, o.name AS org FROM mpls_cores c JOIN orgs o ON o.id = c.org_id WHERE c.id=?", (m.group(1),))
+            if not c:
+                raise HttpError(404, "Core not found.")
+            return self.json({"core": self.mplscore_row(c), "candidates": self.vpn_candidates(c["org_id"], None)})
         if m := re.fullmatch(r"/api/devices/(\d+)/ipsec-adoptable", path):   # existing (non-wizard) IPsec peers to import
             s = self.require(tech=True)
             d = self.device_for(s, m.group(1))
@@ -3508,7 +3537,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(404, "Circuit not found.")
             build = {"org_id": int(b.get("org_id") or 0), "name": str(b.get("name") or "").strip()[:80] or "VPLS circuit",
                      "a_device_id": int(b.get("a_device_id") or 0), "b_device_id": int(b.get("b_device_id") or 0),
-                     "vpls_id": b.get("vpls_id"),
+                     "vpls_id": b.get("vpls_id"), "core_id": int(b.get("core_id") or 0) or None,
                      **{k: str(b.get(k) or "").strip()[:60] for k in ("a_iface", "b_iface", "a_bridge", "b_bridge",
                                                                       "a_loopback", "b_loopback", "a_transit", "b_transit")}}
             try:
@@ -3533,6 +3562,41 @@ class Handler(BaseHTTPRequestHandler):
             if not started:
                 raise HttpError(409, "This circuit is busy - wait for the current change to finish.")
             db.audit(s["email"], f"vpls circuit {act} started", b["name"], self.client_ip(), org_id=b["org_id"])
+            return self.json({"ok": True})
+        if path == "/api/mpls-cores":   # create / update an experimental MPLS core; {apply: true} applies right away
+            s = self.require(tech=True, write=True)
+            b = self.body()
+            if b.get("id") and not db.one("SELECT 1 FROM mpls_cores WHERE id=?", (int(b["id"]),)):
+                raise HttpError(404, "Core not found.")
+            members = [{"device_id": int(m.get("device_id") or 0), "loopback": str(m.get("loopback") or "").strip()[:40],
+                        "ifaces": [str(x).strip()[:60] for x in (m.get("ifaces") or [])][:20]}
+                       for m in (b.get("members") or [])[:50]]
+            build = {"org_id": int(b.get("org_id") or 0), "name": str(b.get("name") or "").strip()[:80] or "MPLS core",
+                     "area_id": str(b.get("area_id") or "0.0.0.0").strip()[:20], "members": members}
+            try:
+                cid = mplscores.save(int(b["id"]) if b.get("id") else None, build, s["email"])
+            except (MplsError, KeyError, TypeError, ValueError) as e:
+                raise HttpError(400, str(e) or "Invalid core settings.") from None
+            db.audit(s["email"], "mpls core saved", build["name"], self.client_ip(), org_id=build["org_id"])
+            if b.get("apply"):
+                mplscores.apply(cid, s["email"])
+            return self.json({"ok": True, "id": cid})
+        if m := re.fullmatch(r"/api/mpls-cores/(\d+)/(apply|disable|delete)", path):
+            s = self.require(tech=True, write=True)
+            c = db.one("SELECT * FROM mpls_cores WHERE id=?", (m.group(1),))
+            if not c:
+                raise HttpError(404, "Core not found.")
+            act = m.group(2)
+            if act == "delete" and c["status"] in ("draft", "disabled"):
+                if db.one("SELECT 1 FROM mpls_builds WHERE core_id=?", (c["id"],)):
+                    raise HttpError(409, "A VPLS circuit still references this core - remove it first.")
+                db.run("DELETE FROM mpls_cores WHERE id=?", (c["id"],))
+                db.audit(s["email"], "mpls core deleted", c["name"], self.client_ip(), org_id=c["org_id"])
+                return self.json({"ok": True, "deleted": True})
+            started = mplscores.apply(c["id"], s["email"]) if act == "apply" else mplscores.disable(c["id"], s["email"], delete=act == "delete")
+            if not started:
+                raise HttpError(409, "This core is busy - wait for the current change to finish.")
+            db.audit(s["email"], f"mpls core {act} started", c["name"], self.client_ip(), org_id=c["org_id"])
             return self.json({"ok": True})
         if m := re.fullmatch(r"/api/ipsec-builds/(\d+)/psk", path):   # reveal the pre-shared key to a technician (audited)
             s = self.require(tech=True)
@@ -4785,6 +4849,7 @@ def main():
     wgbuilds.start()   # WireGuard Builder tunnels are tech-built regardless of the managed-VPN switch
     ipsecbuilds.start()   # IPsec Tunnel wizard
     mplsbuilds.start()   # MPLS (VPLS) wizard (experimental)
+    mplscores.start()   # MPLS Core wizard (experimental)
     secev.start()
     routerlogs.start()
     observatory.start()
