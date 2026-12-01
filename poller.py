@@ -11,6 +11,7 @@ from routeros import RouterError, RouterOS, SimRouter, _dur_s
 from security import derive
 
 POLL_SECONDS = 60
+OFFLINE_AFTER = 3   # consecutive failed polls before a router counts as offline (~3 min; a single slow poll isn't an outage)
 CHART_TYPES = {"ether", "vlan", "bridge", "wlan", "wifi", "lte", "pppoe-out", "wg", "sstp-out", "ovpn-out", "l2tp-out", "bond"}
 KEEP_METRICS = 7 * 86400
 INVENTORY_SECONDS = 15 * 60
@@ -27,6 +28,7 @@ class Poller:
         self._prev_if = {}   # device id -> {interface: (time, rx bytes, tx bytes)}
         self._gps = {}   # device id -> when its GPS was last read (every 6 hours)
         self._tls_down, self._tls_said = {}, {}   # device id -> when HTTPS last failed / when that was last recorded
+        self._fails = {}   # device id -> consecutive failed polls (flap damping: one slow/busy poll isn't an outage)
         self._last_prune = 0
 
     def api_password(self, d):
@@ -181,10 +183,17 @@ class Poller:
         try:
             st = self.client(d).status()
         except RouterError as e:
-            self.db.run("UPDATE devices SET online=0, last_poll=?, last_error=? WHERE id=?", (now, str(e)[:300], d["id"]))
-            if d["online"]:
+            # Flap damping: a single slow or busy poll over the tunnel isn't an outage. Only mark the router offline (and
+            # log the event the uptime bar is built from) after OFFLINE_AFTER consecutive misses, so a momentary hiccup
+            # doesn't show as downtime. The error is still recorded each time for the router page.
+            fails = self._fails.get(d["id"], 0) + 1
+            self._fails[d["id"]] = fails
+            self.db.run("UPDATE devices SET last_poll=?, last_error=? WHERE id=?", (now, str(e)[:300], d["id"]))
+            if fails >= OFFLINE_AFTER and d["online"]:
+                self.db.run("UPDATE devices SET online=0 WHERE id=?", (d["id"],))
                 self.db.event(d["id"], d["org_id"], "offline", str(e)[:300])
             return
+        self._fails.pop(d["id"], None)   # a good poll clears the miss streak
         rx, tx = self.wan_counters(st["interfaces"])
         rx_bps = tx_bps = None
         prev = self._prev.get(d["id"])

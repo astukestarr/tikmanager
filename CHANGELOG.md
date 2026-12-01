@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.12.4 - 2026-12-01
+
+- **Uptime: "Latency Target" is the default view now, and fewer false outages.** The Uptime bar defaults to the
+  **Latency Target** source - whether the router itself reached its ping target - instead of TikManager's management-poll
+  reachability, because it reflects the router actually working (the toggle label is clearer too). And the poller now
+  waits for **three consecutive failed polls** (about three minutes) before marking a router offline, so a single slow or
+  busy poll over the tunnel no longer shows as downtime on the TikManager view. (Outages already recorded still show until
+  they age out - switch to Latency Target to see the real history right away.)
+
 ## 4.12.3 - 2026-12-01
 
 - **Uptime bar: choose the source, so you're not shown outages that aren't real.** Every router's **Uptime** bar now has

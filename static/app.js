@@ -573,9 +573,9 @@ async function showAdoption() {
 const rView = { range: "1d", iface: "", latency: true, loss: true };   // kept across the page's 30-second refresh
 
 const UPRANGES = ["1M", "14d", "7d", "3d", "1d"];
-// Uptime source: "tikmanager" (could TikManager reach the router over its tunnel) or "latency" (did the router reach its
-// own ping target). Remembered per browser, so a tech who trusts the latency view keeps it.
-function upSrc() { try { return localStorage.getItem("tmUptimeSrc") === "latency" ? "latency" : "tikmanager"; } catch { return "tikmanager"; } }
+// Uptime source: "latency" (did the router reach its own ping target - the default, since it reflects the router actually
+// working) or "tikmanager" (could TikManager reach the router over its management tunnel). Remembered per browser.
+function upSrc() { try { return localStorage.getItem("tmUptimeSrc") === "tikmanager" ? "tikmanager" : "latency"; } catch { return "latency"; } }
 function setUpSrc(v) { try { localStorage.setItem("tmUptimeSrc", v); } catch { /* private window */ } }
 async function loadUptime(d) {
   rView.uprange = rView.uprange || "1M";
@@ -588,7 +588,7 @@ async function loadUptime(d) {
   const cls = pct == null ? "muted" : pct >= 99.9 ? "status ok" : pct >= 99 ? "" : "status warn";
   const srcSeg = `<div class="seg" role="group" aria-label="Uptime source">
     <button type="button" data-upsrc="tikmanager" class="${src === "tikmanager" ? "on" : ""}" title="Whether TikManager could reach the router over its management tunnel">TikManager</button>
-    <button type="button" data-upsrc="latency" class="${src === "latency" ? "on" : ""}" title="Whether the router itself could reach its latency target (its internet), from the latency/loss data${data.target ? ` - target ${data.target}` : ""}">Latency</button></div>`;
+    <button type="button" data-upsrc="latency" class="${src === "latency" ? "on" : ""}" title="Whether the router itself could reach its latency target (its internet), from the latency/loss data${data.target ? ` - target ${data.target}` : ""}">Latency Target</button></div>`;
   const body = data.no_data
     ? `<p class="small muted">No latency data for this router yet - it has no internet ping target (for example an L2 switch), or none has been collected over this window. Switch to <b>TikManager</b> above for its reachability history.</p>`
     : `<div class="uptime-bar">${data.blocks.map((b) => `<i class="ub ${b.state}" title="${new Date(b.t * 1000).toLocaleString()}${b.state === "nodata" ? " · not measured" : ` · ${(100 - b.down_pct).toFixed(1)}% up`}"></i>`).join("")}</div>
