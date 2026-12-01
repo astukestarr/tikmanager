@@ -72,6 +72,11 @@ class Settings:
     # server's Netbird/Tailscale IP). Used to source-lock a direct router's API user + web service. Blank = direct mode off.
     direct_controller_ip: str = field(default_factory=lambda: env("DIRECT_CONTROLLER_IP"))
     syslog_port: int = field(default_factory=lambda: int(env("TM_SYSLOG_PORT", "5514")))
+    # Which RouterOS log topics each router forwards to TikManager (the Logs page). On a busy router "info" is a firehose
+    # (every firewall log=yes hit, DHCP, etc.) and can be megabits a second up the tunnel, so the default forwards only
+    # warning/error/critical. Add "info" here, or per router on its Logs tab, to forward everything. Set at adoption and
+    # re-appliable live.
+    syslog_topics: str = field(default_factory=lambda: env("TM_SYSLOG_TOPICS", "warning,error,critical"))
     # where new versions come from (GitHub owner/repo) - root-owned settings file only, never the web pages, because the
     # root updater installs whatever this points at
     update_repo: str = field(default_factory=lambda: env("TM_UPDATE_REPO", "astukestarr/tikmanager"))

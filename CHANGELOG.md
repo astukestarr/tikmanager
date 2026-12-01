@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.13.0 - 2026-12-01
+
+- **Choose which log topics each router forwards - stop the "info" firehose.** A router's **Logs** tab now has a
+  **Forwarded to TikManager** control: tick the RouterOS log topics it sends up the tunnel. On a busy router **info** is a
+  firehose (every firewall `log=yes` hit, DHCP and more) and can be *megabits a second* of continuous tunnel traffic, so
+  the new default for freshly-adopted routers forwards only **warning / error / critical**. Untick **info** on an existing
+  router and click **Apply** and it's changed live - no need to re-run the adoption command. (The default is also settable
+  with `TM_SYSLOG_TOPICS`.) Techs with write access only; applies to the router over its API, and is audited.
+
 ## 4.12.6 - 2026-12-01
 
 - **Uptime (TikManager source): short management-poll blips no longer count as outages, retroactively.** The TikManager

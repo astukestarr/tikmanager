@@ -16,6 +16,19 @@ def _q(s: str) -> str:
     return '"' + re.sub(r'(["\\$])', r"\\\1", str(s)) + '"'
 
 
+def log_topics(s) -> list:
+    """The RouterOS log topics a router should forward to TikManager, from settings.syslog_topics (default
+    warning/error/critical - "info" is the firehose). Sanitised, since each is interpolated into a router command."""
+    raw = (getattr(s, "syslog_topics", "") or "warning,error,critical").split(",")
+    want = [t for t in (re.sub(r"[^a-z0-9-]", "", t.strip().lower()) for t in raw) if t]
+    return want or ["warning", "error", "critical"]
+
+
+def _log_rules(s) -> str:
+    """The '/system logging add ...' lines that feed the tikmanager action - one per forwarded topic."""
+    return "\n".join(f"/system logging add topics={t} action=$tm" for t in log_topics(s))
+
+
 def command(s, token: str) -> str:
     url = f"{s.public_url}/adopt/{token}"
     return f'/tool fetch url="{url}" dst-path=tikmanager.rsc; /import tikmanager.rsc; /file remove tikmanager.rsc'
@@ -115,10 +128,7 @@ def stage2(s, device: dict, api_password: str) -> str:
 /system logging remove [find action=$tm]
 /system logging action remove [find name=$tm]
 /system logging action add name=$tm target=remote remote={srv} remote-port={s.syslog_port} src-address={ip}
-/system logging add topics=info action=$tm
-/system logging add topics=warning action=$tm
-/system logging add topics=error action=$tm
-/system logging add topics=critical action=$tm
+{_log_rules(s)}
 :put "TikManager: registered. A technician will approve this router; it shows online within a minute after that."
 }}
 """
@@ -184,10 +194,7 @@ def _direct_body(s, ip: str, api_password: str) -> str:
 /system logging remove [find action=$tm]
 /system logging action remove [find name=$tm]
 /system logging action add name=$tm target=remote remote={srv} remote-port={s.syslog_port} src-address={ip}
-/system logging add topics=info action=$tm
-/system logging add topics=warning action=$tm
-/system logging add topics=error action=$tm
-/system logging add topics=critical action=$tm
+{_log_rules(s)}
 }}"""
 
 

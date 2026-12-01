@@ -748,7 +748,7 @@ async function router(id) {
           <p class="small muted" id="wlAt">Reading the radios...</p></div><div id="wlBody"></div>`
         : `<div class="card"><h2>Wireless</h2><p class="muted">The router is offline - wireless information is read live from it.</p></div>`) : ""}
       ${adopted && tab === "firewall" ? `<div class="card" id="fwCard"><h2>Firewall &amp; NAT</h2><p class="muted small">Reading the rules...</p></div>` : ""}
-      ${adopted && tab === "logs" ? `<div class="card" id="rLogs"></div>` : ""}
+      ${adopted && tab === "logs" ? `${canWrite() ? `<div class="card" id="rLogFwd"></div>` : ""}<div class="card" id="rLogs"></div>` : ""}
       ${adopted && tab === "ports" ? `<div id="ptRoot"><div class="card"><h2>Ports</h2><p class="muted small">Reading the ports…</p></div></div>` : ""}
       ${adopted && tab === "backups" ? `<div class="card" id="bkCard"><h2>Configuration backups</h2><p class="muted">Loading…</p></div>` : ""}
       ${adopted && tab === "flows" ? `<div id="flRoot"><div class="card"><h2>Flows</h2><p class="muted small">Loading…</p></div></div>` : ""}
@@ -857,6 +857,7 @@ async function router(id) {
   if ($("uptimeCard")) loadUptime(d);
   if ($("consoleCard")) consoleTab(d);
   if ($("wlCard")) loadWireless(d);
+  if ($("rLogFwd")) logForwarding(d);
   if ($("rLogs")) logViewer($("rLogs"), { device_id: d.id });
   if ($("ptRoot")) portsTab(d);
   if ($("mSave")) {
@@ -1080,7 +1081,7 @@ async function loadDhcp(d) {
     if (ms) {
       ms.disabled = true; ms.textContent = "Working…";
       try { await post(`/api/devices/${d.id}/dhcp/make-static`, { id: ms.dataset.makestatic }); loadDhcp(d); }
-      catch (err) { ms.disabled = false; ms.textContent = "Make static"; toast(err.message); }
+      catch (err) { ms.disabled = false; ms.textContent = "Make static"; alert(err.message); }
       return;
     }
     const ec = e.target.closest("[data-editcomment]");
@@ -4940,6 +4941,36 @@ async function logsPage() {
     <div class="card" id="logMain"></div><div class="card" id="logRules"><h2>Alert rules</h2><p class="muted small">Loading…</p></div>`;
   logViewer($("logMain"), {}, { devs: devs.filter((d) => d.state === "adopted"), orgs });
   logRulesCard(devs.filter((d) => d.state === "adopted"), orgs);
+}
+// Which RouterOS log topics this router forwards to TikManager. "info" is the firehose on a busy router, so admins can
+// drop it here without re-running the adoption command; the change is applied to the router live.
+async function logForwarding(d) {
+  const el = $("rLogFwd");
+  if (!el) return;
+  el.innerHTML = `<div class="row"><h2>Forwarded to TikManager</h2></div><p class="small muted">Loading…</p>`;
+  let r;
+  try { r = await api(`/api/devices/${d.id}/logging`); } catch { if ($("rLogFwd")) el.innerHTML = ""; return; }
+  const sel = new Set(r.topics || r.default || []);
+  el.innerHTML = `<div class="row"><h2>Forwarded to TikManager</h2></div>
+    <p class="small muted">Which RouterOS log topics this router sends up the tunnel. <b>info</b> is high-volume on a busy router
+      (every firewall <span class="mono">log=yes</span> hit, DHCP and more) and can be megabits a second - leave it off unless you need it.
+      warning, error and critical are light.</p>
+    ${r.topics === null && r.online ? `<p class="small status warn">Couldn't read the current setting from the router - the checkboxes show the default.</p>` : ""}
+    <div class="row">${r.choices.map((t) => `<label class="chk"><input type="checkbox" value="${t}" ${sel.has(t) ? "checked" : ""}> ${t}${t === "info" ? ` <span class="pill">high volume</span>` : ""}</label>`).join("")}</div>
+    <div class="row"><button class="btn primary" type="button" id="rLogFwdApply" ${r.online ? "" : "disabled"}>Apply to router</button>
+      ${r.online ? "" : `<span class="small muted">Router is offline - available when it's back.</span>`}
+      <span class="status" id="rLogFwdMsg"></span></div>`;
+  $("rLogFwdApply")?.addEventListener("click", async () => {
+    const b = $("rLogFwdApply"), msg = $("rLogFwdMsg");
+    const topics = [...el.querySelectorAll('input[type="checkbox"]:checked')].map((i) => i.value);
+    b.disabled = true; b.textContent = "Applying…"; if (msg) { msg.textContent = ""; msg.className = "status"; }
+    try {
+      const res = await post(`/api/devices/${d.id}/logging`, { topics });
+      if (msg) { msg.textContent = `Now forwarding ${res.topics.length ? res.topics.join(", ") : "nothing"}.`; msg.className = "status ok"; }
+      b.textContent = "Apply to router";
+    } catch (e) { if (msg) { msg.textContent = e.message; msg.className = "status err"; } b.textContent = "Apply to router"; }
+    b.disabled = false;
+  });
 }
 async function logViewer(el, fixed, ref) {
   const token = (logViewer.n = (logViewer.n || 0) + 1);

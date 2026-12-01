@@ -1501,6 +1501,17 @@ class Handler(BaseHTTPRequestHandler):
             where, args = self.org_scope(s, column="d.org_id")
             return self.json(db.q(f"""SELECT e.*, d.name AS router, o.name AS org FROM exceptions e JOIN devices d ON d.id = e.device_id
                                      LEFT JOIN orgs o ON o.id = d.org_id WHERE {where} ORDER BY e.created_at DESC""", args))
+        if m := re.fullmatch(r"/api/devices/(\d+)/logging", path):   # Logs tab: forwarded-topic picker
+            s = self.require(tech=True)
+            d = self.device_for(s, m.group(1))
+            cur = None
+            if d["online"]:
+                try:
+                    cur = poller.client(d).log_forwarding()
+                except RouterError:
+                    cur = None
+            return self.json({"topics": cur, "online": bool(d["online"]),
+                              "default": adoption.log_topics(settings), "choices": ["info", "warning", "error", "critical"]})
         if m := re.fullmatch(r"/api/devices/(\d+)/flows(\.csv)?", path):   # router page > Flows (pilot)
             s = self.require(tech=True)
             d = self.device_for(s, m.group(1))
@@ -2964,6 +2975,20 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(502, str(e)) from None
             db.audit(s["email"], "flows turned " + ("on" if on else "off"), d["name"], self.client_ip())
             return self.json({"ok": True})
+        if m := re.fullmatch(r"/api/devices/(\d+)/logging", path):   # Logs tab: which RouterOS topics this router forwards to us
+            s = self.require(tech=True, write=True, perm="config")
+            d = self.device_for(s, m.group(1))
+            if not d["online"]:
+                raise HttpError(400, "The router is offline.")
+            topics = [str(t) for t in (self.body().get("topics") or [])][:12]
+            try:
+                applied = poller.client(d).set_log_forwarding(controller_ip_for(d), settings.syslog_port, d["tunnel_ip"], topics)
+            except RouterError as e:
+                raise HttpError(502, str(e)) from None
+            shown = ", ".join(applied) or "none"
+            db.audit(s["email"], f"log forwarding set: {shown}", d["name"], self.client_ip(), org_id=d["org_id"])
+            db.event(d["id"], d["org_id"], "log forwarding", f"{s['email']} set forwarded log topics to {shown}.")
+            return self.json({"ok": True, "topics": applied})
         if m := re.fullmatch(r"/api/devices/(\d+)/tls-trust", path):   # {fp}: trust the router's new HTTPS certificate (the one shown)
             s = self.require(tech=True, perm="config")
             d = self.device_for(s, m.group(1))

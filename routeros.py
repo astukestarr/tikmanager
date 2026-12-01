@@ -1537,6 +1537,36 @@ class RouterOS:
             restore = {"enabled": "no"}
         self._req("POST", "/ip/traffic-flow/set", restore, timeout=20)
 
+    def log_forwarding(self):
+        """The log topics this router currently forwards to TikManager (rules whose action is the 'tikmanager' remote
+        action), as a sorted list - or None if they can't be read."""
+        try:
+            rules = self.get("/system/logging") or []
+        except RouterError:
+            return None
+        out = []
+        for rl in rules:
+            if rl.get("action") == "tikmanager":
+                out += [t for t in (rl.get("topics") or "").split(",") if t]
+        return sorted(set(out))
+
+    def set_log_forwarding(self, remote, port, src, topics):
+        """Re-create the 'tikmanager' remote logging action and the topic rules that feed it - what adoption sets up once,
+        changed live. Idempotent: the old tikmanager rules + action are removed first. `topics` is an iterable of RouterOS
+        topic names (each sanitised, since forwarding 'info' is the firehose we let admins drop). Returns the applied list."""
+        topics = [t for t in dict.fromkeys(re.sub(r"[^a-z0-9-]", "", str(t).lower()) for t in topics) if t]
+        for rl in self.get("/system/logging") or []:          # drop existing rules feeding the tikmanager action
+            if rl.get("action") == "tikmanager":
+                self._req("DELETE", f"/system/logging/{rl['.id']}", timeout=20)
+        for a in self.get("/system/logging/action") or []:    # re-create the action so remote/port/src stay current
+            if a.get("name") == "tikmanager":
+                self._req("DELETE", f"/system/logging/action/{a['.id']}", timeout=20)
+        self._req("PUT", "/system/logging/action",
+                  {"name": "tikmanager", "target": "remote", "remote": remote, "remote-port": str(port), "src-address": src}, timeout=20)
+        for t in topics:
+            self._req("PUT", "/system/logging", {"topics": t, "action": "tikmanager"}, timeout=20)
+        return topics
+
     GEO_BOOT = "tikmanager-geo-boot"
 
     def geo_boot_guard(self, on, script=""):
@@ -2280,6 +2310,14 @@ class SimRouter:
         st = self._sim()
         st.pop("tf_target", None)
         st["tf"] = {**self.traffic_flow(), **{k: ("true" if v == "yes" else "false" if v == "no" else v) for k, v in restore.items()}}
+
+    def log_forwarding(self):
+        return sorted(self._sim().get("log_topics", ["critical", "error", "info", "warning"]))
+
+    def set_log_forwarding(self, remote, port, src, topics):
+        topics = [t for t in dict.fromkeys(re.sub(r"[^a-z0-9-]", "", str(t).lower()) for t in topics) if t]
+        self._sim()["log_topics"] = topics
+        return topics
 
     def geo_boot_guard(self, on, script=""):
         if on:
