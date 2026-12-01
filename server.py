@@ -79,7 +79,7 @@ import dashboards
 from messages import Messages
 from checks import CheckError, Checks
 from isp import ISPs
-from roles import ADMIN as ROLE_ADMIN, LABEL as PERM_LABEL, NONE as ROLE_NONE, Roles, rule_for
+from roles import ADMIN as ROLE_ADMIN, CLIENT_LABEL, CLIENT_PERM_IDS, ClientRoles, LABEL as PERM_LABEL, NONE as ROLE_NONE, Roles, rule_for
 import whatsnew
 from f2b import F2b
 from remoteaccess import RemoteAccess, RaError
@@ -188,6 +188,7 @@ routerlogs.archive = archive   # archive-aware prune: keep a complete month loca
 flowlog.archive = archive
 msgs = Messages(db)
 roles = Roles(db, settings.tech_admins.split(","))
+client_roles = ClientRoles(db)   # finer-grained roles for client users (Admin > Clients > Client roles)
 checks = Checks(db, poller.client)   # critical checks: addresses a client's routers must reach (pinged from each router)
 alerts.checks = checks
 isps = ISPs(db, settings, geo, wg, lambda: integ.config("cloudflare").get("token", ""))   # which ISP each router's links use; outages
@@ -412,6 +413,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def can(self, s, perm):
         return s["kind"] == "tech" and perm in roles.perms(s)
+
+    def client_perms(self, s):
+        """The client (customer) permission set of a signed-in client user; empty for technicians."""
+        return client_roles.perms(s.get("role")) if s.get("kind") == "client" else set()
+
+    def client_can(self, s, perm):
+        return s.get("kind") == "client" and perm in client_roles.perms(s.get("role"))
 
     def check_csrf(self, s):
         origin = self.headers.get("Origin")
@@ -724,14 +732,24 @@ class Handler(BaseHTTPRequestHandler):
         return ids[0] if len(ids) == 1 else None
 
     def client_access(self, s):
-        """(winbox level 'off'/'read'/'full', vpn allowed) for a client admin's organization; technicians aren't limited here.
-        For a multi-client login, this is the org currently picked (Winbox/VPN need one client in context)."""
+        """(winbox level 'off'/'read'/'full', vpn allowed) for a client user, in their org currently in context.
+
+        The organization's Winbox (off/read/full) and VPN switches are the CEILING; the user's role decides what they
+        get within it: 'config' -> full Winbox (capped by the org level), 'troubleshoot' -> read-only Winbox; 'vpn' ->
+        VPN changes (only where the org's VPN switch is on). Technicians aren't limited here."""
         oid = self.active_org(s)
-        if s["kind"] != "client" or s["role"] != "admin" or not oid:
+        if s["kind"] != "client" or not oid:
             return "off", False
+        perms = client_roles.perms(s.get("role"))
         o = db.one("SELECT client_winbox, client_vpn FROM orgs WHERE id=?", (oid,)) or {}
-        level = o.get("client_winbox") if o.get("client_winbox") in ("read", "full") else "off"
-        return level, bool(o.get("client_vpn"))
+        org_wb = o.get("client_winbox") if o.get("client_winbox") in ("read", "full") else "off"
+        if "config" in perms:
+            level = org_wb                                      # full Winbox, capped by the org (full / read / off)
+        elif "troubleshoot" in perms:
+            level = "read" if org_wb in ("read", "full") else "off"   # look, don't change
+        else:
+            level = "off"
+        return level, bool(o.get("client_vpn")) and "vpn" in perms
 
     def require_ipam(self):
         """View access to IPAM: any technician (role-none already refused by require()), or a client user whose
@@ -745,17 +763,22 @@ class Handler(BaseHTTPRequestHandler):
         return s
 
     def require_vpn(self, write=False):
-        """Technicians (write needs a non-read-only account), or a client admin. A client admin may *see* their routers'
-        VPNs and tunnels; *managing* site-to-site VPNs (write) still needs their organization's VPN switch turned on."""
+        """Technicians (write needs a non-read-only account), or a client user whose role allows it. Seeing VPNs/tunnels
+        needs the 'troubleshoot' or 'vpn' client permission; *managing* site-to-site VPNs (write) needs the 'vpn'
+        permission and the organization's VPN switch turned on."""
         s = self.require()
         if s["kind"] == "tech":
             if write and not self.can(s, "vpn"):
                 raise HttpError(403, f"Your role doesn't allow this - it needs: {PERM_LABEL['vpn']}.")
             return s
-        if s["role"] != "admin":
-            raise HttpError(403, "Only your organization's admins can see or manage VPNs.")
-        if write and not self.client_access(s)[1]:
-            raise HttpError(403, "Site-to-site VPNs aren't turned on for your organization - ask your IT provider.")
+        perms = self.client_perms(s)
+        if write:
+            if "vpn" not in perms:
+                raise HttpError(403, "Your role doesn't allow changing VPNs.")
+            if not self.client_access(s)[1]:
+                raise HttpError(403, "Site-to-site VPNs aren't turned on for your organization - ask your IT provider.")
+        elif not ({"troubleshoot", "vpn"} & perms):
+            raise HttpError(403, "Your role doesn't allow seeing VPNs.")
         return s
 
     def require_winbox(self, d, s=None):
@@ -765,11 +788,11 @@ class Handler(BaseHTTPRequestHandler):
             if s["role"] == ROLE_NONE and not roles.is_admin(s):
                 raise HttpError(403, "Your account is waiting for an administrator to give it a role.")
             return s, "full" if self.can(s, "winbox") else "read"
-        if s["role"] != "admin":
-            raise HttpError(403, "Only your organization's admins can use Winbox.")
+        # client: client_access() already combines the org's Winbox ceiling with the user's role (config -> full,
+        # troubleshoot -> read, otherwise off)
         level = self.client_access(s)[0]
         if level == "off" or not self.sees_org(s, d["org_id"]):
-            raise HttpError(403, "Winbox isn't turned on for your organization - ask your IT provider.")
+            raise HttpError(403, "Winbox isn't available for your account - ask your IT provider.")
         return s, level
 
     def vpn_for(self, s, vid):
@@ -1188,10 +1211,11 @@ class Handler(BaseHTTPRequestHandler):
             org = db.one("SELECT name FROM orgs WHERE id=?", (cur,)) if cur else None
             client_orgs = (db.q(f"SELECT id, name FROM orgs WHERE id IN ({','.join('?' * len(cids))}) ORDER BY name", cids)
                            if s["kind"] == "client" and cids else [])
-            rl = roles.get(s["role"]) if s["kind"] == "tech" else None
+            rl = (roles.get(s["role"]) if s["kind"] == "tech" else client_roles.get(s["role"]))
             return self.json({"email": s["email"], "name": s["name"], "kind": s["kind"], "role": s["role"],
                               "org_id": cur if s["kind"] == "client" else s["org_id"], "orgs": client_orgs,
                               "perms": sorted(roles.perms(s)) if s["kind"] == "tech" else [], "is_admin": s["kind"] == "tech" and roles.is_admin(s),
+                              "client_perms": sorted(self.client_perms(s)) if s["kind"] == "client" else [],
                               "role_name": rl["name"] if rl else s["role"],
                               "org": org["name"] if org else None, "csrf": s["csrf"], "dev": settings.dev, "version": __version__,
                               # admins see when a newer release is out (the banner with "Upgrade now")
@@ -1786,8 +1810,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(archive.public())
         if path == "/api/tunnels":   # live per-router WireGuard tunnel bandwidth (Tunnels page)
             s = self.require()
-            if s["kind"] == "client" and s["role"] != "admin":
-                raise HttpError(403, "Only your organization's admins can see this.")
+            if s["kind"] == "client" and not self.client_can(s, "troubleshoot"):
+                raise HttpError(403, "Your role doesn't allow seeing the Tunnels page.")
             where, args = self.org_scope(s, q.get("org_id"), "d.org_id")
             rows = db.q(f"""SELECT d.id, d.name, o.name AS client, d.tunnel_ip, d.online, d.public_ip, d.wan_ip
                             FROM devices d LEFT JOIN orgs o ON o.id=d.org_id WHERE d.state='adopted' AND {where} ORDER BY d.name""", args)
@@ -1871,6 +1895,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/roles":   # technician roles, their permissions and the default for new sign-ins
             s = self.require(tech=True)
             return self.json({**roles.public(), "can_edit": self.can(s, "techs"), "is_admin": roles.is_admin(s)})
+        if path == "/api/client-roles":   # client (customer) roles and the permissions they can carry
+            s = self.require()
+            pub = client_roles.public()
+            if s["kind"] == "tech":
+                return self.json({**pub, "can_edit": self.can(s, "clients")})
+            # a client user with the 'users' permission: the catalog (for names) + which roles they may assign (<= their own)
+            if not self.client_can(s, "users"):
+                raise HttpError(403, "Your role doesn't allow managing users.")
+            mine = self.client_perms(s)
+            return self.json({**pub, "can_edit": False, "assignable": [r["id"] for r in pub["roles"] if set(r["perms"]) <= mine]})
         if path == "/api/messages":   # the Message Center: unread (or all, ?all=1) messages for this person
             s = self.require()
             return self.json({"messages": msgs.list(s, q.get("all") == "1"), "unread": msgs.unread(s), "can_post": self.can(s, "settings")})
@@ -2209,8 +2243,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/users":
             s = self.require()
             if s["kind"] == "client":
-                if s["role"] != "admin":
-                    raise HttpError(403, "Only your organization's admins can see its users.")
+                if not self.client_can(s, "users"):
+                    raise HttpError(403, "Your role doesn't allow managing your organization's users.")
                 rows = db.q("SELECT id, email, name, kind, role, org_id, ms_login, sso_provider, totp_enabled, disabled, last_login, invite_expires FROM users WHERE org_id=? ORDER BY email", (s["org_id"],))
             else:
                 rows = db.q("""SELECT u.id, u.email, u.name, u.kind, u.role, u.org_id, o.name AS org, u.ms_login, u.sso_provider, u.totp_enabled, u.disabled, u.last_login, u.invite_expires,
@@ -3249,13 +3283,13 @@ class Handler(BaseHTTPRequestHandler):
             except RouterError as e:
                 out = f"error: {e}"
             return self.json({"output": out})
-        if m := re.fullmatch(r"/api/devices/(\d+)/reboot", path):   # reboot the router (technicians with config; any client admin)
+        if m := re.fullmatch(r"/api/devices/(\d+)/reboot", path):   # reboot the router (technicians with config; clients with 'troubleshoot')
             s = self.require()
             if s["kind"] == "tech":
                 if not self.can(s, "config"):
                     raise HttpError(403, f"Your role doesn't allow this - it needs: {PERM_LABEL['config']}.")
-            elif s["role"] != "admin":
-                raise HttpError(403, "Only your organization's admins can reboot routers.")
+            elif not self.client_can(s, "troubleshoot"):
+                raise HttpError(403, "Your role doesn't allow rebooting routers.")
             d = self.device_for(s, m.group(1))
             if d["state"] != "adopted":
                 raise HttpError(409, "This router isn't adopted yet.")
@@ -3918,6 +3952,22 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(400, str(e)) from None
             db.audit(s["email"], "role deleted", m.group(1), self.client_ip())
             return self.json({"ok": True})
+        if path == "/api/client-roles":   # add / change a custom client role {id?, name, perms, about}
+            s = self.require(tech=True, perm="clients")
+            try:
+                r = client_roles.save(self.body(), s["email"])
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "client role saved", r["name"], self.client_ip(), detail=",".join(r["perms"]))
+            return self.json({"ok": True, "role": r})
+        if m := re.fullmatch(r"/api/client-roles/([\w-]+)/delete", path):
+            s = self.require(tech=True, perm="clients")
+            try:
+                client_roles.delete(m.group(1))
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "client role deleted", m.group(1), self.client_ip())
+            return self.json({"ok": True})
         if path == "/api/roles/default":   # {role}: what new Microsoft sign-ins get
             s = self.require(tech=True, perm="techs")
             rid = str(self.body().get("role") or "")
@@ -4101,8 +4151,8 @@ class Handler(BaseHTTPRequestHandler):
                 if u["role"] == ROLE_ADMIN and role != ROLE_ADMIN and not db.one(
                         "SELECT 1 FROM users WHERE kind='tech' AND role=? AND disabled=0 AND id<>?", (ROLE_ADMIN, u["id"])):
                     raise HttpError(400, "That's the last administrator - make someone else an administrator first.")
-            elif role not in CLIENT_ROLES:
-                raise HttpError(400, f"Role must be one of: {', '.join(CLIENT_ROLES)}.")
+            elif not client_roles.get(role):
+                raise HttpError(400, "No such client role.")
             db.run("UPDATE users SET role=? WHERE id=?", (role, u["id"]))
             db.audit(s["email"], "role changed", u["email"], self.client_ip(), org_id=u["org_id"], detail=role)
             return self.json({"ok": True})
@@ -4321,8 +4371,8 @@ class Handler(BaseHTTPRequestHandler):
             db.audit(s["email"], "user edited", u["email"], self.client_ip(), detail=f"role {role}")
             return self.json({"ok": True})
         # --- client user: role, assigned clients, and (optionally) sign-in method ---
-        if role not in CLIENT_ROLES:
-            raise HttpError(400, f"Role must be one of: {', '.join(CLIENT_ROLES)}.")
+        if not client_roles.get(role):
+            raise HttpError(400, "No such client role.")
         org_ids = list(dict.fromkeys(int(x) for x in (b.get("org_ids") or []) if str(x).isdigit()))
         if not org_ids:
             raise HttpError(400, "Assign the user to at least one client.")
@@ -4364,12 +4414,17 @@ class Handler(BaseHTTPRequestHandler):
         if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", email, re.I):
             raise HttpError(400, "Enter a valid email address.")
         if s["kind"] == "client":
-            if s["role"] != "admin":
-                raise HttpError(403, "Only your organization's admins can invite people.")
-            org_id, role = s["org_id"], b.get("role") if b.get("role") in CLIENT_ROLES else "viewer"
+            if not self.client_can(s, "users"):
+                raise HttpError(403, "Your role doesn't allow inviting people.")
+            role = str(b.get("role") or "viewer")
+            if not client_roles.get(role):
+                raise HttpError(400, "No such client role.")
+            if not client_roles.perms(role) <= self.client_perms(s):   # can't grant a role broader than your own
+                raise HttpError(403, "You can only give someone a role no broader than your own.")
+            org_id = s["org_id"]
         else:
             org_id = int(b.get("org_id") or 0)
-            role = b.get("role") if b.get("role") in CLIENT_ROLES else "viewer"
+            role = str(b.get("role")) if client_roles.get(b.get("role")) else "viewer"
             if not db.one("SELECT id FROM orgs WHERE id=?", (org_id,)):
                 raise HttpError(400, "Pick the client this person belongs to.")
         if db.one("SELECT id FROM users WHERE email=?", (email,)):
@@ -4406,7 +4461,7 @@ class Handler(BaseHTTPRequestHandler):
     def user_action(self, uid, action):
         s = self.require(write=True)
         u = db.one("SELECT * FROM users WHERE id=?", (uid,))
-        if not u or (s["kind"] == "client" and (s["role"] != "admin" or not self.sees_org(s, u["org_id"]))):
+        if not u or (s["kind"] == "client" and (not self.client_can(s, "users") or not self.sees_org(s, u["org_id"]))):
             raise HttpError(404, "User not found.")
         if s["kind"] == "tech" and u["kind"] == "tech" and not self.can(s, "techs"):
             raise HttpError(403, f"Your role doesn't allow this - it needs: {PERM_LABEL['techs']}.")

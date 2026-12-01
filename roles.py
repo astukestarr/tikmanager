@@ -44,6 +44,26 @@ BUILTIN = {
 }
 NO_ACCESS = {"id": NONE, "name": "No access (waiting)", "perms": [], "builtin": True, "about": "Signed in, but can't use TikManager until an administrator gives them a role."}
 
+# --- Client (customer) roles ----------------------------------------------------------------------------------------
+# Client users are kind='client'. Built-in Admin / Viewer, plus custom roles an administrator defines, so some client
+# users can troubleshoot without being able to change router configuration. A client's per-organization Winbox (off /
+# read / full) and VPN switches stay the CEILING; a role decides what a user gets within it (see server.client_access).
+CLIENT_ADMIN, CLIENT_VIEWER = "admin", "viewer"
+CLIENT_PERMS = [
+    ("troubleshoot", "Reboot routers, open Winbox (read-only), see the Tunnels page and run diagnostics"),
+    ("config", "Change router settings through full Winbox - only where that client's Winbox access is set to Full"),
+    ("vpn", "Create and change site-to-site VPNs - only where that client's VPN access is on"),
+    ("users", "Invite and manage this organization's own users"),
+]
+CLIENT_PERM_IDS = [p[0] for p in CLIENT_PERMS]
+CLIENT_LABEL = {p[0]: p[1] for p in CLIENT_PERMS}
+CLIENT_BUILTIN = {
+    CLIENT_ADMIN: {"id": CLIENT_ADMIN, "name": "Admin", "perms": CLIENT_PERM_IDS, "builtin": True,
+                   "about": "Everything their organization is allowed: troubleshoot, full Winbox, VPNs and their own users."},
+    CLIENT_VIEWER: {"id": CLIENT_VIEWER, "name": "Viewer", "perms": [], "builtin": True,
+                    "about": "Sees their organization's routers and reports; changes nothing."},
+}
+
 # request path -> permission, for routes that ask require() for write / admin access without naming one (first match wins)
 RULES = [(re.compile(p), perm) for p, perm in [
     (r"^/api/devices/\d+/(firewall|ports|mgmt-https|identity)", "config"),
@@ -152,3 +172,69 @@ class Roles:
         counts = {r["role"]: r["n"] for r in self.db.q("SELECT role, COUNT(*) AS n FROM users WHERE kind='tech' GROUP BY role")}
         return {"roles": [{**r, "users": counts.get(r["id"], 0)} for r in self.all()], "no_access": {**NO_ACCESS, "users": counts.get(NONE, 0)},
                 "default": self.default(), "perms": [{"id": p, "group": g, "label": l} for p, g, l in PERMS]}
+
+
+class ClientRoles:
+    """Roles for client (customer) users: the built-in Admin / Viewer plus any custom roles an administrator defines
+    (Admin > Clients > Client roles). Custom roles live in the 'client_roles' setting, same shape as tech roles."""
+    def __init__(self, db):
+        self.db = db
+
+    def custom(self):
+        try:
+            return json.loads(self.db.setting("client_roles") or "[]") or []
+        except ValueError:
+            return []
+
+    def all(self):
+        return [*CLIENT_BUILTIN.values(), *self.custom()]
+
+    def get(self, rid):
+        return CLIENT_BUILTIN.get(rid) or next((r for r in self.custom() if r["id"] == rid), None)
+
+    def ids(self):
+        return [r["id"] for r in self.all()]
+
+    def perms(self, role):
+        """The permission set of a client role id (built-in or custom); unknown role -> no permissions."""
+        r = self.get(role or "")
+        return set(r["perms"]) if r else set()
+
+    def save(self, b, by):
+        name = str(b.get("name") or "").strip()[:60]
+        if not name:
+            raise ValueError("Give the role a name.")
+        perms = [p for p in CLIENT_PERM_IDS if p in set(b.get("perms") or [])]
+        roles = self.custom()
+        rid = str(b.get("id") or "")
+        if rid in CLIENT_BUILTIN:
+            raise ValueError("Built-in roles can't be changed - copy it into a new role instead.")
+        if any(r["name"].lower() == name.lower() and r["id"] != rid for r in self.all()):
+            raise ValueError("There's already a client role with that name.")
+        if rid:
+            r = next((r for r in roles if r["id"] == rid), None)
+            if not r:
+                raise ValueError("No such role.")
+        else:
+            base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "role"
+            rid, n = f"c-{base}", 2
+            while self.get(rid):
+                rid, n = f"c-{base}-{n}", n + 1
+            r = {"id": rid}
+            roles.append(r)
+        r.update(name=name, perms=perms, about=str(b.get("about") or "").strip()[:200], updated_by=by, updated_at=time.time())
+        self.db.set_setting("client_roles", json.dumps(roles))
+        return r
+
+    def delete(self, rid):
+        if rid in CLIENT_BUILTIN:
+            raise ValueError("Built-in roles can't be removed.")
+        n = self.db.one("SELECT COUNT(*) AS n FROM users WHERE kind='client' AND role=?", (rid,))["n"]
+        if n:
+            raise ValueError(f"{n} client user{'s' if n != 1 else ''} still {'have' if n != 1 else 'has'} this role - give them another one first.")
+        self.db.set_setting("client_roles", json.dumps([r for r in self.custom() if r["id"] != rid]))
+
+    def public(self):
+        counts = {r["role"]: r["n"] for r in self.db.q("SELECT role, COUNT(*) AS n FROM users WHERE kind='client' GROUP BY role")}
+        return {"roles": [{**r, "users": counts.get(r["id"], 0)} for r in self.all()],
+                "perms": [{"id": p, "label": l} for p, l in CLIENT_PERMS]}

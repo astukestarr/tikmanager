@@ -64,10 +64,12 @@ const adminArea = () => ["settings", "techs", "integrations", "alerts"].some(can
 // client admins get Winbox / site-to-site VPNs only where a TikManager administrator turned them on for their organization
 const canWinbox = () => isTech() || (me.client_winbox && me.client_winbox !== "off");
 const canVpn = () => canWrite() || (me.kind === "client" && !!me.client_vpn);
-// any client admin may SEE their routers' VPNs and tunnels; MANAGING site-to-site VPNs still needs canVpn (the per-client switch)
-const canSeeVpn = () => isTech() || (me.kind === "client" && me.role === "admin");
-// reboot a router: technicians who can change config, or any client admin (their own routers)
-const canReboot = () => (isTech() ? can("config") : me.role === "admin");
+// client (customer) permissions, from the user's client role (roles.py CLIENT_PERMS). Empty for technicians.
+const clientCan = (p) => me.kind === "client" && (me.client_perms || []).includes(p);
+// SEE VPNs/tunnels: a client needs 'troubleshoot' or 'vpn'; MANAGING site-to-site VPNs still needs canVpn (the per-client switch + 'vpn')
+const canSeeVpn = () => isTech() || clientCan("troubleshoot") || clientCan("vpn");
+// reboot a router: technicians who can change config, or a client whose role includes 'troubleshoot'
+const canReboot = () => (isTech() ? can("config") : clientCan("troubleshoot"));
 // "Acme staff" once Admin > Branding has a company name, otherwise "Staff"
 const staffName = () => (window.BRAND && window.BRAND.company ? `${window.BRAND.company} staff` : "Staff");
 
@@ -1599,12 +1601,13 @@ function lteCard(ifaces) {
 
 
 async function clients() {
-  const orgs = await api("/api/orgs");
+  const [orgs, CR] = await Promise.all([api("/api/orgs"), api("/api/client-roles")]);
+  const CRbyId = Object.fromEntries(CR.roles.map((r) => [r.id, r]));
   $("main").innerHTML = `<div class="row"><div><h1>Clients</h1><p class="muted">Each client sees only its own routers.</p></div><span class="spacer"></span></div>
     ${canWrite() ? `<div class="card"><form id="oForm" class="row"><input id="oName" placeholder="New client name" maxlength="120" required aria-label="Client name">
       <button class="btn primary" type="submit">Add client</button><span class="status" id="oStatus"></span></form></div>` : ""}
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Client</th><th>Routers</th><th>Online</th><th>Offline</th>
-      <th title="What this client's own admins may use (client admin accounts only - viewers never)">Client admins: Winbox</th><th>Client admins: site-to-site VPNs</th>
+      <th title="The ceiling for this client's own users - their role (below) decides who actually gets it">Client users: Winbox</th><th>Client users: site-to-site VPNs</th>
       <th title="Lets this client's users view their own IP addresses (read-only)">Client users: IPAM</th></tr></thead><tbody>
       ${orgs.map((o) => `<tr><td>${esc(o.name)}</td><td>${o.devices}</td><td>${o.online || 0}</td><td>${o.offline ? `<span class="status err">${o.offline}</span>` : 0}</td>
         <td>${can("clients") ? `<select data-oacc="${o.id}" data-k="winbox" aria-label="Winbox for ${esc(o.name)}'s admins">${[["off", "Off"], ["read", "Read-only"], ["full", "Full"]].map(([k, l]) =>
@@ -1616,7 +1619,42 @@ async function clients() {
     <p class="small muted">Off by default. Winbox gives the client's admins a Winbox session to their own routers through TikManager (address-locked, 30 minutes,
       a temporary router login - read-only or full, as chosen here). Site-to-site VPNs lets them create and change WireGuard VPNs between their own routers.
       IPAM lets this client's users open the IPAM workspace to view their own subnets and IP addresses, read-only - they can't change anything or see other clients.
-      Every session and change is in the audit log.</p><p class="small status" id="oAccStatus"></p></div>`;
+      Every session and change is in the audit log.</p><p class="small status" id="oAccStatus"></p></div>
+    <div class="card"><div class="row"><h2>Client roles</h2><span class="spacer"></span>${CR.can_edit ? `<button class="btn primary" type="button" id="croleNew">New client role</button>` : ""}</div>
+      <p class="small muted">Roles for your clients' own users. <b>Admin</b> gets everything that client is allowed; <b>Viewer</b> only looks. Add roles in between -
+        e.g. a troubleshooter who can reboot and open read-only Winbox but can't change settings. The per-client switches above are the ceiling; a role grants within it.
+        Built-in roles can't be edited; <b>Copy</b> one to start your own.</p>
+      <div class="table-wrap"><table class="role-table"><thead><tr><th>Role</th>${CR.perms.map((p) => `<th title="${esc(p.label)}">${esc(p.id)}</th>`).join("")}<th>Users</th><th></th></tr></thead><tbody>
+      ${CR.roles.map((r) => `<tr><td><b>${esc(r.name)}</b>${r.builtin ? ` <span class="pill">built-in</span>` : ""}<div class="small muted">${esc(r.about || "")}</div></td>
+        ${CR.perms.map((p) => `<td class="small" style="text-align:center">${r.perms.includes(p.id) ? "✓" : `<span class="muted">—</span>`}</td>`).join("")}
+        <td>${r.users}</td><td class="nowrap">${CR.can_edit ? `${r.builtin ? "" : `<button class="btn small" type="button" data-credit="${r.id}">Edit</button>`}
+          <button class="btn small" type="button" data-crcopy="${r.id}">Copy</button>
+          ${r.builtin ? "" : `<button class="btn small danger" type="button" data-crdel="${r.id}">Delete</button>`}` : ""}</td></tr>`).join("")}
+      </tbody></table></div><span class="status" id="crStatus"></span></div>`;
+  const croleEditor = (r, copy) => {
+    const have = new Set(r ? r.perms : []);
+    dialog(`<h2>${r && !copy ? `Edit client role: ${esc(r.name)}` : r ? `New client role from ${esc(r.name)}` : "New client role"}</h2>
+      <label class="field">Name <input id="crName" maxlength="60" value="${esc(r && !copy ? r.name : r ? `${r.name} (copy)` : "")}"></label>
+      <label class="field">Description <input id="crAbout" maxlength="200" value="${esc(r ? r.about || "" : "")}" placeholder="What this role is for"></label>
+      <div class="role-perms"><fieldset><legend>Client permissions</legend>${CR.perms.map((p) => `<label class="chk">
+          <input type="checkbox" value="${p.id}" ${have.has(p.id) ? "checked" : ""}> ${esc(p.label)}</label>`).join("")}</fieldset></div>
+      <p class="small muted">Full Winbox and VPN changes also depend on the per-client switches above - a role only grants what that client is allowed.</p>
+      <div class="actions"><button class="btn primary" type="button" id="crSave">Save role</button><button class="btn" type="button" data-close>Cancel</button><span class="status" id="crMsg"></span></div>`);
+    $("crSave").addEventListener("click", async () => {
+      try {
+        await post("/api/client-roles", { id: r && !copy ? r.id : "", name: $("crName").value, about: $("crAbout").value,
+          perms: [...document.querySelectorAll(".role-perms input:checked")].map((c) => c.value) });
+        $("dlg").close(); clients();
+      } catch (e) { $("crMsg").textContent = e.message; $("crMsg").className = "status err"; }
+    });
+  };
+  $("croleNew")?.addEventListener("click", () => croleEditor(null));
+  document.querySelectorAll("[data-credit]").forEach((b) => b.addEventListener("click", () => croleEditor(CRbyId[b.dataset.credit])));
+  document.querySelectorAll("[data-crcopy]").forEach((b) => b.addEventListener("click", () => croleEditor(CRbyId[b.dataset.crcopy], true)));
+  document.querySelectorAll("[data-crdel]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm(`Delete the client role ${CRbyId[b.dataset.crdel].name}?`)) return;
+    try { await post(`/api/client-roles/${b.dataset.crdel}/delete`); clients(); } catch (e) { $("crStatus").textContent = e.message; $("crStatus").className = "status err"; }
+  }));
   document.querySelectorAll("[data-oacc]").forEach((el) => el.addEventListener("change", async () => {
     const body = el.dataset.k === "vpn" ? { vpn: el.checked } : el.dataset.k === "ipam" ? { ipam: el.checked } : { winbox: el.value };
     const st = $("oAccStatus");
@@ -1630,17 +1668,19 @@ async function clients() {
 }
 
 async function users() {
-  const [rows, orgs] = await Promise.all([api("/api/users"), isTech() ? api("/api/orgs") : Promise.resolve([])]);
+  const [rows, orgs, croles] = await Promise.all([api("/api/users"), isTech() ? api("/api/orgs") : Promise.resolve([]), api("/api/client-roles")]);
+  const croleName = (id) => (croles.roles.find((r) => r.id === id) || {}).name || id;
+  const inviteRoles = isTech() ? croles.roles : croles.roles.filter((r) => (croles.assignable || []).includes(r.id));
   $("main").innerHTML = `<h1>Users</h1><p class="muted">${isTech() ? `${staffName()} sign in with Microsoft. Client users are invited and must set up an authenticator app.` : "People in your organization."}</p>
-    ${(can("clients") || (me.kind === "client" && me.role === "admin")) ? `<div class="card"><h2>Invite a client user</h2><form id="iForm" class="row">
+    ${(can("clients") || clientCan("users")) ? `<div class="card"><h2>Invite a client user</h2><form id="iForm" class="row">
       ${isTech() ? `<select id="iOrg" aria-label="Client">${orgs.map((o) => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}</select>` : ""}
       <input id="iEmail" type="email" placeholder="Email" required aria-label="Email"><input id="iName" placeholder="Name" aria-label="Name">
-      <select id="iRole" aria-label="Role"><option value="viewer">Viewer</option><option value="admin">Client admin</option></select>
+      <select id="iRole" aria-label="Role">${inviteRoles.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("")}</select>
       ${isTech() ? `<label class="chk" title="Create a client user who signs in with Microsoft (no password/TOTP - Microsoft does MFA). Needs 'Client Microsoft sign-in' turned on in Admin > Settings."><input type="checkbox" id="iMs"> Microsoft sign-in</label>` : ""}
       <button class="btn primary" type="submit">Create</button></form><div id="iResult"></div></div>` : ""}
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Email</th><th>Name</th><th>Type</th>${isTech() ? "<th>Client</th>" : ""}<th>Role</th><th>MFA</th><th>Last sign-in</th><th></th></tr></thead><tbody>
       ${rows.map((u) => `<tr><td>${esc(u.email)}${u.disabled ? ` <span class="pill">disabled</span>` : ""}${u.invited ? ` <span class="pill">invited</span>` : ""}</td>
-        <td>${esc(u.name)}</td><td>${u.kind === "tech" ? esc((window.BRAND && window.BRAND.company) || "Staff") : "Client"}</td>${isTech() ? `<td>${esc(u.org || "")}</td>` : ""}<td>${esc(u.role)}</td>
+        <td>${esc(u.name)}</td><td>${u.kind === "tech" ? esc((window.BRAND && window.BRAND.company) || "Staff") : "Client"}</td>${isTech() ? `<td>${esc(u.org || "")}</td>` : ""}<td>${u.kind === "client" ? esc(croleName(u.role)) : esc(u.role)}</td>
         <td>${u.kind === "tech" || u.ms_login ? (u.sso_provider === "oidc" ? "OIDC" : "Microsoft") : u.totp_enabled ? "✓" : "—"}</td><td>${ago(u.last_login)}</td>
         <td class="row">${u.email === me.email ? "" : `
           ${isTech() ? `<button class="btn" type="button" data-edit="${u.id}">Edit</button>` : ""}
@@ -1687,7 +1727,8 @@ async function editUserDialog(u, orgs) {
   const isClient = u.kind === "client";
   let roleOpts;
   if (isClient) {
-    roleOpts = [["viewer", "Viewer"], ["admin", "Client admin"]].map(([v, l]) => `<option value="${v}"${u.role === v ? " selected" : ""}>${l}</option>`).join("");
+    const CR = await api("/api/client-roles").catch(() => ({ roles: [{ id: "viewer", name: "Viewer" }, { id: "admin", name: "Admin" }] }));
+    roleOpts = CR.roles.map((r) => `<option value="${esc(r.id)}"${u.role === r.id ? " selected" : ""}>${esc(r.name)}</option>`).join("");
   } else {
     const R = await api("/api/roles").catch(() => ({ roles: [], no_access: { id: "none", name: "No access" } }));
     roleOpts = [...R.roles, R.no_access].map((r) => `<option value="${esc(r.id)}"${u.role === r.id ? " selected" : ""}>${esc(r.name)}</option>`).join("");
@@ -7673,7 +7714,7 @@ const NAV = [
     { view: "sites", label: "Site map" }, { view: "isps", label: "ISPs" }, { view: "discovered", label: "Discovered", who: "tech" },
     { link: "/ipam", label: "Subnets (IPAM)", who: "ipam" }, { view: "vpns", label: "Site-to-site VPN", who: "vpn" }] },
   { group: "Monitoring", icon: "monitor", count: "alerts", items: [
-    { view: "health", label: "Router health", who: "tech" }, { view: "tunnels", label: "Tunnels", who: "admin" }, { view: "checks", label: "Critical checks", who: "tech" },
+    { view: "health", label: "Router health", who: "tech" }, { view: "tunnels", label: "Tunnels", who: "troubleshoot" }, { view: "checks", label: "Critical checks", who: "tech" },
     { view: "alerts", label: "Alerts", who: "tech", count: "alerts" },
     { view: "logs", label: "Logs", who: "tech" }] },
   { group: "Security", icon: "security", items: [
@@ -7682,11 +7723,11 @@ const NAV = [
   { group: "Maintenance", icon: "maint", items: [
     { view: "backups", label: "Backups", who: "tech" }, { view: "upgrades", label: "Upgrades", who: "tech", count: "updates" }, { view: "tasks", label: "Tasks", who: "tech" }] },
   { group: "Clients & users", icon: "clients", items: [{ view: "clients", label: "Clients", who: "tech" },
-    { view: "billing", label: "ConnectWise billing", who: "tech" }, { view: "users", label: "Users", who: "admin" }] },
+    { view: "billing", label: "ConnectWise billing", who: "tech" }, { view: "users", label: "Users", who: "cusers" }] },
   { group: "Admin", icon: "admin", items: [{ view: "audit", label: "Audit log", who: "techadmin" }, { view: "admin", label: "Settings", who: "techadmin" }] },
 ];
 const navCounts = {};
-const navOk = (who) => !who || (who === "unifi" ? !!me.unifi : who === "tech" ? isTech() : who === "vpn" ? canSeeVpn() : who === "ipam" ? isTech() || (me.kind === "client" && !!me.client_ipam) : who === "admin" ? isTech() || (me.kind === "client" && me.role === "admin") : adminArea());
+const navOk = (who) => !who || (who === "unifi" ? !!me.unifi : who === "tech" ? isTech() : who === "vpn" ? canSeeVpn() : who === "troubleshoot" ? isTech() || clientCan("troubleshoot") : who === "cusers" ? isTech() || clientCan("users") : who === "ipam" ? isTech() || (me.kind === "client" && !!me.client_ipam) : who === "admin" ? isTech() || (me.kind === "client" && me.role === "admin") : adminArea());
 const navOpen = () => { try { return new Set(JSON.parse(localStorage.getItem("tmNavOpen") || '["Devices"]')); } catch (e) { return new Set(["Devices"]); } };
 function renderNav() {
   const open = navOpen();
@@ -7892,7 +7933,7 @@ async function init() {
   $("navAvatar").textContent = who.split(/[\s@.]+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
   $("navName").textContent = who;
   $("navRole").textContent = me.kind === "tech" ? me.role_name || me.role
-    : `${me.org || "Client"} · ${me.role === "admin" ? "admin" : "viewer"}`;
+    : `${me.org || "Client"} · ${me.role_name || me.role}`;
   $("navUser").hidden = false;
   if (isTech() && me.role === "none" && !me.is_admin) {
     $("main").innerHTML = `<div class="card"><h1>Waiting for a role</h1><p>You're signed in, but your account doesn't have a role yet. An administrator gives you one on

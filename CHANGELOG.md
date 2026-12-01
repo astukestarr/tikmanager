@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.12.0 - 2026-12-01
+
+- **Custom client roles.** Client users were only ever **Admin** or **Viewer**. You can now define your own client roles
+  (Admin › Clients › **Client roles**) by ticking client permissions, and assign any of them per client user - so a user
+  can do basic troubleshooting without being able to change router configuration. The permissions are **Troubleshoot**
+  (reboot, read-only Winbox, see the Tunnels page, diagnostics), **Config** (full Winbox - only where that client's
+  Winbox switch is Full), **VPN** (manage site-to-site VPNs - only where VPN is on for the client), and **Users** (invite
+  and manage their own organization's users). The per-client Winbox / VPN switches stay the ceiling; a role grants within
+  it. Built-in **Admin** (all) and **Viewer** (none) are unchanged, so existing users keep exactly what they had. A client
+  user who can invite others can only grant a role no broader than their own.
+
 ## 4.11.0-beta.1 - 2026-11-30
 
 - **Client admins can see VPN tunnels.** A client's own admin accounts can now open the **Monitoring › Tunnels** page
