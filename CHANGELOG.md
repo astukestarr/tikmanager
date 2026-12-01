@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.13.1 - 2026-12-01
+
+- **Uptime (TikManager source) is now evidence-based - no more invented outages.** The TikManager view used to infer the
+  whole timeline from online/offline events, so a slow or stale management poll could paint the bar red even when the
+  router never went down. It now works from evidence: a slice counts **up** only where we actually polled the router (we
+  reached it, so the tunnel was up); **down** only across a recorded, sustained outage we genuinely couldn't poll through;
+  and **nodata** (grey) for any gap we can't attribute - never a guessed outage. A healthy, continuously-polled router now
+  reads **100%**, matching the router's own tunnel counters in Winbox, instead of an invented figure like 82%. (Latency
+  Target - the default - is unchanged.)
+
 ## 4.13.0 - 2026-12-01
 
 - **Choose which log topics each router forwards - stop the "info" firehose.** A router's **Logs** tab now has a
