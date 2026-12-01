@@ -2386,6 +2386,23 @@ class Handler(BaseHTTPRequestHandler):
                                        (SELECT COUNT(*) FROM backups b WHERE b.device_id=d.id) AS versions,
                                        (SELECT MAX(ts) FROM backups b WHERE b.device_id=d.id) AS last_change
                                        FROM devices d LEFT JOIN orgs o ON o.id = d.org_id WHERE d.state='adopted' AND {where} ORDER BY o.name, d.name""", args))
+        if path == "/api/backups/changes":   # fleet-wide feed of configuration changes (one row per saved version), newest first
+            s = self.require(tech=True)
+            where, args = self.org_scope(s, q.get("org_id"), "d.org_id")
+            try:
+                days = min(365, max(1, int(q.get("days") or 30)))
+            except (TypeError, ValueError):
+                days = 30
+            since = time.time() - days * 86400
+            qq = (q.get("q") or "").strip()[:60]
+            params = list(args) + [since] + ([f"%{qq}%"] if qq else [])
+            rows = db.q(f"""SELECT b.id, b.device_id, b.ts, b.added, b.removed, b.lines, b.trigger, b.by_user, d.name AS device,
+                             d.online, o.name AS org, d.org_id,
+                             (SELECT COUNT(*) FROM backups e WHERE e.device_id=b.device_id AND e.ts < b.ts) AS prior
+                             FROM backups b JOIN devices d ON d.id=b.device_id LEFT JOIN orgs o ON o.id=d.org_id
+                             WHERE {where} AND b.ts >= ?{" AND d.name LIKE ?" if qq else ""}
+                             ORDER BY b.ts DESC LIMIT 300""", params)
+            return self.json({"changes": rows, "days": days, "can_view": self.can(s, "backups")})
         if path == "/api/backups/zip":   # every router's newest configuration in one zip: <client>/<router>_<date>.rsc
             s = self.require(tech=True, perm="backups")
             org = q.get("org_id")

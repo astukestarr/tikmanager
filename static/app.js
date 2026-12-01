@@ -1551,22 +1551,31 @@ async function loadBackups(d) {
     try { const r = await post(`/api/devices/${d.id}/backup`); $("bkStatus").textContent = r.detail; $("bkStatus").className = "status ok"; loadBackups(d); }
     catch (err) { $("bkStatus").textContent = err.message; $("bkStatus").className = "status err"; e.target.disabled = false; e.target.textContent = "Back up now"; }
   });
-  card.querySelectorAll("[data-bk-view]").forEach((btn) => btn.addEventListener("click", async () => {
-    const r = await api(`/api/backups/${btn.dataset.bkView}`);
-    dialog(`<h2>${esc(r.device)} - ${when(r.ts)}</h2><pre class="code cfg">${esc(r.text)}</pre>
-      <div class="actions"><a class="btn primary" href="/api/backups/${btn.dataset.bkView}/download">Download .rsc</a><button class="btn" type="button" data-close>Close</button></div>`);
-    $("dlg").classList.add("wide");
-  }));
-  card.querySelectorAll("[data-bk-diff]").forEach((btn) => btn.addEventListener("click", async () => {
-    const r = await api(`/api/backups/${btn.dataset.bkDiff}/diff`);
-    dialog(`<h2>What changed</h2><p class="muted small">Compared with the version from ${when(r.previous_ts)}. Green lines were added, red removed.</p>
-      <pre class="code cfg">${r.diff.map((l) => `<span class="${l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : l.startsWith("@@") ? "hunk" : ""}">${esc(l)}</span>`).join("\n") || "No differences."}</pre>
-      <div class="actions"><button class="btn" type="button" data-close>Close</button></div>`);
-    $("dlg").classList.add("wide");
-  }));
+  card.querySelectorAll("[data-bk-view]").forEach((btn) => btn.addEventListener("click", () => bkShowVersion(btn.dataset.bkView)));
+  card.querySelectorAll("[data-bk-diff]").forEach((btn) => btn.addEventListener("click", () => bkShowDiff(btn.dataset.bkDiff)));
 }
 
-const bkView = { show: "" };
+// Shared config-backup dialogs (used by the router Backups tab and the fleet Recent changes feed).
+async function bkShowVersion(id) {
+  const r = await api(`/api/backups/${id}`);
+  dialog(`<h2>${esc(r.device)} - ${when(r.ts)}</h2><pre class="code cfg">${esc(r.text)}</pre>
+    <div class="actions"><a class="btn primary" href="/api/backups/${id}/download">Download .rsc</a><button class="btn" type="button" data-close>Close</button></div>`);
+  $("dlg").classList.add("wide");
+}
+async function bkShowDiff(id) {
+  let r;
+  try { r = await api(`/api/backups/${id}/diff`); } catch (e) { dialog(`<h2>What changed</h2><p class="status err">${esc(e.message)}</p><div class="actions"><button class="btn" type="button" data-close>Close</button></div>`); return; }
+  dialog(`<h2>What changed</h2><p class="muted small">${r.previous_ts ? `Compared with the version from ${when(r.previous_ts)}.` : "This is the first saved version."} Green lines were added, red removed.</p>
+    <pre class="code cfg">${r.diff.map((l) => `<span class="${l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : l.startsWith("@@") ? "hunk" : ""}">${esc(l)}</span>`).join("\n") || "No differences."}</pre>
+    <div class="actions"><a class="btn" href="/api/backups/${id}/download">Download .rsc</a><button class="btn" type="button" data-close>Close</button></div>`);
+  $("dlg").classList.add("wide");
+}
+
+const bkView = { show: "", mode: "coverage", days: 30, q: "" };
+const bkTabs = () => `<div class="seg" role="group" aria-label="Backups view">
+    <button type="button" data-bkmode="coverage" class="${bkView.mode === "coverage" ? "on" : ""}">Coverage</button>
+    <button type="button" data-bkmode="changes" class="${bkView.mode === "changes" ? "on" : ""}">Recent changes</button></div>`;
+const bkBindTabs = () => document.querySelectorAll("[data-bkmode]").forEach((b) => b.addEventListener("click", () => { if (bkView.mode !== b.dataset.bkmode) { bkView.mode = b.dataset.bkmode; backupsView(); } }));
 function bkState(r) {   // coverage: none / failing / overdue / ok
   if (!r.versions) return "none";
   if (r.last_backup_error && (r.last_backup_try || 0) > (r.last_backup_at || 0)) return "failing";
@@ -1574,6 +1583,7 @@ function bkState(r) {   // coverage: none / failing / overdue / ok
   return "ok";
 }
 async function backupsView() {
+  if (bkView.mode === "changes") return backupsChanges();
   const all = await api("/api/backups");
   const n = (s) => all.filter((r) => bkState(r) === s).length;
   const rows = bkView.show ? all.filter((r) => bkState(r) === bkView.show) : all;
@@ -1582,6 +1592,7 @@ async function backupsView() {
   $("main").innerHTML = `<div class="row"><div><h1>Backups</h1><p class="muted">Every approved router is exported nightly; a new version is saved when its configuration changes,
       after checking the export is complete.</p></div><span class="spacer"></span>
       ${isTech() && all.some((r) => r.versions) ? `<a class="btn" href="/api/backups/zip" download>Download all (zip)</a>` : ""}</div>
+    <div class="row">${bkTabs()}</div>
     <div class="tiles">${tile("ok", "Backed up (last 2 nights)", "good")}${tile("overdue", "Overdue - no backup for over 2 nights", "warn")}
       ${tile("failing", "Latest attempt failed", "bad")}${tile("none", "No backup yet", "bad")}</div>
     ${bkView.show ? `<p class="small">Showing ${rows.length} of ${all.length} - <button class="linkish" type="button" data-bkshow="">show all</button></p>` : ""}
@@ -1591,7 +1602,33 @@ async function backupsView() {
         <td>${r.versions}</td><td class="small">${r.last_backup_error ? `<span class="status err">${esc(r.last_backup_error)}</span>` : !r.online ? "offline" : ""}</td></tr>`).join("")
         || `<tr><td colspan="6" class="muted">${all.length ? "None in this group." : "No approved routers yet."}</td></tr>`}</tbody></table></div></div>`;
   bindRows();
+  bkBindTabs();
   document.querySelectorAll("[data-bkshow]").forEach((b) => b.addEventListener("click", () => { bkView.show = bkView.show === b.dataset.bkshow ? "" : b.dataset.bkshow; backupsView(); }));
+}
+
+async function backupsChanges() {
+  const r = await api(`/api/backups/changes?days=${bkView.days}${bkView.q ? `&q=${encodeURIComponent(bkView.q)}` : ""}`);
+  const rows = r.changes;
+  const chg = (x) => x.prior === 0 ? `<span class="muted">first backup (${x.lines} lines)</span>` : `<span class="add">+${x.added}</span> / <span class="del">-${x.removed}</span>`;
+  const who = (x) => esc(x.trigger === "manual" ? (x.by_user || "manual") : x.trigger === "nightly" || !x.trigger ? "nightly"
+    : `${x.trigger === "pre-firewall" ? "before a firewall change" : (x.trigger || "").replace(/^pre-/, "before ")}${x.by_user && x.by_user !== "schedule" ? ` · ${x.by_user}` : ""}`);
+  $("main").innerHTML = `<div class="row"><div><h1>Backups</h1><p class="muted">Every configuration change, newest first - each row is a saved version. Click <b>What changed</b> to see the exact lines.</p></div>
+      <span class="spacer"></span>${isTech() ? `<a class="btn" href="/api/backups/zip" download>Download all (zip)</a>` : ""}</div>
+    <div class="row">${bkTabs()}<span class="spacer"></span>
+      <label class="field inline">Period <select id="bkDays">${[7, 30, 90, 365].map((d) => `<option value="${d}" ${bkView.days === d ? "selected" : ""}>${d === 365 ? "1 year" : d + " days"}</option>`).join("")}</select></label>
+      <input id="bkQ" type="search" placeholder="Filter by router" value="${esc(bkView.q)}" aria-label="Filter by router">
+    </div>
+    <div class="card"><div class="table-wrap"><table><thead><tr><th>When</th><th>Router</th><th>Client</th><th>Change</th><th>By</th><th></th></tr></thead><tbody>
+      ${rows.map((x) => `<tr><td>${when(x.ts)}</td><td><a href="#router/${x.device_id}/backups">${esc(x.device)}</a>${x.online ? "" : ` <span class="small muted">offline</span>`}</td>
+        <td>${esc(x.org || "")}</td><td>${chg(x)}</td><td class="small muted">${who(x)}</td>
+        <td>${r.can_view ? `<button class="btn" type="button" data-bk-diff="${x.id}">What changed</button> <button class="btn" type="button" data-bk-view="${x.id}">View</button>` : ""}</td></tr>`).join("")
+        || `<tr><td colspan="6" class="muted">No configuration changes in this period.</td></tr>`}</tbody></table></div></div>`;
+  bkBindTabs();
+  $("bkDays")?.addEventListener("change", (e) => { bkView.days = +e.target.value; backupsChanges(); });
+  let t; $("bkQ")?.addEventListener("input", (e) => { clearTimeout(t); bkView.q = e.target.value; t = setTimeout(backupsChanges, 300); });
+  if (bkView.q) { const qi = $("bkQ"); if (qi) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); } }   // keep the cursor after a filter re-render
+  document.querySelectorAll("[data-bk-diff]").forEach((b) => b.addEventListener("click", () => bkShowDiff(b.dataset.bkDiff)));
+  document.querySelectorAll("[data-bk-view]").forEach((b) => b.addEventListener("click", () => bkShowVersion(b.dataset.bkView)));
 }
 
 // one line of type-specific detail per interface (what Cloutik's interface report carries)

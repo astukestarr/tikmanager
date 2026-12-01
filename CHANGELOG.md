@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.16.0-beta.1 - 2026-12-01
+
+- **Backups: a fleet-wide "Recent changes" feed - what changed on which router, and when.** The Backups page gets a
+  **Coverage / Recent changes** toggle. *Recent changes* lists every configuration change across all your routers,
+  newest first (each saved version is one change), with the **+added / -removed** line counts, what triggered it
+  (nightly, a manual backup, or "before a firewall change", with who did it), and a link to the router. **What changed**
+  opens the exact diff (green added, red removed) and **View** shows the whole config; filter by **period** (7 days to a
+  year) and by router. It reuses the nightly `.rsc` exports already captured - no new data collection - so you get an
+  at-a-glance change log for the whole fleet, and viewing a config still needs the Backups permission.
+
 ## 4.15.0-beta.1 - 2026-12-01
 
 - **New wizard: Dual-WAN failover - experimental.** A Router Wizard card that sets up failover between two internet
