@@ -241,8 +241,16 @@ async function dashMobile() {
 
 // small helpers for the boards. A tile always does something: "@card" scrolls to that card on the board (and flashes it),
 // "view" or "view/arg" opens that page.
+// Icon chip for a metric tile, keyed off its status class (good / warn / bad / neutral), coloured by the tile accent.
+const TILE_ICONS = {
+  good: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.4 12 2.4 2.4 4.8-5.2"/></svg>',
+  warn: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 2.5 20h19L12 3.5z"/><path d="M12 10v4.2M12 17.2h.01"/></svg>',
+  bad: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.3v6M12 16.4h.01"/></svg>',
+  neutral: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h3.5l2.4 7 4-14 2.4 7H21"/></svg>',
+};
+const tIcon = (cls) => `<span class="tic">${TILE_ICONS[/\bgood\b/.test(cls) ? "good" : /\bwarn\b/.test(cls) ? "warn" : /\bbad\b/.test(cls) ? "bad" : "neutral"]}</span>`;
 const dTile = (v, l, cls = "", sub = "", act = "") => `<button type="button" class="tile tile-btn ${cls}" data-tact="${esc(act)}" title="${act.startsWith("@") ? "Show the list" : "Open"}">
-  <div class="v">${v}</div><div class="l">${l}</div>${sub ? `<div class="small muted">${sub}</div>` : ""}</button>`;
+  ${tIcon(cls)}<span class="tcol"><div class="v">${v}</div><div class="l">${l}</div>${sub ? `<div class="small muted">${sub}</div>` : ""}</span></button>`;
 const dCard = (title, body, more = "", id = "") => `<div class="card"${id ? ` id="${id}"` : ""}><div class="row"><h2>${title}</h2><span class="spacer"></span>${more}</div>${body}</div>`;
 const dTable = (rows, cols, empty) => rows.length ? `<div class="table-wrap"><table><thead><tr>${cols.map(([, h]) => `<th>${h}</th>`).join("")}</tr></thead><tbody>
   ${rows.map((r) => `<tr${r.id ? ` class="click" data-dev="${r.id}"` : ""}>${cols.map(([k, , f]) => `<td class="small">${f ? f(r[k], r) : esc(String(r[k] ?? ""))}</td>`).join("")}</tr>`).join("")}
@@ -1587,8 +1595,9 @@ async function backupsView() {
   const all = await api("/api/backups");
   const n = (s) => all.filter((r) => bkState(r) === s).length;
   const rows = bkView.show ? all.filter((r) => bkState(r) === bkView.show) : all;
-  const tile = (s, label, tone) => `<button type="button" class="tile bk-tile ${n(s) ? tone : s === "ok" ? "good" : ""} ${bkView.show === s ? "on" : ""}" data-bkshow="${s}">
-    <div class="v">${n(s)}</div><div class="l">${label}</div></button>`;
+  const tile = (s, label, tone) => { const cls = `${n(s) ? tone : s === "ok" ? "good" : ""} ${bkView.show === s ? "on" : ""}`;
+    return `<button type="button" class="tile bk-tile ${cls}" data-bkshow="${s}">
+    ${tIcon(cls)}<span class="tcol"><div class="v">${n(s)}</div><div class="l">${label}</div></span></button>`; };
   $("main").innerHTML = `<div class="row"><div><h1>Backups</h1><p class="muted">Every approved router is exported nightly; a new version is saved when its configuration changes,
       after checking the export is complete.</p></div><span class="spacer"></span>
       ${isTech() && all.some((r) => r.versions) ? `<a class="btn" href="/api/backups/zip" download>Download all (zip)</a>` : ""}</div>

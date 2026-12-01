@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.19.0-beta.1 - 2026-12-01
+
+- **Visual refresh (light and dark).** A tasteful polish across the app: metric tiles now carry a soft, colour-matched
+  **icon chip** (a check, warning, alert or activity glyph by status) next to a bigger value, cards and tiles have gentle
+  depth - including in **dark mode**, which was flat before - and a subtle lift on hover. The header uses a clean hairline
+  instead of a shadow band, segmented toggles (time ranges, uptime source, Coverage/Recent changes) show the active
+  choice as a solid accent chip, and cards, controls and tables are a touch softer and rounder. All theme-token based, so
+  it follows the chosen accent and both light/dark modes.
+
 ## 4.18.0-beta.1 - 2026-12-01
 
 - **MPLS Core: auto-address the backbone.** The MPLS Core wizard can now address the backbone for you instead of requiring
