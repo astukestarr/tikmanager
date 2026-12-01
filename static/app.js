@@ -622,7 +622,7 @@ async function showAdoption() {
        <p class="small muted">The router registers over your overlay and TikManager reaches it at the address it comes from (its ${esc(r.controller_ip ? "Netbird-style" : "overlay")} IP). No WireGuard is set up on it. The controller must be able to reach the router back over the overlay.</p>
        <div class="actions"><button class="btn" type="button" id="copyD">Copy command</button>
          ${me.dev ? `<button class="btn" type="button" id="simD">Simulate (dev)</button>` : ""}<span class="status" id="cStatusD"></span></div>
-       <h3 style="margin-top:14px">…or add one by its address</h3>
+       <h3 class="dlg-subhead">…or add one by its address</h3>
        <p class="small muted">If the router can't dial out, point TikManager at it. Give an admin login it can use <b>once</b> to set up its own API user — the login isn't stored.</p>
        <div class="grid2">
          <label class="field">Router address (its overlay IP) <input id="mIp" placeholder="100.x.y.z"></label>
@@ -643,9 +643,9 @@ async function showAdoption() {
       ${me.dev ? `<button class="btn" type="button" id="sim">Simulate a router registering (dev)</button>` : ""}
       ${can("settings") ? `<button class="btn danger" type="button" id="rotate">Replace command</button>` : ""}
       <span class="status" id="cStatus"></span></div>
-    <h3 style="margin-top:18px">Over your own network (Netbird, Tailscale, routed WAN…)</h3>
+    <h3 class="dlg-subhead dlg-subhead-gap">Over your own network (Netbird, Tailscale, routed WAN…)</h3>
     ${direct}
-    <div class="actions" style="margin-top:14px"><button class="btn" type="button" data-close>Done</button></div>`);
+    <div class="actions"><button class="btn" type="button" data-close>Done</button></div>`);
   const say = (t, k) => { $("cStatus").textContent = t; $("cStatus").className = `status ${k || ""}`; };
   $("copy").addEventListener("click", async () => { await navigator.clipboard.writeText($("cmd").textContent); say("Copied.", "ok"); });
   $("sim")?.addEventListener("click", async () => { await post("/api/dev/register"); say("A simulated router registered.", "ok"); });
@@ -5599,7 +5599,7 @@ async function ipDetailDialog(ip) {
   if (d.blocked_server) bstate.push("server SSH (fail2ban)");
   if (d.blocked_routers) bstate.push("the routers' block list");
   rows.push(["Blocked now", bstate.length ? `yes - ${bstate.join(" and ")}` : (d.protected ? `no - never blocked (${esc(d.protected)})` : "no")]);
-  const recent = (a.recent || []).length ? `<h3 class="small" style="margin:14px 0 4px">Recent events</h3><div class="table-wrap"><table><tbody>${a.recent.map((e) =>
+  const recent = (a.recent || []).length ? `<h3 class="small ipd-events-head">Recent events</h3><div class="table-wrap"><table><tbody>${a.recent.map((e) =>
     `<tr><td class="small nowrap">${when(e.ts)}</td><td class="small">${esc(e.device)}</td><td><span class="pill sec-k-${esc(e.kind)}">${esc(SEC_KIND[e.kind] || e.kind)}</span></td><td class="mono small">${esc(e.user)}</td><td class="small muted">${esc(e.via)}</td></tr>`).join("")}</tbody></table></div>` : "";
   const q = encodeURIComponent(ip);
   const canBlock = canWrite() && !d.private && !d.protected;

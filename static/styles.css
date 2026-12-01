@@ -194,6 +194,10 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--bg); }
 dialog { border: 0; border-radius: 14px; padding: 20px; width: min(560px, 94vw); background: var(--panel); color: var(--text); }
 dialog::backdrop { background: rgba(10, 15, 25, .5); }
 .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
+/* Dialog sub-section headings. A CSS class, not a style="" attribute: our CSP (style-src 'self') blocks inline styles. */
+.dlg-subhead { margin-top: 14px; }
+.dlg-subhead-gap { margin-top: 18px; }
+.ipd-events-head { margin: 14px 0 4px; }
 
 /* UniFi local console keys (Integrations editor) */
 .na-local { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }

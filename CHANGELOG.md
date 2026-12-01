@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.4 - 2026-12-01
+
+- **Strict-CSP cleanup: the last inline `style=` attributes are gone.** TikManager ships a deliberately strict Content
+  Security Policy (`style-src 'self'`, no `'unsafe-inline'`), so any HTML `style="…"` attribute is blocked by the
+  browser and logs an *"Applying inline style violates … 'style-src 'self''"* console error. Four such attributes
+  remained - three in the **Adopt routers** dialog and one in the **IP-address detail** dialog (the "Recent events"
+  heading) - all of them small top/bottom-margin nudges. They now use CSS classes (`.dlg-subhead`, `.dlg-subhead-gap`,
+  `.ipd-events-head` in `styles.css`), matching the existing pattern where widths are applied from JS rather than inline.
+  Same spacing as before, in both light and dark themes; the console errors those dialogs produced are gone, and the CSP
+  stays exactly as strict. No behaviour or data changes.
+
 ## 4.20.0-beta.3 - 2026-12-01
 
 - **Dashboard polish (mockup pass 2).** Three tweaks toward the mockup: the UI now uses **Inter** (bundled locally at
