@@ -363,7 +363,12 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript",):
             ctype += "; charset=utf-8"
-        self.send(200, p.read_bytes(), ctype, headers=[("Cache-Control", "no-cache")])
+        data = p.read_bytes()
+        if ctype.startswith("text/html"):
+            # Cache-bust local scripts/styles with the running version, so a browser can't keep serving a stale app.js
+            # after an update (TikManager is a single-page app - without this, a reload may reuse the cached script).
+            data = re.sub(rb'((?:src|href)="/[^"?]+\.(?:js|css))"', rb'\1?v=' + __version__.encode() + rb'"', data)
+        self.send(200, data, ctype, headers=[("Cache-Control", "no-cache")])
 
     def body(self) -> dict:
         """The request body, parsed. Kept for the rest of this request: reading the socket a second time would wait for

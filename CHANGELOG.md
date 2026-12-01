@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.12.1 - 2026-12-01
+
+- **Fixed: new features could stay hidden after an update until a hard refresh.** Because TikManager is a single-page
+  app, a browser could keep running the old `app.js` after an update (so, for example, the new **Client roles** card
+  didn't appear on Admin > Clients until a forced reload). The page now tags its scripts and styles with the running
+  version, so an update always loads the fresh page on the next normal reload. *(If you're on 4.12.0 now and don't see
+  Client roles, one hard refresh - Ctrl+Shift+R - fixes it; from 4.12.1 on it's automatic.)*
+
 ## 4.12.0 - 2026-12-01
 
 - **Custom client roles.** Client users were only ever **Admin** or **Viewer**. You can now define your own client roles
