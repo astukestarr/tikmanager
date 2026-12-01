@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.12.6 - 2026-12-01
+
+- **Uptime (TikManager source): short management-poll blips no longer count as outages, retroactively.** The TikManager
+  view is built from recorded online/offline events, and until the flap damping in 4.12.4, a single slow or busy tunnel
+  poll logged a brief "offline" that the bar counted as real downtime - so a router that never actually went down could
+  show a low uptime %. The bar and the % now **ignore any down episode shorter than three minutes** (the same threshold
+  the poller uses), so those transient blips drop out of the history immediately instead of waiting a month to age out.
+  A real outage of three minutes or more still shows. (Latency Target is unaffected - it was already independent of the
+  management poll.)
+
 ## 4.12.5 - 2026-12-01
 
 - **Uptime: the Latency Target default now actually applies.** A browser that had used the Uptime source toggle before

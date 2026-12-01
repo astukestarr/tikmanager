@@ -708,10 +708,14 @@ class Handler(BaseHTTPRequestHandler):
         bw = secs / n
         down = [0.0] * n
         total_down = 0.0
+        # Ignore down episodes shorter than this - a slow/busy management poll that cleared on the next poll is a hiccup,
+        # not an outage. Matches the poller's flap damping (OFFLINE_AFTER), and retroactively cleans flaps that were logged
+        # before that shipped, so the bar and % stop counting transient tunnel-poll misses as real downtime.
+        MIN_OUTAGE = 180
         for i in range(len(points) - 1):
             t0, up = points[i]
             t1 = points[i + 1][0]
-            if up:
+            if up or (t1 - t0) < MIN_OUTAGE:
                 continue
             total_down += t1 - t0
             a = t0
