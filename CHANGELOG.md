@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.14.0-beta.1 - 2026-12-01
+
+- **New wizard: MPLS (VPLS) - experimental.** A new card in the Router Wizard builds an **L2 VPLS pseudowire** between
+  two of a client's MikroTik routers, stretching one LAN (a bridge's L2 domain) from site A to site B over MPLS. Pick the
+  two routers, the interface on each that faces the other site, and the LAN bridge to extend; the wizard sets up a
+  loopback (the LDP transport/LSR id), a transit /30 across the link, MPLS LDP on the transit interface, the VPLS
+  interface to the far loopback, and bridges it into the chosen LAN - on both routers, each object tagged
+  `TikManager MPLS #<id>` for clean removal, with a backup of each router taken first. Like the other builders it has
+  Save draft / Save & apply / Re-apply / Disable / Delete, and shows live LDP-neighbour and VPLS state.
+  **Experimental:** MPLS is sensitive to the wider topology and RouterOS version, and the two routers must share a link
+  on the chosen interfaces (this builds a point-to-point transit, not a routed multi-hop core) - verify on a lab or
+  non-production pair before using it in production.
+
 ## 4.13.3 - 2026-12-01
 
 - **Uptime (TikManager source): a management-tunnel blip no longer counts as the router going down.** The bar was still

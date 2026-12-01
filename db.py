@@ -170,6 +170,17 @@ CREATE TABLE IF NOT EXISTS ipsec_builds (            -- IPsec Tunnel wizard: a M
   last_error TEXT, peer_state TEXT, checked_at REAL,
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
 );
+CREATE TABLE IF NOT EXISTS mpls_builds (             -- MPLS/VPLS wizard (experimental): an L2 VPLS pseudowire between two of a client's MikroTik routers
+  id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, name TEXT NOT NULL,
+  a_device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,   -- end A
+  a_iface TEXT, a_transit TEXT, a_loopback TEXT, a_bridge TEXT,    -- A's link interface to B, its transit addr (CIDR), its loopback /32 (LDP id), the LAN bridge to extend
+  b_device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,   -- end B
+  b_iface TEXT, b_transit TEXT, b_loopback TEXT, b_bridge TEXT,
+  vpls_id INTEGER,                                   -- the VPLS/VC id (same on both ends)
+  status TEXT NOT NULL DEFAULT 'draft',              -- draft / applying / active / failed / disabled
+  last_error TEXT, a_ldp TEXT, b_ldp TEXT, vpls_state TEXT, checked_at REAL,   -- live LDP-neighbour + VPLS running state
+  created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
+);
 CREATE TABLE IF NOT EXISTS diag_runs (               -- Diagnostics: on-demand tests against one router, each with a saved report
   id INTEGER PRIMARY KEY, org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL,
   device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,

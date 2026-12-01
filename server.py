@@ -39,6 +39,7 @@ from diagnostics import Diagnostics
 import diagbundle
 from ipam import Ipam, IpamError
 from ipsecbuild import IpsecBuilds, IpsecError
+from mplsbuild import MplsBuilds, MplsError
 from firewall import Firewall, FirewallError
 from ports import Ports, PortsError
 from secevents import SecurityEvents
@@ -147,6 +148,7 @@ upgrades.integ = integ   # lets the upgrade engine open/close ConnectWise ticket
 vpns = Vpns(db, poller.client, backups)
 wgbuilds = WgBuilds(db, poller.client, backups)   # Router Wizard > WireGuard Builder: point-to-point tunnel between two routers
 ipsecbuilds = IpsecBuilds(db, poller.client, backups, backups.vault)   # Router Wizard > IPsec Tunnel: MikroTik to any-brand far end
+mplsbuilds = MplsBuilds(db, poller.client, backups)   # Router Wizard > MPLS (VPLS): experimental L2 pseudowire between two routers
 diag = Diagnostics(db, poller.client, settings, poller.api_password)   # Diagnostics: Traffic Watch, Speed Test, Link test
 ipam = Ipam(db, poller.client, settings)   # IPAM: separated /ipam workspace - subnets/addresses discovered from routers + manual
 remote = RemoteAccess(db, poller.client, backups)   # Router page > Remote access (WireGuard for Windows into a router)
@@ -491,6 +493,13 @@ class Handler(BaseHTTPRequestHandler):
         b["busy"] = b["id"] in wgbuilds.busy
         b.pop("hub_pubkey", None)
         b.pop("client_pubkey", None)
+        return b
+
+    def mpls_row(self, b):
+        """Decode an mpls_builds row for the API: a busy flag and whether the VPLS is up (both ends running)."""
+        b = dict(b)
+        b["up"] = b["status"] == "active" and b.get("vpls_state") == "up"
+        b["busy"] = b["id"] in mplsbuilds.busy
         return b
 
     def diag_row(self, r):
@@ -1781,6 +1790,21 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(404, "Tunnel not found.")
             return self.json({"build": self.ipsec_row(b), "candidates": self.vpn_candidates(b["org_id"], None)})
         if path == "/api/ipsec-candidates":
+            self.require(tech=True)
+            return self.json({"candidates": self.vpn_candidates(int(q.get("org_id") or 0), None)})
+        if path == "/api/mpls-builds":
+            self.require(tech=True)
+            rows = db.q("""SELECT b.*, o.name AS org, a.name AS a_device, bd.name AS b_device FROM mpls_builds b JOIN orgs o ON o.id = b.org_id
+                           LEFT JOIN devices a ON a.id = b.a_device_id LEFT JOIN devices bd ON bd.id = b.b_device_id ORDER BY o.name, b.name""")
+            return self.json([self.mpls_row(b) for b in rows])
+        if m := re.fullmatch(r"/api/mpls-builds/(\d+)", path):
+            self.require(tech=True)
+            b = db.one("""SELECT b.*, o.name AS org, a.name AS a_device, bd.name AS b_device FROM mpls_builds b JOIN orgs o ON o.id = b.org_id
+                          LEFT JOIN devices a ON a.id = b.a_device_id LEFT JOIN devices bd ON bd.id = b.b_device_id WHERE b.id=?""", (m.group(1),))
+            if not b:
+                raise HttpError(404, "Circuit not found.")
+            return self.json({"build": self.mpls_row(b), "candidates": self.vpn_candidates(b["org_id"], None)})
+        if path == "/api/mpls-candidates":
             self.require(tech=True)
             return self.json({"candidates": self.vpn_candidates(int(q.get("org_id") or 0), None)})
         if m := re.fullmatch(r"/api/devices/(\d+)/ipsec-adoptable", path):   # existing (non-wizard) IPsec peers to import
@@ -3477,6 +3501,39 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(409, "This tunnel is busy - wait for the current change to finish.")
             db.audit(s["email"], f"ipsec tunnel {act} started", b["name"], self.client_ip(), org_id=b["org_id"])
             return self.json({"ok": True})
+        if path == "/api/mpls-builds":   # create / update an experimental VPLS circuit; {apply: true} applies right away
+            s = self.require(tech=True, write=True)
+            b = self.body()
+            if b.get("id") and not db.one("SELECT 1 FROM mpls_builds WHERE id=?", (int(b["id"]),)):
+                raise HttpError(404, "Circuit not found.")
+            build = {"org_id": int(b.get("org_id") or 0), "name": str(b.get("name") or "").strip()[:80] or "VPLS circuit",
+                     "a_device_id": int(b.get("a_device_id") or 0), "b_device_id": int(b.get("b_device_id") or 0),
+                     "vpls_id": b.get("vpls_id"),
+                     **{k: str(b.get(k) or "").strip()[:60] for k in ("a_iface", "b_iface", "a_bridge", "b_bridge",
+                                                                      "a_loopback", "b_loopback", "a_transit", "b_transit")}}
+            try:
+                bid = mplsbuilds.save(int(b["id"]) if b.get("id") else None, build, s["email"])
+            except (MplsError, KeyError, TypeError, ValueError) as e:
+                raise HttpError(400, str(e) or "Invalid circuit settings.") from None
+            db.audit(s["email"], "vpls circuit saved", build["name"], self.client_ip(), org_id=build["org_id"])
+            if b.get("apply"):
+                mplsbuilds.apply(bid, s["email"])
+            return self.json({"ok": True, "id": bid})
+        if m := re.fullmatch(r"/api/mpls-builds/(\d+)/(apply|disable|delete)", path):
+            s = self.require(tech=True, write=True)
+            b = db.one("SELECT * FROM mpls_builds WHERE id=?", (m.group(1),))
+            if not b:
+                raise HttpError(404, "Circuit not found.")
+            act = m.group(2)
+            if act == "delete" and b["status"] in ("draft", "disabled"):   # nothing on the routers (never applied, or already removed)
+                db.run("DELETE FROM mpls_builds WHERE id=?", (b["id"],))
+                db.audit(s["email"], "vpls circuit deleted", b["name"], self.client_ip(), org_id=b["org_id"])
+                return self.json({"ok": True, "deleted": True})
+            started = mplsbuilds.apply(b["id"], s["email"]) if act == "apply" else mplsbuilds.disable(b["id"], s["email"], delete=act == "delete")
+            if not started:
+                raise HttpError(409, "This circuit is busy - wait for the current change to finish.")
+            db.audit(s["email"], f"vpls circuit {act} started", b["name"], self.client_ip(), org_id=b["org_id"])
+            return self.json({"ok": True})
         if m := re.fullmatch(r"/api/ipsec-builds/(\d+)/psk", path):   # reveal the pre-shared key to a technician (audited)
             s = self.require(tech=True)
             b = db.one("SELECT * FROM ipsec_builds WHERE id=?", (m.group(1),))
@@ -4727,6 +4784,7 @@ def main():
         vpns.start()
     wgbuilds.start()   # WireGuard Builder tunnels are tech-built regardless of the managed-VPN switch
     ipsecbuilds.start()   # IPsec Tunnel wizard
+    mplsbuilds.start()   # MPLS (VPLS) wizard (experimental)
     secev.start()
     routerlogs.start()
     observatory.start()

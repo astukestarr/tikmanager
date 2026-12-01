@@ -6513,14 +6513,141 @@ const WIZARDS = [
     desc: "Connect two routers with a point-to-point WireGuard tunnel - static routes or BGP, step by step." },
   { view: "ipsec", title: "IPsec Tunnel", icon: "security",
     desc: "Connect a MikroTik to an any-brand firewall (Fortinet, Cisco, pfSense...) with a policy-based IPsec tunnel." },
+  { view: "mpls", title: "MPLS (VPLS)", icon: "wizards", experimental: true,
+    desc: "Stretch a LAN between two sites over MPLS - an L2 VPLS pseudowire between two of a client's routers." },
 ];
 function wizardsLanding() {
   $("main").innerHTML = `<div class="row"><h1>Router Wizard</h1></div>
     <p class="muted">Guided, step-by-step jobs on your routers. Pick a wizard to start.</p>
     <div class="wiz-tiles">${WIZARDS.map((w) => `<button type="button" class="wiz-tile" data-wiz="${w.view}">
         <span class="wiz-ico">${NAV_ICONS[w.icon] || NAV_ICONS_EXTRA[w.icon] || ""}</span>
-        <span class="wiz-name">${esc(w.title)}</span><span class="wiz-desc">${esc(w.desc)}</span></button>`).join("")}</div>`;
+        <span class="wiz-name">${esc(w.title)}${w.experimental ? ` <span class="pill">Experimental</span>` : ""}</span><span class="wiz-desc">${esc(w.desc)}</span></button>`).join("")}</div>`;
   document.querySelectorAll("[data-wiz]").forEach((b) => b.addEventListener("click", () => go(b.dataset.wiz)));
+}
+
+// ===== Router Wizard > MPLS (VPLS) - experimental (mplsbuild.py) =====================================================
+let mplsEdit = false;   // "Edit settings" on an applied circuit re-opens the form prefilled
+async function mplsView(arg) {
+  if (!arg) return mplsList();
+  const isNew = arg === "new";
+  let build = null, cands = [];
+  const orgs = isNew ? await api("/api/orgs") : [];
+  if (!isNew) {
+    try { ({ build, candidates: cands } = await api(`/api/mpls-builds/${arg}`)); }
+    catch { return go("mpls"); }
+    if (build.status !== "draft" && !mplsEdit) return mplsStatus(build, cands);
+  }
+  return mplsForm(isNew, build, cands, orgs);
+}
+
+async function mplsList() {
+  const rows = await api("/api/mpls-builds");
+  $("main").innerHTML = `<p><a href="#wizards">← Router Wizard</a></p>
+    <div class="row"><h1>MPLS (VPLS)</h1> <span class="pill">Experimental</span><span class="spacer"></span>
+      ${isTech() ? `<button class="btn primary" type="button" id="mplsNew">New circuit</button>` : ""}</div>
+    <p class="muted">Stretch a LAN between two of a client's routers over MPLS - an L2 <b>VPLS pseudowire</b>. The two routers must sit on a common link
+      (directly, or an L2 path) on the interfaces you pick; the wizard builds a loopback, a transit /30, MPLS LDP and the VPLS on each, and bridges it into
+      the LAN you choose. Both routers are backed up first and everything is tagged for clean removal. <b>Experimental - verify on real hardware.</b></p>
+    <div class="card">${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Circuit</th><th>Client</th><th>Site A ↔ Site B</th><th>VPLS id</th><th>Status</th><th>Last applied</th></tr></thead><tbody>
+      ${rows.map((b) => `<tr class="click" data-mpls="${b.id}"><td><b>${esc(b.name)}</b></td><td>${esc(b.org)}</td>
+        <td>${esc(b.a_device || "—")} <span class="mono small">${esc(b.a_iface || "")}</span> ↔ ${esc(b.b_device || "—")} <span class="mono small">${esc(b.b_iface || "")}</span></td>
+        <td class="mono">${esc(String(b.vpls_id || ""))}</td><td>${vpnPill(b.status)}${b.up ? ` <span class="pill up-done">up</span>` : ""}${b.last_error ? `<div class="small status err">${esc(b.last_error)}</div>` : ""}</td>
+        <td class="small">${b.last_applied ? ago(b.last_applied) : "never"}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No circuits yet.${isTech() ? " Click New circuit to create one." : ""}</p>`}</div>`;
+  $("mplsNew")?.addEventListener("click", () => go("mpls", "new"));
+  document.querySelectorAll("[data-mpls]").forEach((r) => r.addEventListener("click", () => go("mpls", r.dataset.mpls)));
+  clearTimeout(window._mplsListT);
+  if (rows.some((b) => b.status === "applying")) window._mplsListT = setTimeout(() => { if (location.hash === "#mpls") mplsList(); }, 3000);
+}
+
+async function mplsForm(isNew, build, cands, orgs) {
+  let allOrgs = orgs.length ? orgs : [];
+  if (!allOrgs.length) { try { allOrgs = await api("/api/orgs"); } catch { allOrgs = []; } }
+  if (isNew && !allOrgs.length) { $("main").innerHTML = `<p><a href="#mpls">← MPLS (VPLS)</a></p><div class="card"><p class="muted">Add a client first.</p></div>`; return; }
+  const b = build || {};
+  const st = { org_id: build ? build.org_id : allOrgs[0].id };
+  if (isNew) cands = (await api(`/api/mpls-candidates?org_id=${st.org_id}`)).candidates;
+  const vplsDefault = b.vpls_id || (100 + Math.floor(Math.random() * 900));
+  const say = (m, ok) => { const s = $("mplsSay"); if (s) { s.textContent = m; s.className = `status ${ok ? "ok" : "err"}`; } };
+  const devOpts = (sel) => `<option value="">Pick a router…</option>` + cands.map((d) => `<option value="${d.id}" ${d.id === sel ? "selected" : ""}>${esc(d.name)}${d.online ? "" : " (offline)"}</option>`).join("");
+  const draw = () => {
+    $("main").innerHTML = `<p><a href="#mpls">← MPLS (VPLS)</a></p>
+      <div class="row"><h1>${isNew ? "New VPLS circuit" : esc(b.name || "VPLS circuit")}</h1> <span class="pill">Experimental</span></div>
+      <div class="card wiz-note"><p class="small">This builds MPLS/LDP and a VPLS pseudowire on both routers to bridge two LANs into one L2 domain. The two routers must share a link on
+        the interfaces you choose. MPLS is sensitive to the wider topology and RouterOS version - <b>test on a lab or non-production pair first</b>. Both routers are backed up before any change.</p></div>
+      <div class="card"><div class="grid2">
+        ${isNew ? `<label class="field">Client <select id="mplsOrg">${allOrgs.map((o) => `<option value="${o.id}" ${o.id === st.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>` : `<div class="kv"><span>Client</span><span>${esc(b.org || "")}</span></div>`}
+        <label class="field">Name <input id="mplsName" maxlength="80" value="${esc(b.name || "VPLS circuit")}"></label>
+      </div></div>
+      <div class="grid2">
+        <div class="card"><h2>Site A</h2>
+          <label class="field">Router <select id="mplsA">${devOpts(b.a_device_id)}</select></label>
+          <label class="field">Link interface (facing site B) <input id="mplsAif" maxlength="60" value="${esc(b.a_iface || "")}" placeholder="ether1"></label>
+          <label class="field">LAN bridge to extend <input id="mplsAbr" maxlength="60" value="${esc(b.a_bridge || "bridge")}"></label>
+          <label class="field">Loopback (/32) <input id="mplsAlo" maxlength="40" value="${esc(b.a_loopback || "10.255.0.1")}"></label>
+          <label class="field">Transit address <input id="mplsAtr" maxlength="40" value="${esc(b.a_transit || "10.255.255.1/30")}"></label>
+        </div>
+        <div class="card"><h2>Site B</h2>
+          <label class="field">Router <select id="mplsB">${devOpts(b.b_device_id)}</select></label>
+          <label class="field">Link interface (facing site A) <input id="mplsBif" maxlength="60" value="${esc(b.b_iface || "")}" placeholder="ether1"></label>
+          <label class="field">LAN bridge to extend <input id="mplsBbr" maxlength="60" value="${esc(b.b_bridge || "bridge")}"></label>
+          <label class="field">Loopback (/32) <input id="mplsBlo" maxlength="40" value="${esc(b.b_loopback || "10.255.0.2")}"></label>
+          <label class="field">Transit address <input id="mplsBtr" maxlength="40" value="${esc(b.b_transit || "10.255.255.2/30")}"></label>
+        </div>
+      </div>
+      <div class="card"><label class="field">VPLS id <input id="mplsVid" type="number" min="1" value="${esc(String(vplsDefault))}"></label>
+        <p class="small muted">A number identifying this pseudowire; the same on both ends. The two transit addresses must be on the same small subnet (a /30 is typical), one per router.</p></div>
+      <div class="actions"><button class="btn primary" type="button" id="mplsApply">Save &amp; apply</button><button class="btn" type="button" id="mplsSave">Save draft</button>
+        <span class="status" id="mplsSay"></span></div>`;
+    $("mplsOrg")?.addEventListener("change", async (e) => { st.org_id = +e.target.value; try { cands = (await api(`/api/mpls-candidates?org_id=${st.org_id}`)).candidates; } catch { cands = []; } draw(); });
+    const collect = () => ({ id: b.id || null, org_id: st.org_id, name: $("mplsName").value, a_device_id: +$("mplsA").value, b_device_id: +$("mplsB").value,
+      a_iface: $("mplsAif").value, b_iface: $("mplsBif").value, a_bridge: $("mplsAbr").value, b_bridge: $("mplsBbr").value,
+      a_loopback: $("mplsAlo").value, b_loopback: $("mplsBlo").value, a_transit: $("mplsAtr").value, b_transit: $("mplsBtr").value, vpls_id: +$("mplsVid").value });
+    const save = async (apply) => {
+      try { const r = await post("/api/mpls-builds", { ...collect(), apply }); mplsEdit = false; go("mpls", apply ? String(r.id) : ""); }
+      catch (e) { say(e.message); }
+    };
+    $("mplsSave").addEventListener("click", () => save(false));
+    $("mplsApply").addEventListener("click", () => save(true));
+  };
+  draw();
+}
+
+async function mplsStatus(build, cands) {
+  const ro = !isTech();
+  const ldp = (v) => v == null ? "<span class='muted'>unknown</span>" : v === "up" ? `<span class="status ok">LDP up</span>` : `<span class="status err">LDP down</span>`;
+  $("main").innerHTML = `<p><a href="#mpls">← MPLS (VPLS)</a></p>
+    <div class="row"><h1>${esc(build.name)}</h1> <span class="pill">Experimental</span> <span id="mplsPill">${vpnPill(build.status)}${build.up ? ` <span class="pill up-done">up</span>` : ""}</span></div>
+    ${build.last_error ? `<div class="card"><p class="status err">${esc(build.last_error)}</p></div>` : ""}
+    <div class="card"><h2>Circuit</h2>
+      <div class="grid2"><div>
+        <div class="kv"><span>Site A</span><span>${esc(build.a_device || "")} <span class="mono small">${esc(build.a_iface || "")}</span></span></div>
+        <div class="kv"><span>A loopback</span><span class="mono">${esc(build.a_loopback || "")}</span></div>
+        <div class="kv"><span>A bridge</span><span class="mono">${esc(build.a_bridge || "")}</span></div>
+        <div class="kv"><span>A LDP</span><span>${ldp(build.a_ldp)}</span></div>
+      </div><div>
+        <div class="kv"><span>Site B</span><span>${esc(build.b_device || "")} <span class="mono small">${esc(build.b_iface || "")}</span></span></div>
+        <div class="kv"><span>B loopback</span><span class="mono">${esc(build.b_loopback || "")}</span></div>
+        <div class="kv"><span>B bridge</span><span class="mono">${esc(build.b_bridge || "")}</span></div>
+        <div class="kv"><span>B LDP</span><span>${ldp(build.b_ldp)}</span></div>
+      </div></div>
+      <div class="kv"><span>VPLS id</span><span class="mono">${esc(String(build.vpls_id || ""))}</span></div>
+      <div class="kv"><span>VPLS state</span><span>${build.vpls_state === "up" ? `<span class="status ok">up</span>` : build.vpls_state === "down" ? `<span class="status err">down</span>` : "<span class='muted'>unknown</span>"}</span></div>
+      ${ro ? "" : `<div class="actions"><button class="btn primary" type="button" id="mplsEditBtn">Edit settings</button><button class="btn" type="button" id="mplsReapply">Re-apply</button>
+        ${build.status !== "disabled" ? `<button class="btn" type="button" id="mplsDisable">Disable</button>` : ""}<button class="btn danger" type="button" id="mplsDelete">Delete</button>
+        <span class="status" id="mplsSay"></span></div>`}</div>`;
+  const say = (m, ok) => { const s = $("mplsSay"); if (s) { s.textContent = m; s.className = `status ${ok ? "ok" : "err"}`; } };
+  $("mplsEditBtn")?.addEventListener("click", () => { mplsEdit = true; mplsForm(false, build, cands, []); });
+  $("mplsReapply")?.addEventListener("click", async () => { try { await post(`/api/mpls-builds/${build.id}/apply`); say("Applying to the routers…", true); } catch (e) { say(e.message); } });
+  $("mplsDisable")?.addEventListener("click", async () => { try { await post(`/api/mpls-builds/${build.id}/disable`); say("Removing from the routers…", true); } catch (e) { say(e.message); } });
+  $("mplsDelete")?.addEventListener("click", async (e) => {
+    if (e.target.dataset.confirm !== "1") { e.target.dataset.confirm = "1"; e.target.textContent = "Click again to delete"; return; }
+    try { await post(`/api/mpls-builds/${build.id}/delete`); go("mpls"); } catch (err) { say(err.message); }
+  });
+  clearTimeout(window._mplsStatusT);
+  if (["active", "applying", "failed"].includes(build.status)) window._mplsStatusT = setTimeout(async () => {
+    if (location.hash === `#mpls/${build.id}`) { try { const r = await api(`/api/mpls-builds/${build.id}`); if (!mplsEdit) mplsStatus(r.build, r.candidates); } catch (e) { /* keep showing */ } }
+  }, 5000);
 }
 
 // ===== Router Wizard > WireGuard Builder (wgbuild.py) ================================================================
@@ -7798,7 +7925,7 @@ function renderNav() {
 }
 function navActive() {
   const [h, arg] = location.hash.slice(1).split("/");
-  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec") ? "wizards" : h || "dashboard";
+  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls") ? "wizards" : h || "dashboard";
   const a = h === "routers" ? arg || "" : "";
   document.querySelectorAll("#navItems [data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === v && (v !== "routers" || (b.dataset.arg || "") === a)));
   document.querySelectorAll("#navItems .nav-group").forEach((g) => {   // the open page's group stays open
@@ -7933,7 +8060,7 @@ async function refreshNavCounts() {
   } catch (e) { return; }
   renderNav();
 }
-const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
+const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
 async function go(v, arg) {
   view = v;
   rView.hold = false;
@@ -8034,7 +8161,7 @@ async function init() {
   });
   const route = () => {
     const [h, arg] = location.hash.slice(1).split("/");
-    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
+    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
   };
   window.addEventListener("hashchange", route);   // links, typed URLs and Back (go() uses replaceState, which doesn't fire this)
   route();
