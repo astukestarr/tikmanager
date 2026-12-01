@@ -1019,3 +1019,12 @@ button.btn, a.btn, #custSel, input, select, textarea { border-radius: 9px; }
 .fh-tile .v { font-size: 26px; font-weight: 700; line-height: 1.1; color: var(--k); }
 .fh-tile.warn .v { color: color-mix(in srgb, var(--k) 78%, var(--text)); }
 .fh-tile .l { font-size: 11px; font-weight: 700; letter-spacing: .05em; color: var(--muted); margin-top: 2px; }
+
+/* Dashboard > Overview: "Internet links down" styled as an alert card — a red left accent, a red-tinted header icon,
+   and a soft count pill, matching the mockup. */
+.alert-card { border-left: 3px solid var(--bad);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bad) 5%, var(--panel)), var(--panel)); }
+.card-ic.alert { background: color-mix(in srgb, var(--bad) 16%, var(--panel)); color: var(--bad); }
+.count-pill { margin-left: 10px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  letter-spacing: .03em; color: var(--bad); background: color-mix(in srgb, var(--bad) 13%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--bad) 28%, transparent); }

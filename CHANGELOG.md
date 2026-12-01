@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.2 - 2026-12-01
+
+- **Dashboard: "Internet links down" alert card.** The links-down card now reads as an alert - a red left accent, a
+  red warning-triangle header icon, a "N links" count pill, and a red status dot before each router - so a link outage
+  stands out next to the Fleet health card. Same table, clearer at a glance; both themes. (Matches the mockup's red
+  alert-card treatment.)
+
 ## 4.20.0-beta.1 - 2026-12-01
 
 - **Dashboard: Fleet health card.** The Overview now leads with a fleet-health bar - one glance shows how many routers are

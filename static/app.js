@@ -417,11 +417,13 @@ async function dashOverview() {
     ${isTech() && devices.length > adopted.length ? `<div class="card" id="doPending"><h2>Waiting for approval</h2>${pendingTable(devices.filter((d) => d.state !== "adopted"))}</div>` : ""}
     ${(() => {
       const down = adopted.filter((d) => d.online).flatMap((d) => Object.entries(d.isp_state || {}).filter(([, l]) => !l.up).map(([n, l]) => ({ d, n, l })));
-      const linksCard = down.length ? `<div class="card"><div class="row card-head"><span class="card-ic">${CARD_ICONS.alert}</span><h2>Internet links down</h2></div>
-        <p class="small muted">The router is reachable (another link or the tunnel still works), but this link isn't.</p>
+      const linksCard = down.length ? `<div class="card alert-card no-ic"><div class="row card-head">
+          <span class="card-ic alert">${CARD_ICONS.alert}</span><h2>Internet links down</h2>
+          <span class="count-pill">${down.length} link${down.length === 1 ? "" : "s"}</span></div>
+        <p class="small muted">Routers remain reachable through another link or tunnel.</p>
         <div class="table-wrap"><table><thead><tr><th>Router</th>${me.org ? "" : "<th>Client</th>"}<th>Link</th><th>Down for</th></tr></thead><tbody>
-        ${down.map(({ d, n, l }) => `<tr class="click" data-dev="${d.id}"><td>${esc(d.name)}</td>${me.org ? "" : `<td>${esc(d.org || "")}</td>`}
-          <td><span class="mono">${esc(n)}</span> <span class="muted small">${esc(l.comment || "")}</span></td><td class="small">${l.since ? durShort(Date.now() / 1000 - l.since) : ""}</td></tr>`).join("")}
+        ${down.map(({ d, n, l }) => `<tr class="click" data-dev="${d.id}"><td><span class="dot off"></span>${esc(d.name)}</td>${me.org ? "" : `<td>${esc(d.org || "")}</td>`}
+          <td><span class="mono">${esc(n)}</span> <span class="muted small">${esc(l.comment || "")}</span></td><td class="small"><span class="pill lc-disc">${l.since ? durShort(Date.now() / 1000 - l.since) : ""}</span></td></tr>`).join("")}
         </tbody></table></div></div>` : "";
       const health = fleetHealthCard(adopted);
       return linksCard ? `<div class="dash-split">${linksCard}${health}</div>` : health;
