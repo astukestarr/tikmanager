@@ -12,8 +12,8 @@ from pathlib import Path
 
 from version import __version__
 
-RELEASE = "4.5.0"    # the release these slides describe
-SINCE = "4.4.0"      # the full release before it
+RELEASE = "4.12.0"   # the release these slides describe
+SINCE = "4.10.0"     # the full release before it
 
 # id, title, text, screenshot (static/whatsnew/<img>.jpg) or None, where "Show me" goes (a page) or None, who: tech / all
 SLIDES_2_0 = [
@@ -302,12 +302,29 @@ SLIDES_4_5 = [
              "gets a Make static button that reserves the IP on the router. Your chosen sort sticks, so the live "
              "refresh no longer resets it."},
 ]
-SLIDES = SLIDES_4_5   # 4.5's own slides (4.4.0 was released, so only the new work shows)
+SLIDES_4_12 = [
+    {"id": "client-roles", "title": "Custom client roles", "img": "client-roles", "view": "clients", "who": "techadmin",
+     "text": "Clients & users > Clients now has a Client roles card at the top of the page. Client users were only ever "
+             "Admin or Viewer; now you can define your own roles by ticking permissions - Troubleshoot (reboot, read-only "
+             "Winbox, the Tunnels page, diagnostics), Config (full Winbox), VPN (manage site-to-site VPNs) and Users "
+             "(manage their own organisation's users) - and assign any of them per client user. So a client can do basic "
+             "troubleshooting without being able to change router configuration. The per-client Winbox / VPN switches below "
+             "stay the ceiling; a role only grants within them. Built-in Admin and Viewer are unchanged."},
+    {"id": "client-tunnels", "title": "Clients can see their own VPN tunnels", "img": None, "view": "tunnels", "who": "tech",
+     "text": "A client user with a troubleshooting role can open Monitoring > Tunnels (the live WireGuard bandwidth of "
+             "their own routers' link to TikManager) and the read-only VPNs view, scoped to just their own routers. "
+             "Creating or changing site-to-site VPNs still needs the per-client VPN switch and the VPN permission."},
+    {"id": "client-reboot", "title": "Reboot a router", "img": None, "view": "routers", "who": "tech",
+     "text": "The router page has a Reboot router button - for technicians who can change configuration, and for any "
+             "client user whose role includes Troubleshoot (their own routers only). It confirms first, is audited, and a "
+             "reboot started this way is recorded as requested, so it no longer trips the 'restarted unexpectedly' alert."},
+]
+SLIDES = SLIDES_4_12   # the current release line's slides (what's new since the last full release, 4.10.0)
 IDS = {s["id"] for s in SLIDES}
 
 # Every release's tour stays here, so Admin > Settings > Version & updates can show past ones. When a new release line
 # starts, add its tour as a new entry (keep its screenshots under their own names) and point RELEASE / SINCE / SLIDES at it.
-TOURS = {"4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
+TOURS = {"4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
          "2.0.0": {"since": "1.46.1", "slides": SLIDES_2_0}, "1.46.0": {"since": "1.45.1", "slides": SLIDES_1_46}}
 CHANGELOG = Path(__file__).resolve().parent / "CHANGELOG.md"
 STABLE = re.compile(r"^## (\d+)\.(\d+)\.(\d+)(?: - (\S+))?\s*$")

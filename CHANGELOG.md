@@ -3,18 +3,28 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.12.2 - 2026-12-01
+
+- **Client roles are easier to find, and the update tour explains them.** The **Client roles** card now sits at the
+  **top** of **Clients & users › Clients** - before it was below the client list, so on a long list you had to scroll
+  past every client to reach it. The **What's new** tour (which had fallen behind) now covers the 4.12 release - custom
+  client roles, clients seeing their own VPN tunnels, and the Reboot button - with a screenshot and a **Show me** link
+  straight to the right page, and the changelog points to the correct location. Also fixed a Content-Security-Policy
+  warning from an inline style in the roles table.
+
 ## 4.12.1 - 2026-12-01
 
 - **Fixed: new features could stay hidden after an update until a hard refresh.** Because TikManager is a single-page
   app, a browser could keep running the old `app.js` after an update (so, for example, the new **Client roles** card
-  didn't appear on Admin > Clients until a forced reload). The page now tags its scripts and styles with the running
-  version, so an update always loads the fresh page on the next normal reload. *(If you're on 4.12.0 now and don't see
-  Client roles, one hard refresh - Ctrl+Shift+R - fixes it; from 4.12.1 on it's automatic.)*
+  didn't appear on **Clients & users › Clients** until a forced reload). The page now tags its scripts and styles with
+  the running version, so an update always loads the fresh page on the next normal reload. *(If you're on 4.12.0 now and
+  don't see Client roles, one hard refresh - Ctrl+Shift+R - fixes it; from 4.12.1 on it's automatic.)*
 
 ## 4.12.0 - 2026-12-01
 
 - **Custom client roles.** Client users were only ever **Admin** or **Viewer**. You can now define your own client roles
-  (Admin › Clients › **Client roles**) by ticking client permissions, and assign any of them per client user - so a user
+  in **Clients & users › Clients** (the **Client roles** card at the top of that page) by ticking client permissions, and
+  assign any of them per client user - so a user
   can do basic troubleshooting without being able to change router configuration. The permissions are **Troubleshoot**
   (reboot, read-only Winbox, see the Tunnels page, diagnostics), **Config** (full Winbox - only where that client's
   Winbox switch is Full), **VPN** (manage site-to-site VPNs - only where VPN is on for the client), and **Users** (invite

@@ -191,6 +191,7 @@ const MANUAL = [
   { group: "Clients & users", items: [
     { id: "clients", title: "Clients", body: [
       "A client (organisation) groups a customer's sites, devices, subnets and users. Most pages can be narrowed to one client with the top-bar **Customer** selector; the Clients page is where you manage the list itself.",
+      "**Client roles** — the card at the top of **Clients & users > Clients** — decide what each client user can do. Alongside the built-in **Admin** (everything their organisation is allowed) and **Viewer** (read-only), add your own by ticking permissions: **Troubleshoot** (reboot, read-only Winbox, the Tunnels page, diagnostics), **Config** (full Winbox), **VPN** (manage site-to-site VPNs) and **Users** (manage their own org's users). Assign a role per client user on the **Users** tab. The per-client **Winbox** and **site-to-site VPN** switches in the table below stay the ceiling — a role only grants what that client is allowed.",
     ] },
     { id: "billing", title: "ConnectWise billing", body: [
       "If you connect ConnectWise, TikManager reconciles the MikroTiks it manages against your ConnectWise configurations and agreements — surfacing **managed-but-not-billed** gear — and can create or match a configuration in ConnectWise. It can also open, attach a backup to, and close a ticket for a firmware upgrade.",
@@ -199,7 +200,7 @@ const MANUAL = [
       "**Users** (administrators) manages who can sign in.",
       { ul: [
         "**Technicians** get a **role**, and the role's permissions decide which pages they see and what they can change (Admin > Technicians).",
-        "**Client users** sign in to a trimmed, read-only view of only their own organisation — optionally including their IPAM. Invite them by email; you can also allow client sign-in with Microsoft.",
+        "**Client users** sign in to a view of only their own organisation. Their **client role** (set on the Clients page — see **Client roles**) decides what they can do, from read-only (**Viewer**) up to **Admin**, or a custom role in between. Invite them by email on the Users tab — optionally including their IPAM; you can also allow client sign-in with Microsoft.",
         "**View as** lets an administrator see TikManager exactly as a chosen client user does (read-only), to check what they'll see before you hand it over.",
       ] },
     ] },

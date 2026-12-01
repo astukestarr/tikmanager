@@ -1606,6 +1606,17 @@ async function clients() {
   $("main").innerHTML = `<div class="row"><div><h1>Clients</h1><p class="muted">Each client sees only its own routers.</p></div><span class="spacer"></span></div>
     ${canWrite() ? `<div class="card"><form id="oForm" class="row"><input id="oName" placeholder="New client name" maxlength="120" required aria-label="Client name">
       <button class="btn primary" type="submit">Add client</button><span class="status" id="oStatus"></span></form></div>` : ""}
+    <div class="card"><div class="row"><h2>Client roles</h2><span class="spacer"></span>${CR.can_edit ? `<button class="btn primary" type="button" id="croleNew">New client role</button>` : ""}</div>
+      <p class="small muted">Roles for your clients' own users. <b>Admin</b> gets everything that client is allowed; <b>Viewer</b> only looks. Add roles in between -
+        e.g. a troubleshooter who can reboot and open read-only Winbox but can't change settings. The per-client switches below are the ceiling; a role grants within it.
+        Built-in roles can't be edited; <b>Copy</b> one to start your own.</p>
+      <div class="table-wrap"><table class="role-table"><thead><tr><th>Role</th>${CR.perms.map((p) => `<th title="${esc(p.label)}">${esc(p.id)}</th>`).join("")}<th>Users</th><th></th></tr></thead><tbody>
+      ${CR.roles.map((r) => `<tr><td><b>${esc(r.name)}</b>${r.builtin ? ` <span class="pill">built-in</span>` : ""}<div class="small muted">${esc(r.about || "")}</div></td>
+        ${CR.perms.map((p) => `<td class="small">${r.perms.includes(p.id) ? "✓" : `<span class="muted">—</span>`}</td>`).join("")}
+        <td>${r.users}</td><td class="nowrap">${CR.can_edit ? `${r.builtin ? "" : `<button class="btn small" type="button" data-credit="${r.id}">Edit</button>`}
+          <button class="btn small" type="button" data-crcopy="${r.id}">Copy</button>
+          ${r.builtin ? "" : `<button class="btn small danger" type="button" data-crdel="${r.id}">Delete</button>`}` : ""}</td></tr>`).join("")}
+      </tbody></table></div><span class="status" id="crStatus"></span></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Client</th><th>Routers</th><th>Online</th><th>Offline</th>
       <th title="The ceiling for this client's own users - their role (below) decides who actually gets it">Client users: Winbox</th><th>Client users: site-to-site VPNs</th>
       <th title="Lets this client's users view their own IP addresses (read-only)">Client users: IPAM</th></tr></thead><tbody>
@@ -1619,18 +1630,7 @@ async function clients() {
     <p class="small muted">Off by default. Winbox gives the client's admins a Winbox session to their own routers through TikManager (address-locked, 30 minutes,
       a temporary router login - read-only or full, as chosen here). Site-to-site VPNs lets them create and change WireGuard VPNs between their own routers.
       IPAM lets this client's users open the IPAM workspace to view their own subnets and IP addresses, read-only - they can't change anything or see other clients.
-      Every session and change is in the audit log.</p><p class="small status" id="oAccStatus"></p></div>
-    <div class="card"><div class="row"><h2>Client roles</h2><span class="spacer"></span>${CR.can_edit ? `<button class="btn primary" type="button" id="croleNew">New client role</button>` : ""}</div>
-      <p class="small muted">Roles for your clients' own users. <b>Admin</b> gets everything that client is allowed; <b>Viewer</b> only looks. Add roles in between -
-        e.g. a troubleshooter who can reboot and open read-only Winbox but can't change settings. The per-client switches above are the ceiling; a role grants within it.
-        Built-in roles can't be edited; <b>Copy</b> one to start your own.</p>
-      <div class="table-wrap"><table class="role-table"><thead><tr><th>Role</th>${CR.perms.map((p) => `<th title="${esc(p.label)}">${esc(p.id)}</th>`).join("")}<th>Users</th><th></th></tr></thead><tbody>
-      ${CR.roles.map((r) => `<tr><td><b>${esc(r.name)}</b>${r.builtin ? ` <span class="pill">built-in</span>` : ""}<div class="small muted">${esc(r.about || "")}</div></td>
-        ${CR.perms.map((p) => `<td class="small" style="text-align:center">${r.perms.includes(p.id) ? "✓" : `<span class="muted">—</span>`}</td>`).join("")}
-        <td>${r.users}</td><td class="nowrap">${CR.can_edit ? `${r.builtin ? "" : `<button class="btn small" type="button" data-credit="${r.id}">Edit</button>`}
-          <button class="btn small" type="button" data-crcopy="${r.id}">Copy</button>
-          ${r.builtin ? "" : `<button class="btn small danger" type="button" data-crdel="${r.id}">Delete</button>`}` : ""}</td></tr>`).join("")}
-      </tbody></table></div><span class="status" id="crStatus"></span></div>`;
+      Every session and change is in the audit log.</p><p class="small status" id="oAccStatus"></p></div>`;
   const croleEditor = (r, copy) => {
     const have = new Set(r ? r.perms : []);
     dialog(`<h2>${r && !copy ? `Edit client role: ${esc(r.name)}` : r ? `New client role from ${esc(r.name)}` : "New client role"}</h2>
