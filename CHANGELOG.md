@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.1 - 2026-12-01
+
+- **Dashboard: Fleet health card.** The Overview now leads with a fleet-health bar - one glance shows how many routers are
+  online as a green/red proportion bar ("12 of 13 online"), pairing with "Internet links down" in a two-column row. Below
+  it a "Lifecycle summary" gives two mini-tiles - discontinued models (amber when any) and devices over 5 years old - each
+  jumping to the Hardware lifecycle table. Matches the mockup's right-column widget, both themes. (Bar widths are set from
+  JS, since the security policy blocks inline styles.)
+
 ## 4.19.0-beta.3 - 2026-12-01
 
 - **Visual refresh: consistency sweep.** The icon chips and card-header icons now apply across the whole app, not just the

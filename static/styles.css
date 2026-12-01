@@ -990,3 +990,32 @@ button.btn, a.btn, #custSel, input, select, textarea { border-radius: 9px; }
 .card-ic { flex: none; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
   background: var(--accent-soft); color: var(--accent); }
 .card-ic svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Dashboard > Overview: fleet-health card — an online/offline proportion bar + lifecycle summary mini-tiles.
+   Pairs with "Internet links down" in a two-column split on wide screens, stacks on narrow. */
+.dash-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 16px; align-items: start; }
+.dash-split > .card { margin: 0; }
+@media (max-width: 900px) { .dash-split { grid-template-columns: 1fr; } }
+
+.fleet-health .fh-bar { display: flex; height: 30px; border-radius: 9px; overflow: hidden; background: var(--bg);
+  border: 1px solid var(--border); margin: 2px 0 6px; }
+.fh-seg { flex: none; display: flex; align-items: center; min-width: 0; color: #fff; font-weight: 800; font-size: 14px; }
+.fh-seg span { padding: 0 12px; white-space: nowrap; }
+.fh-on { background: linear-gradient(180deg, color-mix(in srgb, var(--good) 88%, #fff 12%), var(--good)); justify-content: flex-start; }
+.fh-off { background: linear-gradient(180deg, color-mix(in srgb, var(--bad) 88%, #fff 12%), var(--bad)); justify-content: flex-end; }
+.fh-empty { padding: 8px 0 10px; }
+.fleet-health .fh-sub { margin-top: 16px; margin-bottom: 10px; }
+.fleet-health .fh-sub h2 { font-size: 14px; }
+
+.fh-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.fh-tile { all: unset; box-sizing: border-box; cursor: pointer; --k: var(--accent);
+  border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--panel);
+  transition: transform .13s ease, box-shadow .13s ease; }
+.fh-tile:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+.fh-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fh-tile.warn { --k: var(--warn);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--k) 10%, var(--panel)), var(--panel));
+  border-color: color-mix(in srgb, var(--k) 32%, var(--border)); }
+.fh-tile .v { font-size: 26px; font-weight: 700; line-height: 1.1; color: var(--k); }
+.fh-tile.warn .v { color: color-mix(in srgb, var(--k) 78%, var(--text)); }
+.fh-tile .l { font-size: 11px; font-weight: 700; letter-spacing: .05em; color: var(--muted); margin-top: 2px; }

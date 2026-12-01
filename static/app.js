@@ -148,6 +148,7 @@ function stateDot(d) {
 
 function setBars(root) {   // widths are set from JS: the security policy doesn't allow inline style attributes
   root.querySelectorAll(".bar > i[data-pct]").forEach((i) => { i.style.width = `${Math.min(100, Number(i.dataset.pct) || 0)}%`; });
+  root.querySelectorAll(".fh-seg[data-fhw]").forEach((s) => { s.style.width = `${Math.min(100, Number(s.dataset.fhw) || 0)}%`; });
 }
 
 // --- views ------------------------------------------------------------------------------------------------
@@ -416,11 +417,14 @@ async function dashOverview() {
     ${isTech() && devices.length > adopted.length ? `<div class="card" id="doPending"><h2>Waiting for approval</h2>${pendingTable(devices.filter((d) => d.state !== "adopted"))}</div>` : ""}
     ${(() => {
       const down = adopted.filter((d) => d.online).flatMap((d) => Object.entries(d.isp_state || {}).filter(([, l]) => !l.up).map(([n, l]) => ({ d, n, l })));
-      return down.length ? `<div class="card"><h2>Internet links down</h2><p class="small muted">The router is reachable (another link or the tunnel still works), but this link isn't.</p>
+      const linksCard = down.length ? `<div class="card"><div class="row card-head"><span class="card-ic">${CARD_ICONS.alert}</span><h2>Internet links down</h2></div>
+        <p class="small muted">The router is reachable (another link or the tunnel still works), but this link isn't.</p>
         <div class="table-wrap"><table><thead><tr><th>Router</th>${me.org ? "" : "<th>Client</th>"}<th>Link</th><th>Down for</th></tr></thead><tbody>
         ${down.map(({ d, n, l }) => `<tr class="click" data-dev="${d.id}"><td>${esc(d.name)}</td>${me.org ? "" : `<td>${esc(d.org || "")}</td>`}
           <td><span class="mono">${esc(n)}</span> <span class="muted small">${esc(l.comment || "")}</span></td><td class="small">${l.since ? durShort(Date.now() / 1000 - l.since) : ""}</td></tr>`).join("")}
         </tbody></table></div></div>` : "";
+      const health = fleetHealthCard(adopted);
+      return linksCard ? `<div class="dash-split">${linksCard}${health}</div>` : health;
     })()}
     ${lifecycleCard(adopted)}
     <div class="card" id="doOffline"><h2>Offline routers</h2>${offline.length ? table(offline, ["state", "org", "name", "last_seen", "last_error"]) : `<p class="muted">Everything is online.</p>`}</div>
@@ -430,6 +434,34 @@ async function dashOverview() {
   bindRows();
   bindPending();
   bindTiles();
+  setBars($("main"));
+}
+
+// Dashboard: at-a-glance fleet health - an online/offline proportion bar + a lifecycle summary that jumps to the table.
+function fleetHealthCard(adopted) {
+  const total = adopted.length, offline = adopted.filter((d) => !d.online).length, online = total - offline;
+  const disc = adopted.filter((d) => d.lc_status === "discontinued").length;
+  const old = adopted.filter((d) => (lcYears(d) ?? 0) >= LC_OLD).length;
+  const hasLife = adopted.some((d) => d.lc_status === "discontinued" || (lcYears(d) ?? 0) >= LC_OLD);
+  const lifeAct = hasLife ? "@doLife" : "routers";
+  // Proportional widths; a single offline router still shows a visible sliver (min 8%).
+  const onW = total ? Math.max(offline ? 8 : 100, Math.min(100, Math.round((online / total) * 100))) : 100;
+  const bar = !total ? `<div class="fh-empty muted small">No devices yet.</div>`
+    : `<div class="fh-bar" role="img" aria-label="${online} of ${total} routers online">
+        <div class="fh-seg fh-on" data-fhw="${onW}"><span>${online}</span></div>
+        ${offline ? `<div class="fh-seg fh-off" data-fhw="${100 - onW}"><span>${offline}</span></div>` : ""}
+      </div>`;
+  return `<div class="card fleet-health no-ic">
+    <div class="row card-head"><span class="card-ic">${CARD_ICONS.activity}</span><h2>Fleet health</h2>
+      <span class="spacer"></span><span class="small muted">${online} of ${total} online</span></div>
+    ${bar}
+    <div class="row card-head fh-sub"><span class="card-ic">${CARD_ICONS.layers}</span><h2>Lifecycle summary</h2></div>
+    <div class="fh-tiles">
+      <button type="button" class="fh-tile tile-btn${disc ? " warn" : ""}" data-tact="${lifeAct}" title="${hasLife ? "Show the list" : "Open Routers"}">
+        <div class="v">${disc}</div><div class="l">Discontinued model${disc === 1 ? "" : "s"}</div></button>
+      <button type="button" class="fh-tile tile-btn${old ? " warn" : ""}" data-tact="${lifeAct}" title="${hasLife ? "Show the list" : "Open Routers"}">
+        <div class="v">${old}</div><div class="l">Device${old === 1 ? "" : "s"} over ${LC_OLD} years</div></button>
+    </div></div>`;
 }
 
 // Dashboard: discontinued and old routers, oldest first, so replacements can be planned
@@ -438,7 +470,7 @@ function lifecycleCard(adopted) {
     .sort((a, b) => (lcYears(b) ?? -1) - (lcYears(a) ?? -1));
   if (!flagged.length) return "";
   const disc = flagged.filter((d) => d.lc_status === "discontinued").length, old = flagged.filter((d) => (lcYears(d) ?? 0) >= LC_OLD).length;
-  return `<div class="card"><h2>Lifecycle</h2>
+  return `<div class="card" id="doLife"><h2>Hardware lifecycle</h2>
     <p class="small muted">${disc} discontinued by MikroTik · ${old} over ${LC_OLD} years old. Age comes from each router's factory firmware;
       MikroTik publishes no end-of-support dates, so "discontinued" means no longer sold. Suggested replacements are current
       MikroTik models of the same kind${can("settings") ? ` - set your own standard per model on Admin &gt; Settings` : ""}.</p>
