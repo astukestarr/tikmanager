@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.12.5 - 2026-12-01
+
+- **Uptime: the Latency Target default now actually applies.** A browser that had used the Uptime source toggle before
+  Latency Target became the default kept showing the old TikManager view (the choice was remembered). The remembered
+  setting is reset once, so every browser now opens on Latency Target; deliberately switching to TikManager is still
+  remembered.
+
 ## 4.12.4 - 2026-12-01
 
 - **Uptime: "Latency Target" is the default view now, and fewer false outages.** The Uptime bar defaults to the

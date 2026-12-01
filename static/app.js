@@ -575,8 +575,10 @@ const rView = { range: "1d", iface: "", latency: true, loss: true };   // kept a
 const UPRANGES = ["1M", "14d", "7d", "3d", "1d"];
 // Uptime source: "latency" (did the router reach its own ping target - the default, since it reflects the router actually
 // working) or "tikmanager" (could TikManager reach the router over its management tunnel). Remembered per browser.
-function upSrc() { try { return localStorage.getItem("tmUptimeSrc") === "tikmanager" ? "tikmanager" : "latency"; } catch { return "latency"; } }
-function setUpSrc(v) { try { localStorage.setItem("tmUptimeSrc", v); } catch { /* private window */ } }
+// Key is "...2" so any browser that remembered the old TikManager default (before Latency Target became the default)
+// falls through to Latency Target; only a fresh, deliberate choice is remembered.
+function upSrc() { try { return localStorage.getItem("tmUptimeSrc2") === "tikmanager" ? "tikmanager" : "latency"; } catch { return "latency"; } }
+function setUpSrc(v) { try { localStorage.setItem("tmUptimeSrc2", v); } catch { /* private window */ } }
 async function loadUptime(d) {
   rView.uprange = rView.uprange || "1M";
   const src = upSrc();
