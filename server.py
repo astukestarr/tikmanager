@@ -124,6 +124,8 @@ def user_prefs(user_id) -> dict:
            "mode": p.get("mode") if p.get("mode") in MODES else "system"}
     if isinstance(p.get("whatsnew"), dict):   # kept when the appearance is saved (the What's new tour's "seen" record)
         out["whatsnew"] = p["whatsnew"]
+    if isinstance(p.get("dash"), dict):   # the person's "My dashboard" widget layout
+        out["dash"] = p["dash"]
     return out
 
 db = DB(settings.data_dir / "tikmanager.db")
@@ -399,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
     def session(self):
         return sessions.get(read_cookie(self.headers.get("Cookie"), SESSION_COOKIE))
 
-    WAITING_OK = ("/api/me", "/api/logout", "/api/messages", "/api/messages/count", "/api/me/prefs", "/api/whats-new", "/api/whats-new/seen", "/api/branding")
+    WAITING_OK = ("/api/me", "/api/logout", "/api/messages", "/api/messages/count", "/api/me/prefs", "/api/me/dashboard", "/api/whats-new", "/api/whats-new/seen", "/api/branding")
 
     def require(self, tech=False, write=False, admin=False, perm=None):
         """The signed-in session, or an error. Technicians: write / admin / perm need a permission of their role - perm if
@@ -2502,6 +2504,17 @@ class Handler(BaseHTTPRequestHandler):
                 prefs["mode"] = b["mode"]
             db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(prefs), s["user_id"]))
             return self.json({"ok": True, "prefs": prefs})
+        if path == "/api/me/dashboard":   # the signed-in person's "My dashboard" widget layout {widgets:[{id,w},...]}
+            b = self.body()
+            widgets = []
+            for it in (b.get("widgets") or [])[:40]:
+                if isinstance(it, dict) and isinstance(it.get("id"), str) and re.fullmatch(r"[a-z0-9-]{1,40}", it["id"]):
+                    w = it.get("w") if it.get("w") in (3, 4, 6, 8, 9, 12) else 6
+                    widgets.append({"id": it["id"], "w": w})
+            prefs = user_prefs(s["user_id"])
+            prefs["dash"] = {"widgets": widgets}
+            db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(prefs), s["user_id"]))
+            return self.json({"ok": True, "dash": prefs["dash"]})
         if path == "/api/logout":
             sessions.end(read_cookie(self.headers.get("Cookie"), SESSION_COOKIE))
             db.audit(s["email"], "sign-out", ip=self.client_ip())

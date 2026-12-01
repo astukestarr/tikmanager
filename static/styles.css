@@ -194,6 +194,7 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--bg); }
 dialog { border: 0; border-radius: 14px; padding: 20px; width: min(560px, 94vw); background: var(--panel); color: var(--text); }
 dialog::backdrop { background: rgba(10, 15, 25, .5); }
 .actions { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
+
 /* Dialog sub-section headings. A CSS class, not a style="" attribute: our CSP (style-src 'self') blocks inline styles. */
 .dlg-subhead { margin-top: 14px; }
 .dlg-subhead-gap { margin-top: 18px; }
@@ -1059,3 +1060,39 @@ button, input, select, textarea, .btn { font-family: inherit; }
 .dash-tabs a { padding: 8px 15px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .dash-tabs a + a { border-left: 0; }
 .dash-tabs a.on { background: none; color: var(--accent); border-bottom-color: var(--accent); }
+
+/* ===================================================================================================================
+   My dashboard: a per-user, drag-and-drop widget grid. Column spans come from data-w (no inline styles, strict CSP).
+   =================================================================================================================== */
+.mine-bar { align-items: center; gap: 10px; margin-bottom: 14px; }
+.w-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; align-items: start; }
+.w-item { grid-column: span 12; min-width: 0; }
+.w-item[data-w="3"] { grid-column: span 3; }
+.w-item[data-w="4"] { grid-column: span 4; }
+.w-item[data-w="6"] { grid-column: span 6; }
+.w-item[data-w="8"] { grid-column: span 8; }
+.w-item[data-w="9"] { grid-column: span 9; }
+.w-item[data-w="12"] { grid-column: span 12; }
+.w-item > .w-body > .card { margin: 0; }
+.w-item > .w-body > .tiles { margin-top: 0; }
+@media (max-width: 820px) { .w-grid { grid-template-columns: 1fr; } .w-item, .w-item[data-w] { grid-column: 1 / -1; } }
+
+/* edit mode */
+.w-grid.editing .w-item { outline: 1px dashed var(--border); outline-offset: 4px; border-radius: var(--radius); }
+.w-grid.editing .w-item.dragging { opacity: .45; }
+.w-grid.editing .w-item.drop-before { box-shadow: -3px 0 0 var(--accent); }
+.w-grid.editing .w-item.drop-after { box-shadow: 3px 0 0 var(--accent); }
+.w-ctrl { display: flex; align-items: center; gap: 8px; padding: 4px 2px 8px; cursor: grab; }
+.w-ctrl:active { cursor: grabbing; }
+.w-grip { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-size, .w-del { all: unset; cursor: pointer; font-size: 12px; font-weight: 700; color: var(--muted);
+  padding: 3px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.w-size:hover, .w-del:hover { color: var(--text); border-color: var(--accent); }
+.w-del:hover { color: var(--bad); border-color: var(--bad); }
+.w-empty { text-align: center; }
+
+/* add-widget palette (in the dialog) */
+.w-pal { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 10px; }
+.w-pal-item { all: unset; cursor: pointer; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--panel); font-size: 13px; font-weight: 600; }
+.w-pal-item:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }

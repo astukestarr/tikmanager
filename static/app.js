@@ -154,7 +154,7 @@ function setBars(root) {   // widths are set from JS: the security policy doesn'
 // --- views ------------------------------------------------------------------------------------------------
 // Dashboard: boards like Report Center's - Overview, plus Network for everyone and Security / Maintenance for technicians
 // (dashboards.py). The board picked last is remembered per browser; #dashboard/<board> links straight to one.
-const DASH_BOARDS = [["overview", "Overview"], ["network", "Network"], ["security", "Security", "tech"], ["maintenance", "Maintenance", "tech"]];
+const DASH_BOARDS = [["mine", "My dashboard"], ["overview", "Overview"], ["network", "Network"], ["security", "Security", "tech"], ["maintenance", "Maintenance", "tech"]];
 // Phones get their own dashboard (dashMobile): a narrow screen, unless the person picked the full dashboards there.
 // tmMobile: "off" = full dashboards on this phone; anything else = automatic.
 const phoneScreen = () => matchMedia("(max-width: 700px)").matches;
@@ -171,7 +171,7 @@ async function dashboard(board) {
   const name = boards.find(([b]) => b === board)[1];
   if (!$("dashBody") || $("main").dataset.board !== board) {
     $("main").dataset.board = board;
-    $("main").innerHTML = `<div class="dash-head"><div><div class="eyebrow">${esc(name)} dashboard</div><h1>${esc(new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }))}</h1>
+    $("main").innerHTML = `<div class="dash-head"><div><div class="eyebrow">${esc(/dashboard$/i.test(name) ? name : name + " dashboard")}</div><h1>${esc(new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }))}</h1>
         <p class="muted">${me.org ? esc(me.org) : "All clients"}</p></div>
       <div class="dash-tabs" role="tablist" aria-label="Dashboards">${boards.map(([b, l]) => `<a role="tab" href="#dashboard/${b}" class="${b === board ? "on" : ""}" aria-selected="${b === board}">${esc(l)}</a>`).join("")}
         ${phoneScreen() ? `<a href="#dashboard/mobile" id="toMobile">Phone view</a>` : ""}</div></div>
@@ -179,6 +179,7 @@ async function dashboard(board) {
   }
   history.replaceState(null, "", `#dashboard/${board}`);
   $("toMobile")?.addEventListener("click", () => setMobilePref("auto"));
+  if (board === "mine") return dashMine();
   if (board === "overview") return dashOverview();
   const x = await api(`/api/dashboard/${board}`);
   if (!$("dashBody")) return;
@@ -397,6 +398,168 @@ function dashMaintenance(x) {
       ${dCard("Firmware to apply", dTable(x.firmware, [["name", "Router", dRouter], ["current", "Current"], ["upgrade", "Installed, applies on restart"]], "Firmware matches RouterOS everywhere."), "", "dmFw")}
       ${dCard("Discontinued models", dTable(x.discontinued, [["name", "Router", dRouter], ["model", "Model"], ["made", "Made"]], "No discontinued models."))}
     </div>`;
+}
+
+// --- Reusable dashboard pieces (shared by the preset boards and the "My dashboard" widget catalog) -----------------
+function ovKpis(devices, adopted, offline) {
+  return `<div class="tiles">
+      ${dTile(adopted.length, "Devices", "", "", "routers")}
+      ${dTile(adopted.length - offline.length, "Online", "good", "", "routers")}
+      ${dTile(offline.length, "Offline", offline.length ? "bad" : "", "", "@doOffline")}
+      ${dTile(devices.length - adopted.length, "Waiting for approval", "warn", "", devices.length > adopted.length && isTech() ? "@doPending" : "routers")}
+      ${adopted.some((d) => d.dm_flagged) ? dTile(adopted.filter((d) => d.dm_flagged).length, "Flagged as compromised", "bad", "", "@doFlag") : ""}
+    </div>`;
+}
+// The alert-styled "Internet links down" card; "" when every link is up (so the Overview can pair it with Fleet health only then).
+function linksDownCard(adopted) {
+  const down = adopted.filter((d) => d.online).flatMap((d) => Object.entries(d.isp_state || {}).filter(([, l]) => !l.up).map(([n, l]) => ({ d, n, l })));
+  if (!down.length) return "";
+  return `<div class="card alert-card no-ic"><div class="row card-head">
+      <span class="card-ic alert">${CARD_ICONS.alert}</span><h2>Internet links down</h2>
+      <span class="count-pill">${down.length} link${down.length === 1 ? "" : "s"}</span></div>
+    <p class="small muted">Routers remain reachable through another link or tunnel.</p>
+    <div class="table-wrap"><table><thead><tr><th>Router</th>${me.org ? "" : "<th>Client</th>"}<th>Link</th><th>Down for</th></tr></thead><tbody>
+    ${down.map(({ d, n, l }) => `<tr class="click" data-dev="${d.id}"><td><span class="dot off"></span>${esc(d.name)}</td>${me.org ? "" : `<td>${esc(d.org || "")}</td>`}
+      <td><span class="mono">${esc(n)}</span> <span class="muted small">${esc(l.comment || "")}</span></td><td class="small"><span class="pill lc-disc">${l.since ? durShort(Date.now() / 1000 - l.since) : ""}</span></td></tr>`).join("")}
+    </tbody></table></div></div>`;
+}
+function offlineCard(offline) {
+  return `<div class="card" id="doOffline"><h2>Offline routers</h2>${offline.length ? table(offline, ["state", "org", "name", "last_seen", "last_error"]) : `<p class="muted">Everything is online.</p>`}</div>`;
+}
+function eventsCard(events) {
+  return `<div class="card"><h2>Recent events</h2>${events.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>Router</th><th>Client</th><th>Event</th><th>Detail</th></tr></thead><tbody>
+    ${events.slice(0, 25).map((e) => `<tr class="click" data-dev="${e.device_id}"><td>${when(e.ts)}</td><td>${esc(e.device)}</td><td>${esc(e.org)}</td>
+      <td><span class="pill">${esc(e.kind)}</span></td><td class="muted">${esc(e.detail)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">No events yet.</p>`}</div>`;
+}
+const netKpis = (x) => `<div class="tiles">
+    ${dTile(`${x.online}/${x.total}`, "Routers online", x.online < x.total ? "warn" : "good", "", "routers/router")}
+    ${dTile(x.links_down.length, "Internet links down", x.links_down.length ? "bad" : "good", `of ${x.links_total}`, "@dnLinks")}
+    ${x.bgp_total ? dTile(x.bgp_down.length, "BGP peers down", x.bgp_down.length ? "bad" : "good", `of ${x.bgp_total}`, "@dnBgp") : ""}
+    ${dTile(x.avg_latency != null ? `${x.avg_latency} ms` : "—", "Average latency", "", "last hour", "@dnLat")}
+    ${dTile(x.lossy.length, "Routers with packet loss", x.lossy.length ? "warn" : "good", "last hour", "@dnLoss")}</div>`;
+const secKpis = (x) => `<div class="tiles">
+    ${dTile(x.failed_24h.toLocaleString(), "Failed router sign-ins", x.failed_24h ? "warn" : "good", "last 24 hours", "@dsTop")}
+    ${dTile(x.blocked_now, "Addresses auto-blocked", "", "now", "blocking")}
+    ${dTile(x.cve_routers, "Routers with known CVEs", x.cve_routers ? "bad" : "good", "", "@dsCves")}
+    ${x.flagged.length ? dTile(x.flagged.length, "Flagged as compromised", "bad", "", "@dsCover") : ""}</div>`;
+const maintKpis = (x) => `<div class="tiles">
+    ${dTile(x.backup_bad.length, "Backup problems", x.backup_bad.length ? "bad" : "good", "failed or over 2 days old", "@dmBackup")}
+    ${dTile(x.behind.length, "Behind on RouterOS", x.behind.length ? "warn" : "good", `of ${x.total}`, "@dmBehind")}
+    ${dTile(x.firmware.length, "Firmware to apply", x.firmware.length ? "warn" : "good", "after the next restart", "@dmFw")}
+    ${dTile(x.scheduled.length + x.tasks.length, "Scheduled", "", "next 7 days", "@dmSched")}
+    ${dTile(x.failed_upgrades.length, "Failed upgrades", x.failed_upgrades.length ? "bad" : "good", "last 7 days", "@dmFailed")}</div>`;
+
+// --- My dashboard: a per-user, drag-and-drop grid assembled from widgets ------------------------------------------
+// Each widget: {id, title, cat, need ('dev'|'net'|'sec'|'maint'), w (default span /12), tech?, render(ctx)}.
+// render() reads ctx[need], which dashMine() has loaded. Reuses the shared pieces above so the preset boards stay the source of truth.
+const WIDGETS = [
+  { id: "fleet-kpis", title: "Fleet counts", cat: "Overview", need: "dev", w: 12, render: (c) => ovKpis(c.dev.devices, c.dev.adopted, c.dev.offline) },
+  { id: "fleet-health", title: "Fleet health", cat: "Overview", need: "dev", w: 6, render: (c) => fleetHealthCard(c.dev.adopted) },
+  { id: "links-down", title: "Internet links down", cat: "Overview", need: "dev", w: 6, render: (c) => linksDownCard(c.dev.adopted) || dCard("Internet links down", `<p class="muted">Every internet link is up.</p>`, "", "", "alert") },
+  { id: "lifecycle", title: "Hardware lifecycle", cat: "Overview", need: "dev", w: 12, render: (c) => lifecycleCard(c.dev.adopted) || dCard("Hardware lifecycle", `<p class="muted">No discontinued or ageing routers.</p>`, "", "", "layers") },
+  { id: "offline", title: "Offline routers", cat: "Overview", need: "dev", w: 6, render: (c) => offlineCard(c.dev.offline) },
+  { id: "events", title: "Recent events", cat: "Overview", need: "dev", w: 12, render: (c) => eventsCard(c.dev.events) },
+  { id: "net-kpis", title: "Network counts", cat: "Network", need: "net", w: 12, tech: true, render: (c) => netKpis(c.net) },
+  { id: "net-links", title: "Internet links down (detail)", cat: "Network", need: "net", w: 6, tech: true, render: (c) => { const x = c.net, dn = (s) => s ? durShort(Date.now() / 1000 - s) : ""; return dCard("Internet links down", dTable(x.links_down, [["name", "Router", dRouter], ["link", "Link", (v, r) => `<span class="mono">${esc(v)}</span> <span class="muted">${esc(r.comment)}</span>`], ["since", "Down for", dn]], "Every internet link is up.")); } },
+  { id: "net-latency", title: "Highest latency", cat: "Network", need: "net", w: 6, tech: true, render: (c) => dCard("Highest latency (last hour)", dTable(c.net.latency, [["name", "Router", dRouter], ["value", "Average", (v) => `${v} ms`]], "No latency readings yet.")) },
+  { id: "net-cpu", title: "Busiest CPUs", cat: "Network", need: "net", w: 6, tech: true, render: (c) => dCard("Busiest CPUs (last hour)", dTable(c.net.cpu, [["name", "Router", dRouter], ["value", "Average", (v) => `<div class="row"><div class="bar"><i data-pct="${v}"></i></div>${v}%</div>`]], "No readings yet.")) },
+  { id: "net-mem", title: "Most memory used", cat: "Network", need: "net", w: 6, tech: true, render: (c) => dCard("Most memory used (last hour)", dTable(c.net.mem, [["name", "Router", dRouter], ["value", "Average", (v) => `<div class="row"><div class="bar"><i data-pct="${v}"></i></div>${v}%</div>`]], "No readings yet.")) },
+  { id: "sec-kpis", title: "Security counts", cat: "Security", need: "sec", w: 12, tech: true, render: (c) => secKpis(c.sec) },
+  { id: "sec-top-ips", title: "Top addresses trying to get in", cat: "Security", need: "sec", w: 6, tech: true, render: (c) => { const x = c.sec, cc = (a, n) => a ? `<span class="pill fl-cc" title="${esc(n || a)}">${esc(a)}</span>` : ""; return dCard("Top addresses trying to get in (24 hours)", dTable(x.top_ips, [["ip", "Address", (v, r) => `<span class="mono">${esc(v)}</span> ${cc(r.country)}${r.org ? `<div class="muted">${esc(r.org)}</div>` : ""}`], ["n", "Failed"], ["routers", "Routers"], ["last", "Last", (v) => ago(v)]], "No failed sign-ins in the last 24 hours.")); } },
+  { id: "sec-cves", title: "Routers with known CVEs", cat: "Security", need: "sec", w: 6, tech: true, render: (c) => dCard("Routers with known CVEs", dTable(c.sec.cves, [["name", "Router", dRouter], ["version", "RouterOS"], ["cves", "CVEs"], ["max", "Worst score", (v) => v != null ? `<span class="pill ${v >= 7 ? "up-failed" : "up-sched"}">${v}</span>` : ""]], "No known CVEs for the RouterOS versions in use.")) },
+  { id: "maint-kpis", title: "Maintenance counts", cat: "Maintenance", need: "maint", w: 12, tech: true, render: (c) => maintKpis(c.maint) },
+  { id: "maint-backups", title: "Backup problems", cat: "Maintenance", need: "maint", w: 6, tech: true, render: (c) => dCard("Backup problems", dTable(c.maint.backup_bad, [["name", "Router", dRouter], ["last", "Last backup", (v) => v ? ago(v) : "never"], ["error", "Problem", (v) => `<span class="muted">${esc(v)}</span>`]], "Every router has a backup from the last 2 days.")) },
+  { id: "maint-behind", title: "Behind on RouterOS", cat: "Maintenance", need: "maint", w: 6, tech: true, render: (c) => dCard("Behind on RouterOS", dTable(c.maint.behind.slice(0, 15), [["name", "Router", dRouter], ["version", "Running"], ["latest", "Newest on its channel"]], "Every router runs the newest RouterOS on its channel.")) },
+];
+const canUseWidget = (w) => !w.tech || isTech();
+const mineDefaultLayout = () => [{ id: "fleet-kpis", w: 12 }, { id: "links-down", w: 6 }, { id: "fleet-health", w: 6 }, { id: "lifecycle", w: 12 }];
+function mineLayout() {
+  const saved = me.prefs && me.prefs.dash && Array.isArray(me.prefs.dash.widgets) ? me.prefs.dash.widgets : null;
+  const list = (saved && saved.length ? saved : mineDefaultLayout())
+    .map((it) => { const w = WIDGETS.find((x) => x.id === it.id); return w && canUseWidget(w) ? { id: it.id, w: it.w || w.w } : null; }).filter(Boolean);
+  return list;   // may be empty (all removed) - the board shows an add hint
+}
+let mineEdit = false, mineWork = null, mineCtx = null;
+async function dashMine() {
+  const layout = mineEdit ? mineWork : mineLayout();
+  const needs = new Set(layout.map((it) => WIDGETS.find((w) => w.id === it.id)).filter(Boolean).map((w) => w.need));
+  if (mineEdit) WIDGETS.filter(canUseWidget).forEach((w) => needs.add(w.need));   // editing: load everything the palette can add
+  const jobs = [];
+  if (needs.has("dev")) jobs.push(["dev", Promise.all([api("/api/devices"), api("/api/events")]).then(([devices, events]) => { const adopted = devices.filter((d) => d.state === "adopted"); return { devices, events, adopted, offline: adopted.filter((d) => !d.online) }; })]);
+  if (needs.has("net")) jobs.push(["net", api("/api/dashboard/network")]);
+  if (needs.has("sec")) jobs.push(["sec", api("/api/dashboard/security")]);
+  if (needs.has("maint")) jobs.push(["maint", api("/api/dashboard/maintenance")]);
+  const vals = await Promise.all(jobs.map(([, p]) => p.catch(() => null)));
+  if (!$("dashBody")) return;
+  mineCtx = {}; jobs.forEach(([k], i) => (mineCtx[k] = vals[i]));
+  mineRender();
+}
+function mineRender() {
+  if (!$("dashBody")) return;
+  const layout = mineEdit ? mineWork : mineLayout();
+  $("dashBody").innerHTML = mineToolbar() +
+    (layout.length ? `<div class="w-grid${mineEdit ? " editing" : ""}">${layout.map((it) => mineCell(it)).join("")}</div>`
+      : `<div class="card w-empty"><p class="muted">No widgets yet.${mineEdit ? ` Use <b>+ Add widget</b> above.` : ` Click <b>Edit layout</b> to add some.`}</p></div>`);
+  mineBind();
+  bindRows(); bindTiles(); setBars($("main"));
+}
+function mineCell(it) {
+  const wdef = WIDGETS.find((w) => w.id === it.id); if (!wdef) return "";
+  let body;
+  try { body = mineCtx[wdef.need] != null ? wdef.render(mineCtx) : `<div class="card"><p class="muted">No data for this widget.</p></div>`; }
+  catch (e) { body = `<div class="card"><p class="muted">Couldn't render this widget.</p></div>`; }
+  return `<div class="w-item" data-id="${esc(it.id)}" data-w="${it.w}" draggable="${mineEdit ? "true" : "false"}">
+    ${mineEdit ? `<div class="w-ctrl"><span class="w-grip">⠿ ${esc(wdef.title)}</span><span class="spacer"></span>
+      <button type="button" class="w-size" title="Resize">${it.w >= 12 ? "◫ full" : it.w <= 4 ? "▯ third" : "▭ half"}</button>
+      <button type="button" class="w-del" title="Remove">✕</button></div>` : ""}
+    <div class="w-body">${body}</div></div>`;
+}
+function mineToolbar() {
+  return `<div class="row mine-bar">${mineEdit
+    ? `<button class="btn primary" type="button" id="mineAddBtn">+ Add widget</button>
+       <button class="btn" type="button" id="mineDoneBtn">Done</button>
+       <span class="small muted">Drag to reorder · resize or remove with the controls on each widget.</span>`
+    : `<span class="small muted">Your widgets — arrange this dashboard however you like.</span><span class="spacer"></span>
+       <button class="btn" type="button" id="mineEditBtn">Edit layout</button>`}</div>`;
+}
+function mineBind() {
+  $("mineEditBtn")?.addEventListener("click", () => { mineEdit = true; mineWork = mineLayout().map((x) => ({ ...x })); dashMine(); });
+  $("mineDoneBtn")?.addEventListener("click", async () => { await mineSave(mineWork); mineEdit = false; mineWork = null; mineRender(); });
+  $("mineAddBtn")?.addEventListener("click", mineOpenPalette);
+  if (!mineEdit) return;
+  const grid = $("dashBody").querySelector(".w-grid"); if (!grid) return;
+  grid.querySelectorAll(".w-item").forEach((el) => {
+    el.addEventListener("dragstart", (e) => { el.classList.add("dragging"); e.dataTransfer.setData("text/plain", el.dataset.id); e.dataTransfer.effectAllowed = "move"; });
+    el.addEventListener("dragend", () => { el.classList.remove("dragging"); grid.querySelectorAll(".drop-before,.drop-after").forEach((n) => n.classList.remove("drop-before", "drop-after")); });
+    el.addEventListener("dragover", (e) => { e.preventDefault(); const r = el.getBoundingClientRect(); const after = (e.clientX - r.left) > r.width / 2; el.classList.toggle("drop-after", after); el.classList.toggle("drop-before", !after); });
+    el.addEventListener("dragleave", () => el.classList.remove("drop-before", "drop-after"));
+    el.addEventListener("drop", (e) => { e.preventDefault(); const id = e.dataTransfer.getData("text/plain"); const r = el.getBoundingClientRect(); const after = (e.clientX - r.left) > r.width / 2; mineMove(id, el.dataset.id, after); });
+  });
+  grid.querySelectorAll(".w-size").forEach((b) => b.addEventListener("click", () => mineResize(b.closest(".w-item").dataset.id)));
+  grid.querySelectorAll(".w-del").forEach((b) => b.addEventListener("click", () => mineRemove(b.closest(".w-item").dataset.id)));
+}
+function mineMove(id, targetId, after) {
+  if (id === targetId) return;
+  const from = mineWork.findIndex((x) => x.id === id); if (from < 0) return;
+  const [item] = mineWork.splice(from, 1);
+  let to = mineWork.findIndex((x) => x.id === targetId);
+  if (to < 0) mineWork.push(item); else mineWork.splice(after ? to + 1 : to, 0, item);
+  mineRender();
+}
+function mineResize(id) { const it = mineWork.find((x) => x.id === id); if (!it) return; const steps = [6, 12, 4]; it.w = steps[(steps.indexOf(it.w) + 1) % steps.length]; mineRender(); }
+function mineRemove(id) { mineWork = mineWork.filter((x) => x.id !== id); mineRender(); }
+async function mineSave(layout) {
+  try { const r = await post("/api/me/dashboard", { widgets: (layout || []).map((x) => ({ id: x.id, w: x.w })) });
+    if (me.prefs) me.prefs.dash = r.dash; else me.prefs = { dash: r.dash }; }
+  catch (e) { alert("Couldn't save your dashboard: " + e.message); }
+}
+function mineOpenPalette() {
+  const have = new Set(mineWork.map((x) => x.id));
+  const avail = WIDGETS.filter((w) => canUseWidget(w) && !have.has(w.id));
+  const cats = [...new Set(avail.map((w) => w.cat))];
+  dialog(`<h2>Add a widget</h2>${avail.length ? cats.map((cat) => `<h3>${esc(cat)}</h3><div class="w-pal">${avail.filter((w) => w.cat === cat).map((w) => `<button type="button" class="w-pal-item" data-add="${esc(w.id)}">${esc(w.title)}</button>`).join("")}</div>`).join("") : `<p class="muted">Every widget is already on your dashboard.</p>`}
+    <div class="actions"><button class="btn" type="button" data-close>Close</button></div>`);
+  $("dlg").querySelectorAll("[data-add]").forEach((b) => b.addEventListener("click", () => { const w = WIDGETS.find((x) => x.id === b.dataset.add); if (w) mineWork.push({ id: w.id, w: w.w }); $("dlg").close(); mineRender(); }));
 }
 
 async function dashOverview() {

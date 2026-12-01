@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.5 - 2026-12-01
+
+- **My dashboard: a per-user, drag-and-drop widget grid.** A new first Dashboard tab, "My dashboard", that each
+  person arranges themselves. Click **Edit layout** to drag widgets to reorder, cycle their width (third / half /
+  full), remove them, or **+ Add widget** from a catalog spanning every board - fleet counts, Fleet health, Internet
+  links down, Hardware lifecycle, offline routers, recent events, plus network / security / maintenance cards. The
+  layout is saved per user (server-side, so it follows you across devices) and respects the customer filter and
+  tech-only gating. Widgets reuse the existing dashboard pieces, so the preset boards stay the single source of truth.
+
 ## 4.20.0-beta.4 - 2026-12-01
 
 - **Strict-CSP cleanup: the last inline `style=` attributes are gone.** TikManager ships a deliberately strict Content
