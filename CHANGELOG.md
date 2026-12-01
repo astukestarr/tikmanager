@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.3 - 2026-12-01
+
+- **Dashboard polish (mockup pass 2).** Three tweaks toward the mockup: the UI now uses **Inter** (bundled locally at
+  `static/fonts/inter.woff2`, served same-origin so the strict CSP is unchanged - no Google Fonts call); the top KPI
+  tiles are **more compact** (less padding, smaller value/icon); and the dashboard tabs (Overview/Network/Security/
+  Maintenance) now sit **under the title, left-aligned, as an underline tab bar** instead of a boxed control on the right.
+
 ## 4.20.0-beta.2 - 2026-12-01
 
 - **Dashboard: "Internet links down" alert card.** The links-down card now reads as an alert - a red left accent, a

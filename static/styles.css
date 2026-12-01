@@ -1028,3 +1028,30 @@ button.btn, a.btn, #custSel, input, select, textarea { border-radius: 9px; }
 .count-pill { margin-left: 10px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
   letter-spacing: .03em; color: var(--bad); background: color-mix(in srgb, var(--bad) 13%, var(--panel));
   border: 1px solid color-mix(in srgb, var(--bad) 28%, transparent); }
+
+/* ===================================================================================================================
+   Mockup pass 2 (2026-12): Inter UI font (bundled, CSP-safe), more compact KPI tiles, dashboard tabs under the title.
+   Appended last so it overrides the blocks above.
+   =================================================================================================================== */
+@font-face { font-family: "InterVar"; src: url("fonts/inter.woff2") format("woff2");
+  font-weight: 100 900; font-style: normal; font-display: swap; }
+:root { --ui: "InterVar", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { font-family: var(--ui); }
+button, input, select, textarea, .btn { font-family: inherit; }
+
+/* Compact KPI tiles — closer to the mockup's short cards */
+.tiles { gap: 12px; margin-top: 16px; }
+.tile { padding: 13px 15px; }
+.tile:has(.tic) { gap: 11px; }
+.tile .v { font-size: 24px; line-height: 1.1; margin-top: 2px; }
+.tile .l { font-size: 10.5px; }
+.tic { width: 34px; height: 34px; border-radius: 10px; }
+.tic svg { width: 18px; height: 18px; }
+
+/* Dashboard tabs: under the title, left-aligned, underline style (like the mockup) */
+.dash-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+.dash-tabs { border: 0; border-radius: 0; background: none; overflow: visible;
+  gap: 0; border-bottom: 1px solid var(--border); }
+.dash-tabs a { padding: 8px 15px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.dash-tabs a + a { border-left: 0; }
+.dash-tabs a.on { background: none; color: var(--accent); border-bottom-color: var(--accent); }

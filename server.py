@@ -104,6 +104,7 @@ from vault import Vault
 from wg import WireGuard, valid_key
 
 STATIC = ROOT / "static"
+mimetypes.add_type("font/woff2", ".woff2")   # Windows' registry often lacks this; the UI font is served from static/fonts
 MAX_BODY = 64 * 1024
 TECH_ROLES = ("admin", "tech", "readonly")
 CLIENT_ROLES = ("admin", "viewer")
@@ -1229,6 +1230,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.static(f"map/{m.group(1)}.json")
         if re.fullmatch(r"/[a-z]+\.(js|css|svg)", path):
             return self.static(path[1:])
+        if m := re.fullmatch(r"/fonts/([a-z0-9-]+\.woff2)", path):   # bundled UI font (Inter)
+            return self.static(f"fonts/{m.group(1)}")
         if path in ("/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"):   # app icons (deploy/make_icons.py)
             return self.static(path[1:])
         if path == "/manifest.webmanifest":   # lets phones and Chrome / Edge install TikManager as an app
