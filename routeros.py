@@ -26,6 +26,7 @@ WGB_TAG = "TikManager WG"   # WireGuard Builder wizard; each build's objects car
 IPSEC_TAG = "TikManager IPsec"   # IPsec Tunnel wizard; each build's objects carry "TikManager IPsec #<id>"
 MPLS_TAG = "TikManager MPLS"   # MPLS/VPLS wizard (experimental); each build's objects carry "TikManager MPLS #<id>"
 MPLS_CORE_TAG = "TikManager MPLS-Core"   # MPLS Core wizard (experimental); each core's objects carry "TikManager MPLS-Core #<id>"
+DUALWAN_TAG = "TikManager Dual-WAN"   # Dual-WAN wizard (experimental); each build's objects carry "TikManager Dual-WAN #<id>"
 
 
 class RouterError(Exception):
@@ -1215,6 +1216,51 @@ class RouterOS:
                   if str(nb.get("operational") or nb.get("state") or "").lower() in ("yes", "true", "operational", "established"))
         return ospf, ldp
 
+    # --- Dual-WAN failover wizard (experimental) ----------------------------------------------------------------
+    def dualwan_apply(self, cfg, tag):
+        """Dual-WAN failover on one router (RouterOS 7). Everything carries `tag` for exact removal. For each WAN: a srcnat
+        masquerade on its out-interface, and a /32 route to that WAN's monitor host via its gateway (so the monitor is
+        reached only through that WAN). Two recursive default routes then prefer the primary (distance 1) and fall back to
+        the secondary (distance 2); each pings its monitor (check-gateway), so a WAN whose internet is down - even with the
+        link still up - drops out and traffic moves to the other uplink. cfg: {pri:{iface,gateway,monitor}, sec:{...}}."""
+        self.dualwan_clear(tag)
+        for w in (cfg["pri"], cfg["sec"]):
+            self._req("PUT", "/ip/firewall/nat", {"chain": "srcnat", "out-interface": w["iface"], "action": "masquerade", "comment": tag})
+        self._req("PUT", "/ip/route", {"dst-address": cfg["pri"]["monitor"] + "/32", "gateway": cfg["pri"]["gateway"], "scope": "10", "comment": tag})
+        self._req("PUT", "/ip/route", {"dst-address": cfg["sec"]["monitor"] + "/32", "gateway": cfg["sec"]["gateway"], "scope": "10", "comment": tag})
+        self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": cfg["pri"]["monitor"], "target-scope": "10",
+                                       "distance": "1", "check-gateway": "ping", "comment": tag})
+        self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": cfg["sec"]["monitor"], "target-scope": "10",
+                                       "distance": "2", "check-gateway": "ping", "comment": tag})
+
+    def dualwan_clear(self, tag):
+        """Remove every object a Dual-WAN build added (matched by its exact `tag`): the default + monitor routes and the
+        two NAT rules."""
+        q = urllib.parse.quote(tag)
+        for menu in ("/ip/route", "/ip/firewall/nat"):
+            for r in self.optional(lambda menu=menu: self.get(f"{menu}?comment={q}"), []) or []:
+                if r.get("comment") == tag:
+                    self._req("DELETE", f"{menu}/{r['.id']}")
+
+    def dualwan_status(self, tag, pri_monitor, sec_monitor):
+        """Which uplink is carrying traffic now: 'primary', 'secondary', or 'down' - the active tagged default route with
+        the lowest distance, matched to its monitor."""
+        best = None
+        for r in self.optional(lambda: self.get("/ip/route"), []) or []:
+            if r.get("comment") != tag or str(r.get("dst-address") or "") != "0.0.0.0/0":
+                continue
+            if str(r.get("active")) in ("true", "yes") and str(r.get("disabled")) not in ("true", "yes"):
+                try:
+                    dist = int(r.get("distance") or 999)
+                except (TypeError, ValueError):
+                    dist = 999
+                gw = str(r.get("gateway") or "").split("%")[0].split("/")[0]
+                if best is None or dist < best[0]:
+                    best = (dist, gw)
+        if best:
+            return "primary" if best[1] == pri_monitor else "secondary" if best[1] == sec_monitor else "down"
+        return "down"
+
     def bgp_instance(self):
         """The router's existing BGP instance as {name, as}, or None. A router has one AS, so the builder reuses this
         instance (and its AS) rather than configuring a second one."""
@@ -2310,6 +2356,16 @@ class SimRouter:
 
     def core_status(self, loopback):
         return (2, 2) if (self._sim().get("mpls_core")) else (0, 0)
+
+    def dualwan_apply(self, cfg, tag):
+        time.sleep(0.3)
+        self._sim().setdefault("dualwan", {})[tag] = cfg
+
+    def dualwan_clear(self, tag):
+        (self._sim().get("dualwan") or {}).pop(tag, None)
+
+    def dualwan_status(self, tag, pri_monitor, sec_monitor):
+        return "primary" if (self._sim().get("dualwan") or {}).get(tag) else "down"
 
     def bgp_existing_as(self):
         return None   # simulated routers have no pre-existing BGP, so the wizard exercises the create-new path

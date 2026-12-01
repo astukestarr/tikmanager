@@ -40,6 +40,7 @@ import diagbundle
 from ipam import Ipam, IpamError
 from ipsecbuild import IpsecBuilds, IpsecError
 from mplsbuild import MplsBuilds, MplsCores, MplsError
+from dualwan import DualWanBuilds, DualWanError
 from firewall import Firewall, FirewallError
 from ports import Ports, PortsError
 from secevents import SecurityEvents
@@ -150,6 +151,7 @@ wgbuilds = WgBuilds(db, poller.client, backups)   # Router Wizard > WireGuard Bu
 ipsecbuilds = IpsecBuilds(db, poller.client, backups, backups.vault)   # Router Wizard > IPsec Tunnel: MikroTik to any-brand far end
 mplsbuilds = MplsBuilds(db, poller.client, backups)   # Router Wizard > MPLS (VPLS): experimental L2 pseudowire between two routers
 mplscores = MplsCores(db, poller.client, backups)   # Router Wizard > MPLS Core: experimental OSPF+LDP backbone across routers
+dualwanbuilds = DualWanBuilds(db, poller.client, backups)   # Router Wizard > Dual-WAN: experimental failover between two WAN uplinks
 diag = Diagnostics(db, poller.client, settings, poller.api_password)   # Diagnostics: Traffic Watch, Speed Test, Link test
 ipam = Ipam(db, poller.client, settings)   # IPAM: separated /ipam workspace - subnets/addresses discovered from routers + manual
 remote = RemoteAccess(db, poller.client, backups)   # Router page > Remote access (WireGuard for Windows into a router)
@@ -519,6 +521,13 @@ class Handler(BaseHTTPRequestHandler):
         """Active MPLS cores for a client, for the VPLS wizard to offer as an attach point: id, name and member device ids."""
         return [{"id": c["id"], "name": c["name"], "device_ids": [m["device_id"] for m in json.loads(c["members"] or "[]")]}
                 for c in db.q("SELECT id, name, members FROM mpls_cores WHERE org_id=? AND status='active' ORDER BY name", (org_id,))]
+
+    def dualwan_row(self, b):
+        """Decode a dualwan_builds row for the API: a busy flag and whether it's up (applied and a WAN is carrying traffic)."""
+        b = dict(b)
+        b["up"] = b["status"] == "active" and b.get("active_wan") in ("primary", "secondary")
+        b["busy"] = b["id"] in dualwanbuilds.busy
+        return b
 
     def diag_row(self, r):
         """A diag_runs row decoded for the API (params/result JSON out), with a busy flag."""
@@ -1836,6 +1845,21 @@ class Handler(BaseHTTPRequestHandler):
             if not c:
                 raise HttpError(404, "Core not found.")
             return self.json({"core": self.mplscore_row(c), "candidates": self.vpn_candidates(c["org_id"], None)})
+        if path == "/api/dualwan-builds":
+            self.require(tech=True)
+            rows = db.q("""SELECT b.*, o.name AS org, d.name AS device FROM dualwan_builds b JOIN orgs o ON o.id = b.org_id
+                           LEFT JOIN devices d ON d.id = b.device_id ORDER BY o.name, b.name""")
+            return self.json([self.dualwan_row(b) for b in rows])
+        if m := re.fullmatch(r"/api/dualwan-builds/(\d+)", path):
+            self.require(tech=True)
+            b = db.one("""SELECT b.*, o.name AS org, d.name AS device FROM dualwan_builds b JOIN orgs o ON o.id = b.org_id
+                          LEFT JOIN devices d ON d.id = b.device_id WHERE b.id=?""", (m.group(1),))
+            if not b:
+                raise HttpError(404, "Setup not found.")
+            return self.json({"build": self.dualwan_row(b), "candidates": self.vpn_candidates(b["org_id"], None)})
+        if path == "/api/dualwan-candidates":
+            self.require(tech=True)
+            return self.json({"candidates": self.vpn_candidates(int(q.get("org_id") or 0), None)})
         if m := re.fullmatch(r"/api/devices/(\d+)/ipsec-adoptable", path):   # existing (non-wizard) IPsec peers to import
             s = self.require(tech=True)
             d = self.device_for(s, m.group(1))
@@ -3598,6 +3622,37 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(409, "This core is busy - wait for the current change to finish.")
             db.audit(s["email"], f"mpls core {act} started", c["name"], self.client_ip(), org_id=c["org_id"])
             return self.json({"ok": True})
+        if path == "/api/dualwan-builds":   # create / update dual-WAN failover; {apply: true} applies right away
+            s = self.require(tech=True, write=True)
+            b = self.body()
+            if b.get("id") and not db.one("SELECT 1 FROM dualwan_builds WHERE id=?", (int(b["id"]),)):
+                raise HttpError(404, "Setup not found.")
+            build = {"org_id": int(b.get("org_id") or 0), "name": str(b.get("name") or "").strip()[:80] or "Dual-WAN failover",
+                     "device_id": int(b.get("device_id") or 0), "mode": str(b.get("mode") or "failover").strip()[:20],
+                     **{k: str(b.get(k) or "").strip()[:60] for k in ("pri_iface", "sec_iface", "pri_gateway", "sec_gateway", "pri_monitor", "sec_monitor")}}
+            try:
+                bid = dualwanbuilds.save(int(b["id"]) if b.get("id") else None, build, s["email"])
+            except (DualWanError, KeyError, TypeError, ValueError) as e:
+                raise HttpError(400, str(e) or "Invalid dual-WAN settings.") from None
+            db.audit(s["email"], "dual-wan saved", build["name"], self.client_ip(), org_id=build["org_id"])
+            if b.get("apply"):
+                dualwanbuilds.apply(bid, s["email"])
+            return self.json({"ok": True, "id": bid})
+        if m := re.fullmatch(r"/api/dualwan-builds/(\d+)/(apply|disable|delete)", path):
+            s = self.require(tech=True, write=True)
+            b = db.one("SELECT * FROM dualwan_builds WHERE id=?", (m.group(1),))
+            if not b:
+                raise HttpError(404, "Setup not found.")
+            act = m.group(2)
+            if act == "delete" and b["status"] in ("draft", "disabled"):
+                db.run("DELETE FROM dualwan_builds WHERE id=?", (b["id"],))
+                db.audit(s["email"], "dual-wan deleted", b["name"], self.client_ip(), org_id=b["org_id"])
+                return self.json({"ok": True, "deleted": True})
+            started = dualwanbuilds.apply(b["id"], s["email"]) if act == "apply" else dualwanbuilds.disable(b["id"], s["email"], delete=act == "delete")
+            if not started:
+                raise HttpError(409, "This setup is busy - wait for the current change to finish.")
+            db.audit(s["email"], f"dual-wan {act} started", b["name"], self.client_ip(), org_id=b["org_id"])
+            return self.json({"ok": True})
         if m := re.fullmatch(r"/api/ipsec-builds/(\d+)/psk", path):   # reveal the pre-shared key to a technician (audited)
             s = self.require(tech=True)
             b = db.one("SELECT * FROM ipsec_builds WHERE id=?", (m.group(1),))
@@ -4850,6 +4905,7 @@ def main():
     ipsecbuilds.start()   # IPsec Tunnel wizard
     mplsbuilds.start()   # MPLS (VPLS) wizard (experimental)
     mplscores.start()   # MPLS Core wizard (experimental)
+    dualwanbuilds.start()   # Dual-WAN failover wizard (experimental)
     secev.start()
     routerlogs.start()
     observatory.start()

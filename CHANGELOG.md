@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.15.0-beta.1 - 2026-12-01
+
+- **New wizard: Dual-WAN failover - experimental.** A Router Wizard card that sets up failover between two internet
+  uplinks on a single router. The primary is preferred; traffic moves to the secondary when the primary's internet is
+  **actually down** - not just when the cable drops - and back when it recovers. It uses RouterOS recursive routing: a
+  /32 route sends each WAN's **monitor host** (a reliable public IP, e.g. 8.8.8.8 and 1.1.1.1) out that WAN, and two
+  recursive default routes (primary distance 1, secondary distance 2) each ping their monitor, so a WAN that can't reach
+  the internet drops out even with its link up. A NAT masquerade is added on each WAN. Pick the router, give each WAN its
+  interface + gateway (ISP next hop) + a different monitor IP; the router is backed up first and everything is tagged
+  `TikManager Dual-WAN #<id>` for clean removal. The status page shows which uplink is carrying traffic.
+  **Experimental:** it assumes a standard two-gateway setup, adds no inbound policy routing per WAN, and is failover, not
+  load balancing - verify on a non-production router first.
+
 ## 4.14.0-beta.2 - 2026-12-01
 
 - **New wizard: MPLS Core - experimental**, and VPLS can now ride it. A second Router Wizard card builds an **OSPF

@@ -190,6 +190,16 @@ CREATE TABLE IF NOT EXISTS mpls_builds (             -- MPLS/VPLS wizard (experi
   last_error TEXT, a_ldp TEXT, b_ldp TEXT, vpls_state TEXT, checked_at REAL,   -- live LDP-neighbour + VPLS running state
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
 );
+CREATE TABLE IF NOT EXISTS dualwan_builds (          -- Dual-WAN wizard (experimental): failover between two WAN uplinks on one router
+  id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, name TEXT NOT NULL,
+  device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+  mode TEXT NOT NULL DEFAULT 'failover',             -- failover (recursive routing, primary preferred)
+  pri_iface TEXT, pri_gateway TEXT, pri_monitor TEXT,   -- primary WAN: out-interface, next-hop gateway, a host pinged through it to prove the link really works
+  sec_iface TEXT, sec_gateway TEXT, sec_monitor TEXT,   -- secondary WAN
+  status TEXT NOT NULL DEFAULT 'draft',              -- draft / applying / active / failed / disabled
+  last_error TEXT, active_wan TEXT, checked_at REAL,    -- active_wan: which uplink is currently carrying traffic (primary / secondary / down)
+  created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
+);
 CREATE TABLE IF NOT EXISTS diag_runs (               -- Diagnostics: on-demand tests against one router, each with a saved report
   id INTEGER PRIMARY KEY, org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL,
   device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,

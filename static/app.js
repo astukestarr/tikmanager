@@ -6517,6 +6517,8 @@ const WIZARDS = [
     desc: "Build an OSPF + LDP backbone across several routers, so loopbacks are reachable and VPLS can span more than a directly-linked pair." },
   { view: "mpls", title: "MPLS (VPLS)", icon: "wizards", experimental: true,
     desc: "Stretch a LAN between two sites over MPLS - an L2 VPLS pseudowire, self-contained or riding an MPLS core." },
+  { view: "dualwan", title: "Dual-WAN failover", icon: "network", experimental: true,
+    desc: "Fail over between two internet uplinks on one router - traffic moves to the backup when the primary's internet is actually down, not just the cable." },
 ];
 function wizardsLanding() {
   $("main").innerHTML = `<div class="row"><h1>Router Wizard</h1></div>
@@ -6763,6 +6765,122 @@ async function mplsCoreStatus(core, cands) {
   clearTimeout(window._mcStatusT);
   if (["active", "applying", "failed"].includes(core.status)) window._mcStatusT = setTimeout(async () => {
     if (location.hash === `#mplscore/${core.id}`) { try { const r = await api(`/api/mpls-cores/${core.id}`); if (!mplsCoreEdit) mplsCoreStatus(r.core, r.candidates); } catch (e) { /* keep showing */ } }
+  }, 5000);
+}
+
+// ===== Router Wizard > Dual-WAN failover - experimental (dualwan.py) =================================================
+let dualWanEdit = false;
+const dwActive = (b) => b.status !== "active" ? "—" : b.active_wan === "primary" ? `<span class="status ok">Primary</span>` : b.active_wan === "secondary" ? `<span class="status warn">Secondary</span>` : b.active_wan === "down" ? `<span class="status err">Both down</span>` : "<span class='muted'>…</span>";
+async function dualWanView(arg) {
+  if (!arg) return dualWanList();
+  const isNew = arg === "new";
+  let build = null, cands = [];
+  const orgs = isNew ? await api("/api/orgs") : [];
+  if (!isNew) {
+    try { ({ build, candidates: cands } = await api(`/api/dualwan-builds/${arg}`)); }
+    catch { return go("dualwan"); }
+    if (build.status !== "draft" && !dualWanEdit) return dualWanStatus(build, cands);
+  }
+  return dualWanForm(isNew, build, cands, orgs);
+}
+
+async function dualWanList() {
+  const rows = await api("/api/dualwan-builds");
+  $("main").innerHTML = `<p><a href="#wizards">← Router Wizard</a></p>
+    <div class="row"><h1>Dual-WAN failover</h1> <span class="pill">Experimental</span><span class="spacer"></span>
+      ${isTech() ? `<button class="btn primary" type="button" id="dwNew">New setup</button>` : ""}</div>
+    <p class="muted">Fail over between two internet uplinks on one router. The primary is preferred; traffic moves to the secondary when the primary's internet is actually
+      down (each uplink is proved by pinging a monitor host through it), and back when it recovers. A NAT masquerade is added on each WAN. The router is backed up first and
+      everything is tagged for clean removal. <b>Experimental - verify on a non-production router first.</b></p>
+    <div class="card">${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Setup</th><th>Client</th><th>Router</th><th>WANs</th><th>Status</th><th>Active</th></tr></thead><tbody>
+      ${rows.map((b) => `<tr class="click" data-dw="${b.id}"><td><b>${esc(b.name)}</b></td><td>${esc(b.org)}</td><td>${esc(b.device || "—")}</td>
+        <td class="mono small">${esc(b.pri_iface || "")} / ${esc(b.sec_iface || "")}</td>
+        <td>${vpnPill(b.status)}${b.last_error ? `<div class="small status err">${esc(b.last_error)}</div>` : ""}</td>
+        <td>${dwActive(b)}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No setups yet.${isTech() ? " Click New setup to create one." : ""}</p>`}</div>`;
+  $("dwNew")?.addEventListener("click", () => go("dualwan", "new"));
+  document.querySelectorAll("[data-dw]").forEach((r) => r.addEventListener("click", () => go("dualwan", r.dataset.dw)));
+  clearTimeout(window._dwListT);
+  if (rows.some((b) => b.status === "applying")) window._dwListT = setTimeout(() => { if (location.hash === "#dualwan") dualWanList(); }, 3000);
+}
+
+async function dualWanForm(isNew, build, cands, orgs) {
+  let allOrgs = orgs.length ? orgs : [];
+  if (!allOrgs.length) { try { allOrgs = await api("/api/orgs"); } catch { allOrgs = []; } }
+  if (isNew && !allOrgs.length) { $("main").innerHTML = `<p><a href="#dualwan">← Dual-WAN failover</a></p><div class="card"><p class="muted">Add a client first.</p></div>`; return; }
+  const b = build || {};
+  const st = { org_id: build ? build.org_id : allOrgs[0].id };
+  const loadCands = async () => { try { cands = (await api(`/api/dualwan-candidates?org_id=${st.org_id}`)).candidates; } catch { cands = []; } };
+  if (isNew) await loadCands();
+  const say = (m, ok) => { const s = $("dwSay"); if (s) { s.textContent = m; s.className = `status ${ok ? "ok" : "err"}`; } };
+  const devOpts = (sel) => `<option value="">Pick a router…</option>` + cands.map((d) => `<option value="${d.id}" ${d.id === sel ? "selected" : ""}>${esc(d.name)}${d.online ? "" : " (offline)"}</option>`).join("");
+  const draw = () => {
+    $("main").innerHTML = `<p><a href="#dualwan">← Dual-WAN failover</a></p>
+      <div class="row"><h1>${isNew ? "New dual-WAN setup" : esc(b.name || "Dual-WAN failover")}</h1> <span class="pill">Experimental</span></div>
+      <div class="card wiz-note"><p class="small">The router keeps a default route out each WAN - the <b>primary</b> preferred, the <b>secondary</b> as backup. Each WAN is proved by pinging a <b>monitor host</b>
+        (a reliable public IP) through it, so a primary whose internet is down - even with the cable still up - fails over to the secondary, and back when it recovers. A NAT
+        masquerade is added on each WAN. Give each WAN its <b>gateway</b> (the next hop your ISP provides) and a <b>different monitor IP</b> per WAN. Back up first; test on a non-production router.</p></div>
+      <div class="card"><div class="grid2">
+        ${isNew ? `<label class="field">Client <select id="dwOrg">${allOrgs.map((o) => `<option value="${o.id}" ${o.id === st.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>` : `<div class="kv"><span>Client</span><span>${esc(b.org || "")}</span></div>`}
+        <label class="field">Name <input id="dwName" maxlength="80" value="${esc(b.name || "Dual-WAN failover")}"></label>
+        <label class="field">Router <select id="dwDev">${devOpts(b.device_id)}</select></label>
+      </div></div>
+      <div class="grid2">
+        <div class="card"><h2>Primary WAN</h2>
+          <label class="field">Interface <input id="dwPif" maxlength="60" value="${esc(b.pri_iface || "")}" placeholder="ether1"></label>
+          <label class="field">Gateway (next hop) <input id="dwPgw" maxlength="60" value="${esc(b.pri_gateway || "")}" placeholder="the ISP gateway IP"></label>
+          <label class="field">Monitor host <input id="dwPmon" maxlength="60" value="${esc(b.pri_monitor || "8.8.8.8")}"></label>
+        </div>
+        <div class="card"><h2>Secondary WAN</h2>
+          <label class="field">Interface <input id="dwSif" maxlength="60" value="${esc(b.sec_iface || "")}" placeholder="ether2"></label>
+          <label class="field">Gateway (next hop) <input id="dwSgw" maxlength="60" value="${esc(b.sec_gateway || "")}" placeholder="the ISP gateway IP"></label>
+          <label class="field">Monitor host <input id="dwSmon" maxlength="60" value="${esc(b.sec_monitor || "1.1.1.1")}"></label>
+        </div>
+      </div>
+      <div class="actions"><button class="btn primary" type="button" id="dwApply">Save &amp; apply</button><button class="btn" type="button" id="dwSave">Save draft</button>
+        <span class="status" id="dwSay"></span></div>`;
+    $("dwOrg")?.addEventListener("change", async (e) => { st.org_id = +e.target.value; await loadCands(); draw(); });
+    const collect = () => ({ id: b.id || null, org_id: st.org_id, name: $("dwName").value, device_id: +$("dwDev").value, mode: "failover",
+      pri_iface: $("dwPif").value, pri_gateway: $("dwPgw").value, pri_monitor: $("dwPmon").value,
+      sec_iface: $("dwSif").value, sec_gateway: $("dwSgw").value, sec_monitor: $("dwSmon").value });
+    const save = async (apply) => { try { const r = await post("/api/dualwan-builds", { ...collect(), apply }); dualWanEdit = false; go("dualwan", apply ? String(r.id) : ""); } catch (e) { say(e.message); } };
+    $("dwSave").addEventListener("click", () => save(false));
+    $("dwApply").addEventListener("click", () => save(true));
+  };
+  draw();
+}
+
+async function dualWanStatus(build, cands) {
+  const ro = !isTech();
+  $("main").innerHTML = `<p><a href="#dualwan">← Dual-WAN failover</a></p>
+    <div class="row"><h1>${esc(build.name)}</h1> <span class="pill">Experimental</span> <span id="dwPill">${vpnPill(build.status)}</span></div>
+    ${build.last_error ? `<div class="card"><p class="status err">${esc(build.last_error)}</p></div>` : ""}
+    <div class="card"><h2>Failover</h2>
+      <div class="kv"><span>Router</span><span>${esc(build.device || "")}</span></div>
+      <div class="kv"><span>Currently using</span><span>${dwActive(build)}</span></div>
+      <div class="grid2"><div>
+        <div class="kv"><span>Primary WAN</span><span class="mono">${esc(build.pri_iface || "")}</span></div>
+        <div class="kv"><span>Gateway</span><span class="mono">${esc(build.pri_gateway || "")}</span></div>
+        <div class="kv"><span>Monitor</span><span class="mono">${esc(build.pri_monitor || "")}</span></div>
+      </div><div>
+        <div class="kv"><span>Secondary WAN</span><span class="mono">${esc(build.sec_iface || "")}</span></div>
+        <div class="kv"><span>Gateway</span><span class="mono">${esc(build.sec_gateway || "")}</span></div>
+        <div class="kv"><span>Monitor</span><span class="mono">${esc(build.sec_monitor || "")}</span></div>
+      </div></div>
+      ${ro ? "" : `<div class="actions"><button class="btn primary" type="button" id="dwEditBtn">Edit settings</button><button class="btn" type="button" id="dwReapply">Re-apply</button>
+        ${build.status !== "disabled" ? `<button class="btn" type="button" id="dwDisable">Disable</button>` : ""}<button class="btn danger" type="button" id="dwDelete">Delete</button>
+        <span class="status" id="dwSay"></span></div>`}</div>`;
+  const say = (m, ok) => { const s = $("dwSay"); if (s) { s.textContent = m; s.className = `status ${ok ? "ok" : "err"}`; } };
+  $("dwEditBtn")?.addEventListener("click", () => { dualWanEdit = true; dualWanForm(false, build, cands, []); });
+  $("dwReapply")?.addEventListener("click", async () => { try { await post(`/api/dualwan-builds/${build.id}/apply`); say("Applying to the router…", true); } catch (e) { say(e.message); } });
+  $("dwDisable")?.addEventListener("click", async () => { try { await post(`/api/dualwan-builds/${build.id}/disable`); say("Removing from the router…", true); } catch (e) { say(e.message); } });
+  $("dwDelete")?.addEventListener("click", async (e) => {
+    if (e.target.dataset.confirm !== "1") { e.target.dataset.confirm = "1"; e.target.textContent = "Click again to delete"; return; }
+    try { await post(`/api/dualwan-builds/${build.id}/delete`); go("dualwan"); } catch (err) { say(err.message); }
+  });
+  clearTimeout(window._dwStatusT);
+  if (["active", "applying", "failed"].includes(build.status)) window._dwStatusT = setTimeout(async () => {
+    if (location.hash === `#dualwan/${build.id}`) { try { const r = await api(`/api/dualwan-builds/${build.id}`); if (!dualWanEdit) dualWanStatus(r.build, r.candidates); } catch (e) { /* keep showing */ } }
   }, 5000);
 }
 
@@ -8041,7 +8159,7 @@ function renderNav() {
 }
 function navActive() {
   const [h, arg] = location.hash.slice(1).split("/");
-  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore") ? "wizards" : h || "dashboard";
+  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan") ? "wizards" : h || "dashboard";
   const a = h === "routers" ? arg || "" : "";
   document.querySelectorAll("#navItems [data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === v && (v !== "routers" || (b.dataset.arg || "") === a)));
   document.querySelectorAll("#navItems .nav-group").forEach((g) => {   // the open page's group stays open
@@ -8176,7 +8294,7 @@ async function refreshNavCounts() {
   } catch (e) { return; }
   renderNav();
 }
-const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
+const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
 async function go(v, arg) {
   view = v;
   rView.hold = false;
@@ -8277,7 +8395,7 @@ async function init() {
   });
   const route = () => {
     const [h, arg] = location.hash.slice(1).split("/");
-    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
+    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
   };
   window.addEventListener("hashchange", route);   // links, typed URLs and Back (go() uses replaceState, which doesn't fire this)
   route();
