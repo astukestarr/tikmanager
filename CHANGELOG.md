@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.12.3 - 2026-12-01
+
+- **Uptime bar: choose the source, so you're not shown outages that aren't real.** Every router's **Uptime** bar now has
+  a **TikManager / Latency** toggle. **TikManager** (the existing view) is whether TikManager could reach the router over
+  its management tunnel; **Latency** is whether the router itself was reaching its ping target - its internet - from the
+  latency/loss it reports, so a slow or busy management poll no longer reads as the router going down. Pick whichever you
+  trust; your choice is remembered. (A router with no internet ping target, like an L2 switch, has no Latency data and
+  says so.) Also fixed the TikManager view counting a router as down before its first recorded online/offline event (a
+  freshly-adopted router, or one whose old events had aged out) - it's treated as up now unless an outage was recorded.
+
 ## 4.12.2 - 2026-12-01
 
 - **Client roles are easier to find, and the update tour explains them.** The **Client roles** card now sits at the

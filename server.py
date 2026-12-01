@@ -682,19 +682,27 @@ class Handler(BaseHTTPRequestHandler):
 
     UPTIME_RANGES = {"1d": 86400, "3d": 3 * 86400, "7d": 7 * 86400, "14d": 14 * 86400, "1M": 30 * 86400}
 
-    def uptime_report(self, d, rng):
-        """Uptime over the window from the router's online/offline events (kept 180 days): overall % and ~40 status blocks."""
+    def uptime_report(self, d, rng, source="tikmanager"):
+        """Uptime over the window, as ~40 status blocks + an overall %. Two sources:
+        - 'tikmanager' (default): from the router's online/offline events - whether TikManager could reach it over its tunnel;
+        - 'latency': from the router's own latency/loss to its ping target - whether the router itself is reaching the
+          internet, independent of the management poll (so a slow/busy tunnel poll doesn't read as an outage)."""
         secs = self.UPTIME_RANGES.get(rng, 86400)
         now = time.time()
         start = now - secs
+        if source == "latency":
+            return self._uptime_latency(d, rng, secs, start, now)
         evs = db.q("SELECT kind, ts FROM events WHERE device_id=? AND kind IN ('online','offline') ORDER BY ts", (d["id"],))
         state_up = None
         for e in evs:   # the state as it was at the window's start = the last transition before it
             if e["ts"] <= start:
                 state_up = e["kind"] == "online"
         if state_up is None:
+            # No online/offline event before the window. If the first event inside it is 'online' with no preceding
+            # 'offline', the router wasn't observed to go down (newly adopted, or old events aged out) - so assume it was
+            # UP at the window's start, not down. A real outage would have logged an 'offline' event first.
             first_in = next((e for e in evs if e["ts"] > start), None)
-            state_up = (first_in["kind"] == "offline") if first_in else bool(d["online"])
+            state_up = True if first_in else bool(d["online"])
         points = [(start, state_up)] + [(e["ts"], e["kind"] == "online") for e in evs if e["ts"] > start] + [(now, None)]
         n = 40
         bw = secs / n
@@ -714,7 +722,32 @@ class Handler(BaseHTTPRequestHandler):
                 a = seg_end
         blocks = [{"t": int(start + i * bw), "down_pct": round(100 * down[i] / bw, 1) if bw else 0,
                    "state": "down" if down[i] > 0.5 * bw else "partial" if down[i] > 1 else "up"} for i in range(n)]
-        return {"range": rng, "pct": round(100 * (secs - total_down) / secs, 3) if secs else 100.0, "blocks": blocks}
+        return {"range": rng, "source": "tikmanager", "pct": round(100 * (secs - total_down) / secs, 3) if secs else 100.0, "blocks": blocks}
+
+    def _uptime_latency(self, d, rng, secs, start, now):
+        """Uptime from the router's latency/loss to its ping target: a slice is 'up' if the router reached the target,
+        'down' if it measured but couldn't (100% loss / no reply), 'nodata' if nothing was measured. Raw metrics within a
+        week, hourly averages beyond. A router with no internet ping target (an L2 switch) has no data here."""
+        n = 40
+        bw = secs / n
+        tbl, iface = ("metrics", "") if secs <= 7 * 86400 else ("metrics_hourly", " AND iface=''")
+        rows = db.q(f"SELECT ts, latency, loss FROM {tbl} WHERE device_id=? AND ts>=?{iface} ORDER BY ts", (d["id"], start))
+        good = [0] * n   # reached the target at least once in the slice
+        bad = [0] * n    # measured, but didn't reach it (100% loss / no reply)
+        for r in rows:
+            bi = min(n - 1, max(0, int((r["ts"] - start) / bw)))
+            reached = r["latency"] is not None and (r["loss"] is None or r["loss"] < 100)
+            (good if reached else bad)[bi] += 1
+        blocks = []
+        for i in range(n):
+            tot = good[i] + bad[i]
+            dp = (100 * bad[i] / tot) if tot else 0
+            blocks.append({"t": int(start + i * bw), "down_pct": round(dp, 1),
+                           "state": "nodata" if not tot else "up" if dp < 0.5 else "down" if dp > 99.5 else "partial"})
+        total = sum(good) + sum(bad)
+        return {"range": rng, "source": "latency", "pct": round(100 * sum(good) / total, 3) if total else None,
+                "blocks": blocks, "no_data": total == 0,
+                "target": d.get("ping_target") or getattr(settings, "ping_target", "") or "1.1.1.1"}
 
     def vpn_candidates(self, org_id, vpn_id):
         rows = db.q("""SELECT d.id, d.name, d.online, d.wan_ip, d.model, d.networks, d.thumb_slug, v.name AS other_vpn FROM devices d
@@ -1587,10 +1620,10 @@ class Handler(BaseHTTPRequestHandler):
             bundle = diagbundle.build(db, device_id=did or None, version=__version__)
             headers = (("Content-Disposition", f'attachment; filename="tikmanager-diagnostics-{time.strftime("%Y%m%d")}.json"'),) if q.get("download") else ()
             return self.json(bundle, headers=headers)
-        if m := re.fullmatch(r"/api/devices/(\d+)/uptime", path):   # uptime history bar from online/offline events
+        if m := re.fullmatch(r"/api/devices/(\d+)/uptime", path):   # uptime history bar (TikManager reachability, or the router's latency target)
             s = self.require()
             d = self.device_for(s, m.group(1))
-            return self.json(self.uptime_report(d, q.get("range") or "1M"))
+            return self.json(self.uptime_report(d, q.get("range") or "1M", q.get("source") or "tikmanager"))
         # --- ConnectWise billing reconciliation (technicians) ---
         if path == "/api/billing/types":   # configuration types + the one chosen as "a managed MikroTik"
             self.require(tech=True)
