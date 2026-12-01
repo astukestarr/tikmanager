@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.13.3 - 2026-12-01
+
+- **Uptime (TikManager source): a management-tunnel blip no longer counts as the router going down.** The bar was still
+  showing amber "partial" blocks for brief unreachable moments (often just a slow management poll) even though the router
+  never restarted. It now counts a gap as real downtime only if the router **actually rebooted** across it (its system
+  uptime reset - a `rebooted` event). If the router stayed up the whole time, the blip was only the management tunnel
+  being momentarily unreachable, not an outage, so it's not shown. A router that never went down now reads a solid green
+  bar. (Latency Target still answers "was the router reaching the internet" on its own.)
+
 ## 4.13.2 - 2026-12-01
 
 - **Uptime (TikManager source): a healthy router reads solid green, no stray "no-data".** 4.13.1 decided "up" only from

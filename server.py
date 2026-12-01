@@ -710,15 +710,21 @@ class Handler(BaseHTTPRequestHandler):
         n = 40
         bw = secs / n
         down = [0.0] * n
-        # Ignore down episodes shorter than this - a slow/busy management poll that cleared on the next poll is a hiccup,
-        # not an outage. Matches the poller's flap damping (OFFLINE_AFTER), and retroactively cleans flaps that were logged
-        # before that shipped, so the bar and % stop counting transient tunnel-poll misses as real downtime.
+        # A down episode counts as a real outage only when BOTH hold: it lasted at least MIN_OUTAGE (a single slow/busy
+        # management poll that cleared next poll is a hiccup, not an outage), AND the router actually restarted across it -
+        # a 'rebooted' event, i.e. its system uptime reset. If the router stayed up the whole time (uptime kept climbing),
+        # the "offline" was only the management tunnel being briefly unreachable, not the router going down, so it isn't
+        # counted. (The Latency Target source answers "was the router reaching the internet" independently.)
         MIN_OUTAGE = 180
+        reboots = [r["ts"] for r in db.q("SELECT ts FROM events WHERE device_id=? AND kind='rebooted' AND ts>=? AND ts<=?",
+                                         (d["id"], start - 1800, now))]
         for i in range(len(points) - 1):
             t0, up = points[i]
             t1 = points[i + 1][0]
             if up or (t1 - t0) < MIN_OUTAGE:
                 continue
+            if not any(t0 - 120 <= rt <= t1 + 600 for rt in reboots):
+                continue   # the router never restarted across this gap - it stayed up; a management blip, not an outage
             a = t0
             while a < t1:
                 bi = min(n - 1, int((a - start) / bw))
