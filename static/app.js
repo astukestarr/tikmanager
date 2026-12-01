@@ -248,7 +248,8 @@ const TILE_ICONS = {
   bad: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.3v6M12 16.4h.01"/></svg>',
   neutral: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h3.5l2.4 7 4-14 2.4 7H21"/></svg>',
 };
-const tIcon = (cls) => `<span class="tic">${TILE_ICONS[/\bgood\b/.test(cls) ? "good" : /\bwarn\b/.test(cls) ? "warn" : /\bbad\b/.test(cls) ? "bad" : "neutral"]}</span>`;
+const tileIconKey = (cls) => /\bgood\b/.test(cls) ? "good" : /\bwarn\b/.test(cls) ? "warn" : /\bbad\b/.test(cls) ? "bad" : "neutral";
+const tIcon = (cls) => `<span class="tic">${TILE_ICONS[tileIconKey(cls)]}</span>`;
 const dTile = (v, l, cls = "", sub = "", act = "") => `<button type="button" class="tile tile-btn ${cls}" data-tact="${esc(act)}" title="${act.startsWith("@") ? "Show the list" : "Open"}">
   ${tIcon(cls)}<span class="tcol"><div class="v">${v}</div><div class="l">${l}</div>${sub ? `<div class="small muted">${sub}</div>` : ""}</span></button>`;
 // A small icon chip for a card header, chosen from the title (dashboard cards). Pass icon=false to a dCard to omit it.
@@ -261,18 +262,53 @@ const CARD_ICONS = {
   globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>',
   list: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>',
 };
-const cardIcon = (title) => { const t = String(title).toLowerCase();
-  const k = /down|fail|problem|drop|flap|loss|stuck/.test(t) ? "alert"
-    : /latency|cpu|memor|busiest|health|quality|traffic/.test(t) ? "activity"
+const cardIconKey = (title) => { const t = String(title).toLowerCase();
+  return /down|fail|problem|drop|flap|loss|stuck|offline|compromis|missed/.test(t) ? "alert"
+    : /latenc|cpu|memor|busiest|health|quality|traffic|signal|speed|bandwidth|throughput|uptime/.test(t) ? "activity"
     : /backup/.test(t) ? "save"
-    : /cve|security|block|threat|attack|getting in|unauthor/.test(t) ? "shield"
-    : /upgrade|firmware|routeros|behind|scheduled|apply/.test(t) ? "download"
-    : /discontinued|model|hardware|lifecycle/.test(t) ? "layers"
-    : /country|region|geo/.test(t) ? "globe"
-    : "list";
+    : /cve|secur|block|threat|attack|getting in|unauthor|firewall|vuln|login/.test(t) ? "shield"
+    : /upgrade|firmware|routeros|behind|schedul|apply|version/.test(t) ? "download"
+    : /discontinued|model|hardware|lifecycle|device|port|interface/.test(t) ? "layers"
+    : /countr|region|geo|site|map|location/.test(t) ? "globe"
+    : "list"; };
+const cardIcon = (title) => { const k = cardIconKey(title);
   return `<span class="card-ic">${CARD_ICONS[k]}</span>`;
 };
 const dCard = (title, body, more = "", id = "", icon) => `<div class="card"${id ? ` id="${id}"` : ""}><div class="row card-head">${icon === false ? "" : (icon && CARD_ICONS[icon] ? `<span class="card-ic">${CARD_ICONS[icon]}</span>` : cardIcon(title))}<h2>${title}</h2><span class="spacer"></span>${more}</div>${body}</div>`;
+
+// Consistency sweep: after any render, give metric tiles an icon chip and card headers a title icon, so the whole app
+// matches the dashboard without editing every render site. Idempotent (marks what it touches); skips opted-out nodes.
+function decorateTiles(root) {
+  (root || document).querySelectorAll(".tiles > .tile:not([data-ticed]):not(.h-tile):not(.no-ic)").forEach((t) => {
+    t.setAttribute("data-ticed", "1");
+    if (t.querySelector(":scope > .tic") || t.querySelector(":scope > .tcol")) return;   // already in icon-chip form (dTile/backups)
+    const chip = document.createElement("span"); chip.className = "tic"; chip.innerHTML = TILE_ICONS[tileIconKey(t.className)];
+    const col = document.createElement("span"); col.className = "tcol";
+    while (t.firstChild) col.appendChild(t.firstChild);
+    t.append(chip, col);
+  });
+}
+function decorateCards(root) {
+  (root || document).querySelectorAll(".card:not([data-cardic]):not(.no-ic)").forEach((c) => {
+    c.setAttribute("data-cardic", "1");
+    if (c.querySelector(":scope > .card-head")) return;   // dCard already added the icon
+    const first = c.firstElementChild;
+    let head = null, h2 = null;
+    if (first && first.tagName === "H2") { h2 = first; }
+    else if (first && first.classList.contains("row")) { h2 = first.querySelector(":scope > h2"); if (h2) head = first; }
+    if (!h2 || !h2.textContent.trim()) return;
+    const chip = document.createElement("span"); chip.className = "card-ic"; chip.innerHTML = CARD_ICONS[cardIconKey(h2.textContent)];
+    if (head) { head.classList.add("card-head"); head.insertBefore(chip, h2); }
+    else { const row = document.createElement("div"); row.className = "row card-head"; c.insertBefore(row, h2); row.append(chip, h2); }
+  });
+}
+let _decT;
+function decorateSweep() { const m = $("main"); if (!m) return; decorateTiles(m); decorateCards(m); }
+function startDecorateObserver() {
+  const m = $("main"); if (!m || startDecorateObserver.on) return; startDecorateObserver.on = true;
+  new MutationObserver(() => { clearTimeout(_decT); _decT = setTimeout(decorateSweep, 30); }).observe(m, { childList: true, subtree: true });
+  decorateSweep();
+}
 const dTable = (rows, cols, empty) => rows.length ? `<div class="table-wrap"><table><thead><tr>${cols.map(([, h]) => `<th>${h}</th>`).join("")}</tr></thead><tbody>
   ${rows.map((r) => `<tr${r.id ? ` class="click" data-dev="${r.id}"` : ""}>${cols.map(([k, , f]) => `<td class="small">${f ? f(r[k], r) : esc(String(r[k] ?? ""))}</td>`).join("")}</tr>`).join("")}
   </tbody></table></div>` : `<p class="small muted">${empty}</p>`;
@@ -8481,6 +8517,7 @@ async function init() {
     if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
   };
   window.addEventListener("hashchange", route);   // links, typed URLs and Back (go() uses replaceState, which doesn't fire this)
+  startDecorateObserver();   // icon-chip metric tiles + card-header icons, app-wide, after every render
   route();
 }
 init().catch(() => {});

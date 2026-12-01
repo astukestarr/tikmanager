@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.19.0-beta.3 - 2026-12-01
+
+- **Visual refresh: consistency sweep.** The icon chips and card-header icons now apply across the whole app, not just the
+  dashboard: after every render, metric tiles get a status icon chip and card headers get a title icon, picked the same
+  way. So the Upgrades, Security, Health, Diagnostics, Tunnels and router pages match the dashboard. (The custom health
+  "category" tiles keep their own look; a card or tile can opt out with a `no-ic` class.)
+
 ## 4.19.0-beta.2 - 2026-12-01
 
 - **Visual refresh: card-header icons.** Dashboard cards now show a small accent-tinted icon next to their title, chosen
