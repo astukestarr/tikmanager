@@ -725,32 +725,35 @@ class Handler(BaseHTTPRequestHandler):
                 seg_end = min(t1, start + (bi + 1) * bw)
                 down[bi] += seg_end - a
                 a = seg_end
-        # Poll coverage: a slice we actually polled in is positive evidence the tunnel was up then (we reached the router),
-        # so a gap we can't tie to a recorded sustained outage reads 'nodata', not an invented down. Raw samples within a
-        # week, hourly averages beyond - the same store the latency source uses, but here only presence matters.
+        # Poll samples (raw metrics within a week, hourly averages beyond) corroborate "up" - but only presence matters,
+        # and the hourly rollup has gaps (e.g. after a TikManager restart), so they can't be the ONLY up-signal.
         tbl, iface = ("metrics", "") if secs <= 7 * 86400 else ("metrics_hourly", " AND iface=''")
         seen = [0] * n
         for r in db.q(f"SELECT ts FROM {tbl} WHERE device_id=? AND ts>=?{iface}", (d["id"], start)):
             seen[min(n - 1, max(0, int((r["ts"] - start) / bw)))] += 1
+        # When did we first know this router? Before that a slice is genuinely 'nodata'. After it, the online/offline
+        # timeline (now flap-damped, so trustworthy) tells up from down even with no stored sample - so a continuously
+        # online router reads solid green, instead of a patchy 'nodata' wherever the hourly rollup has a gap.
+        earliest = max(float(d.get("adopted_at") or 0), float(d.get("first_seen") or 0)) or (evs[0]["ts"] if evs else 0)
         blocks, up_n, down_n = [], 0, 0
         for i in range(n):
             dp = down[i]
-            # Poll samples are the hardest evidence and win: if we reached the router in this slice it was up, whatever a
-            # stale/uncorroborated offline event implies (reaching it is proof it was up). Events only fill in 'down' where
-            # we have NO samples - a real outage we couldn't poll through. Neither -> 'nodata', never an invented outage.
-            # down_pct follows the decided state, so a block's tooltip never contradicts its colour.
-            if seen[i]:
-                # Reached it this slice -> up. 'partial' only for a genuine brief down inside the slice; if events claim it
-                # was mostly down yet we still polled it, trust the poll (that's the stale/false-offline case) and call it up.
+            # Priority: pre-adoption -> nodata; a poll sample proves up (overrides a stale/false offline event); otherwise
+            # the flap-damped timeline decides (down only across a recorded sustained outage we couldn't poll through, else
+            # up). 'partial' = a brief recorded down inside an otherwise-up slice. down_pct follows the state, so a block's
+            # tooltip never contradicts its colour.
+            if earliest and (start + (i + 1) * bw) <= earliest:
+                st, dpct = "nodata", 0.0
+            elif seen[i]:
                 if 1 < dp <= 0.5 * bw:
                     st, dpct = "partial", round(100 * dp / bw, 1)
                 else:
                     st, dpct = "up", 0.0
                 up_n += 1
             elif dp > 1:
-                st, dpct, down_n = "down", (round(100 * dp / bw, 1) if bw else 0), down_n + 1
+                st, dpct, down_n = "down", round(100 * dp / bw, 1), down_n + 1
             else:
-                st, dpct = "nodata", 0.0
+                st, dpct, up_n = "up", 0.0, up_n + 1
             blocks.append({"t": int(start + i * bw), "down_pct": dpct, "state": st})
         return {"range": rng, "source": "tikmanager", "blocks": blocks,
                 "pct": round(100 * up_n / (up_n + down_n), 3) if (up_n + down_n) else None}

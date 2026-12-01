@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.13.2 - 2026-12-01
+
+- **Uptime (TikManager source): a healthy router reads solid green, no stray "no-data".** 4.13.1 decided "up" only from
+  stored poll samples, but the hourly rollup has gaps (e.g. right after a TikManager restart/upgrade), so a router that
+  never went down could show grey "no-data" blocks. It now also trusts the flap-damped online/offline timeline: a slice
+  where the router was online with no recorded outage is **up**, sample or not. Grey "no-data" is reserved for time
+  **before the router was adopted**. A continuously-online router now shows a full green bar.
+
 ## 4.13.1 - 2026-12-01
 
 - **Uptime (TikManager source) is now evidence-based - no more invented outages.** The TikManager view used to infer the
