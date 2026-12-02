@@ -3,6 +3,12 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.33 - 2026-12-02
+
+- **My dashboard: widgets can be a single row tall.** The height control's smallest step was 2 rows, so a one-row
+  widget like the **counts tile** always reserved too much space in edit mode. You can now set a widget's height to
+  **1** (the ↕ button cycles 1 · 2 · 3 · 4 · 6), so the counts row can be exactly its own size.
+
 ## 4.20.0-beta.32 - 2026-12-02
 
 - **My dashboard: no more empty gaps in the display.** Widgets now **size to their content** when you're just viewing

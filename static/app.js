@@ -480,7 +480,7 @@ const WIDGETS = [
 ];
 const canUseWidget = (w) => !w.tech || isTech();
 // My dashboard = a free-placement grid: each widget has a position (x column, y row) and a size (w columns, h rows).
-const W_COLS = 12, W_ROWH = 118, W_GAP = 16, W_WSTEPS = [6, 12, 4, 3], W_HSTEPS = [2, 3, 4, 6];
+const W_COLS = 12, W_ROWH = 118, W_GAP = 16, W_WSTEPS = [6, 12, 4, 3], W_HSTEPS = [1, 2, 3, 4, 6];
 const mineDefaultLayout = () => [{ id: "fleet-kpis", x: 0, y: 0, w: 12, h: 1 }, { id: "links-down", x: 0, y: 1, w: 6, h: 3 },
   { id: "fleet-health", x: 6, y: 1, w: 6, h: 3 }, { id: "offline", x: 0, y: 4, w: 6, h: 3 }, { id: "events", x: 6, y: 4, w: 6, h: 3 }];
 const wHit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;   // do two footprints overlap?
