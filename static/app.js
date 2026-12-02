@@ -8798,10 +8798,11 @@ async function gatewaysPage() {
         <td class="nowrap">${x.can_edit ? `<button class="btn small" type="button" data-gwapprove="${g.id}" ${g.registered ? "" : "disabled"} title="${g.registered ? "" : "The gateway must register first"}">Approve</button> <button class="btn small" type="button" data-gwdel="${g.id}">Remove</button>` : ""}</td></tr>`).join("")}
       </tbody></table></div></div>` : ""}
     <div class="card"><h2>Gateways <span class="small muted">(${live.length})</span></h2>
-      ${live.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Client</th><th>Site</th><th>Overlay</th><th>Status</th><th>Last seen</th></tr></thead><tbody>
+      ${live.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Client</th><th>Site</th><th>Overlay</th><th>Status</th><th>Last seen</th><th>Agent</th></tr></thead><tbody>
       ${live.map((g) => `<tr class="click" data-gw="${g.id}"><td>${esc(g.name)}</td><td>${g.org ? esc(g.org) : `<span class="muted">—</span>`}</td>
         <td class="small">${esc(g.site || "")}</td><td class="mono small">${esc(g.overlay_net || "")}</td>
-        <td>${online(g) ? `<span class="dot on"></span>online` : `<span class="dot off"></span>offline`}</td><td class="small">${g.last_seen ? ago(g.last_seen) : "never"}</td></tr>`).join("")}
+        <td>${online(g) ? `<span class="dot on"></span>online` : `<span class="dot off"></span>offline`}</td><td class="small">${g.last_seen ? ago(g.last_seen) : "never"}</td>
+        <td class="small">${g.agent_version ? `${esc(g.agent_version)}${g.agent_latest && g.agent_latest !== g.agent_version ? ` <span class="pill warn" title="Updates itself to ${esc(g.agent_latest)} on its next check-in">→ ${esc(g.agent_latest)}</span>` : ""}` : `<span class="muted">—</span>`}</td></tr>`).join("")}
       </tbody></table></div>` : `<p class="muted">No gateways yet.${x.can_edit ? " Click <b>Build a gateway</b> to set one up at a client site." : ""}</p>`}</div>`;
   $("gwNew")?.addEventListener("click", () => gwBuildDialog(x.orgs));
   $("gwMaster")?.addEventListener("click", () => go("gwmaster"));

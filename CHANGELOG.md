@@ -3,6 +3,11 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.42 - 2026-12-02
+
+- **Ubuntu Gateways list: an Agent column.** The gateways table now shows each gateway's running agent version, with a
+  `→ x.y.z` badge when a newer agent is rolling out to it — so you can track the self-update across the fleet at a glance.
+
 ## 4.20.0-beta.41 - 2026-12-02
 
 - **Ubuntu Gateway: the agent updates itself, and reports its firewall state.** Each gateway's agent now checks its
