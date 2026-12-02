@@ -525,6 +525,12 @@ function mineRender() {
       : `<div class="card w-empty"><p class="muted">No widgets yet.${mineEdit ? ` Use <b>+ Add widget</b> above.` : ` Click <b>Edit layout</b> to add some.`}</p></div>`);
   const grid = $("dashBody").querySelector(".w-grid");   // CSP-safe positioning: set each widget's grid cell via CSSOM, not an inline style attribute
   if (grid) layout.forEach((it) => { const el = grid.querySelector(`.w-item[data-id="${it.id}"]`); if (el) { el.style.gridColumn = `${it.x + 1} / span ${it.w}`; el.style.gridRow = `${it.y + 1} / span ${it.h}`; } });
+  if (grid && mineEdit && layout.length) {   // a faint 12-column grid behind the widgets, so the cells and each widget's footprint are visible while editing
+    const rows = Math.max(1, ...layout.map((it) => it.y + it.h));
+    const bg = document.createElement("div"); bg.className = "w-grid-bg"; bg.setAttribute("aria-hidden", "true");
+    bg.innerHTML = '<span class="w-cell"></span>'.repeat(rows * W_COLS);
+    grid.prepend(bg);
+  }
   mineBind();
   bindRows(); bindTiles(); setBars($("main"));
 }
@@ -543,7 +549,8 @@ function mineCell(it) {
 function mineToolbar() {
   return `<div class="row mine-bar">${mineEdit
     ? `<button class="btn primary" type="button" id="mineAddBtn">+ Add widget</button>
-       <button class="btn" type="button" id="mineDoneBtn">Done</button>
+       <button class="btn" type="button" id="mineDoneBtn">Save</button>
+       <button class="btn ghost" type="button" id="mineCancelBtn">Cancel</button>
        <span class="small muted">Drag a widget anywhere · change its width / height or remove it with the controls on each one.</span>`
     : `<span class="small muted">Your widgets — arrange this dashboard however you like.</span><span class="spacer"></span>
        <button class="btn" type="button" id="mineEditBtn">Edit layout</button>`}</div>`;
@@ -551,6 +558,11 @@ function mineToolbar() {
 function mineBind() {
   $("mineEditBtn")?.addEventListener("click", () => { mineEdit = true; mineWork = mineLayout().map((x) => ({ ...x })); dashMine(); });
   $("mineDoneBtn")?.addEventListener("click", async () => { await mineSave(mineWork); mineEdit = false; mineWork = null; mineRender(); });
+  $("mineCancelBtn")?.addEventListener("click", () => {   // discard the edits (mineWork is a working copy; nothing was saved)
+    const changed = JSON.stringify(mineWork) !== JSON.stringify(mineLayout());
+    if (changed && !confirm("Discard your layout changes?")) return;
+    mineEdit = false; mineWork = null; mineRender();
+  });
   $("mineAddBtn")?.addEventListener("click", mineOpenPalette);
   if (!mineEdit) return;
   const grid = $("dashBody").querySelector(".w-grid"); if (!grid) return;
