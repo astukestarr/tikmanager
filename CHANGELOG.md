@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.43 - 2026-12-02
+
+- **Gateways run on any popular Linux distribution** (renamed from "Ubuntu Gateways"). The installer now detects the
+  box's package manager — **apt** (Debian/Ubuntu), **dnf**/**yum** (Fedora/RHEL/Rocky/Alma), **zypper** (openSUSE) or
+  **pacman** (Arch) — and installs WireGuard, nftables and the agent accordingly; it needs systemd (which the popular
+  server distros all use). Automatic updates use each distro's own mechanism — **unattended-upgrades** on apt systems,
+  **dnf-automatic** on dnf systems; on other distros the gateway still runs and the Settings section says updates aren't
+  managed there. The firewall now loads at boot via its own small systemd service instead of Debian's
+  `/etc/nftables.conf`, so it's distro-independent. The section is renamed **Devices → Gateways** throughout.
+
 ## 4.20.0-beta.42 - 2026-12-02
 
 - **Ubuntu Gateways list: an Agent column.** The gateways table now shows each gateway's running agent version, with a

@@ -14,6 +14,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
 import ssl
 import subprocess
@@ -83,6 +84,8 @@ def os_info():
     info["kernel"] = run("uname", "-r").stdout.strip()
     info["hostname"] = socket.gethostname()
     info["cores"] = os.cpu_count() or 1
+    info["pkg"] = pkg_mgr()                                      # which package manager this distro uses
+    info["updates_managed"] = info["pkg"] in ("apt-get", "dnf")  # whether TikManager can drive automatic updates here
     try:
         with open("/proc/uptime", encoding="utf-8") as f:
             up = int(float(f.read().split()[0]))
@@ -190,15 +193,36 @@ def overlay_conf(o):
     return "".join(out)
 
 
-# --- automatic updates (unattended-upgrades), driven by the policy TikManager pushes ------------------------------
+# --- automatic updates, driven by the policy TikManager pushes ----------------------------------------------------
+# Distro-aware: apt (Debian/Ubuntu) uses unattended-upgrades; dnf (Fedora/RHEL/Rocky/Alma) uses dnf-automatic. Other
+# package managers get the gateway + firewall + tunnels, but automatic updates are left to the admin (skipped + logged).
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-TIMER_DROPIN = "/etc/systemd/system/apt-daily-upgrade.timer.d/tikmanager.conf"
 
 
-def apply_updates(u):
-    """Configure unattended-upgrades from the pushed policy. Idempotent (only writes/reloads on change)."""
-    if not isinstance(u, dict):
-        return
+def pkg_mgr():
+    for m in ("apt-get", "dnf", "yum", "zypper", "pacman"):
+        if shutil.which(m):
+            return m
+    return ""
+
+
+def _oncal(u):
+    wd = u.get("weekday")
+    day = (WEEKDAYS[wd] + " ") if isinstance(wd, int) and 0 <= wd <= 6 else ""
+    return "%s*-*-* %02d:00" % (day, int(u.get("hour", 3)))
+
+
+def _timer_schedule(timer, oncal):
+    """Point a systemd timer at our schedule via a drop-in, without touching the unit itself."""
+    d = "/etc/systemd/system/%s.d" % timer
+    os.makedirs(d, exist_ok=True)
+    if write_conf("%s/tikmanager.conf" % d, "[Timer]\nOnCalendar=\nOnCalendar=%s\nRandomizedDelaySec=0\nPersistent=true\n" % oncal):
+        run("systemctl", "daemon-reload")
+    run("systemctl", "enable", "--now", timer)
+    run("systemctl", "restart", timer)
+
+
+def _apply_updates_apt(u):
     if not u.get("enabled"):
         write_conf("/etc/apt/apt.conf.d/20auto-upgrades",
                    'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "0";\n')
@@ -214,14 +238,33 @@ def apply_updates(u):
     write_conf("/etc/apt/apt.conf.d/52tikmanager-unattended", conf)
     write_conf("/etc/apt/apt.conf.d/20auto-upgrades",
                'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n')
-    wd = u.get("weekday")
-    day = (WEEKDAYS[wd] + " ") if isinstance(wd, int) and 0 <= wd <= 6 else ""
-    oncal = "%s*-*-* %02d:00" % (day, int(u.get("hour", 3)))
-    os.makedirs("/etc/systemd/system/apt-daily-upgrade.timer.d", exist_ok=True)
-    if write_conf(TIMER_DROPIN, "[Timer]\nOnCalendar=\nOnCalendar=%s\nRandomizedDelaySec=0\nPersistent=true\n" % oncal):
-        run("systemctl", "daemon-reload")
-        run("systemctl", "enable", "--now", "apt-daily-upgrade.timer")
-        run("systemctl", "restart", "apt-daily-upgrade.timer")
+    _timer_schedule("apt-daily-upgrade.timer", _oncal(u))
+
+
+def _apply_updates_dnf(u):
+    if not u.get("enabled"):
+        run("systemctl", "disable", "--now", "dnf-automatic.timer")
+        return
+    # dnf-automatic applies at the timer time; reboot is "when-needed" (right after) rather than a separate hour
+    conf = ("[commands]\nupgrade_type = %s\nrandom_sleep = 0\ndownload_updates = yes\napply_updates = yes\nreboot = %s\n\n"
+            "[emitters]\nemit_via = stdio\n\n[base]\ndebuglevel = 1\n"
+            % ("default" if u.get("mode") == "all" else "security", "when-needed" if u.get("auto_reboot") else "never"))
+    write_conf("/etc/dnf/automatic.conf", conf)
+    _timer_schedule("dnf-automatic.timer", _oncal(u))
+
+
+def apply_updates(u):
+    """Configure automatic updates from the pushed policy, using this distro's mechanism. Idempotent."""
+    if not isinstance(u, dict):
+        return
+    mgr = pkg_mgr()
+    if mgr == "apt-get":
+        _apply_updates_apt(u)
+    elif mgr == "dnf":
+        _apply_updates_dnf(u)
+    elif u.get("enabled"):
+        print("tikmanager-gateway-agent: automatic updates aren't managed on this distro (%s); set them up manually"
+              % (mgr or "unknown"), file=sys.stderr)
 
 
 # --- host firewall (nftables), driven by the policy TikManager pushes --------------------------------------------
@@ -234,13 +277,53 @@ NFT_CONF = "/etc/nftables.conf"
 FW_INCLUDE = 'include "%s"' % FW_FILE
 
 
+def _nft_bin():
+    return shutil.which("nft") or "/usr/sbin/nft"
+
+
 def _ensure_nft():
     if run("nft", "--version").returncode == 0:
         return True
-    run("apt-get", "update", timeout=600)
-    env_install = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "nftables"]
-    run(*env_install, timeout=600)
+    mgr = pkg_mgr()
+    if mgr == "apt-get":
+        run("apt-get", "update", timeout=600)
+        run("env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "nftables", timeout=600)
+    elif mgr == "dnf":
+        run("dnf", "install", "-y", "nftables", timeout=600)
+    elif mgr == "yum":
+        run("yum", "install", "-y", "nftables", timeout=600)
+    elif mgr == "zypper":
+        run("zypper", "--non-interactive", "install", "-y", "nftables", timeout=600)
+    elif mgr == "pacman":
+        run("pacman", "-Sy", "--noconfirm", "--needed", "nftables", timeout=600)
     return run("nft", "--version").returncode == 0
+
+
+FW_SERVICE = "/etc/systemd/system/tikmanager-firewall.service"
+
+
+def _set_fw_service(on):
+    """Load our nftables ruleset on every boot via our own systemd oneshot - distro-independent, so we don't have to know
+    each distro's /etc/nftables.conf path or how its nftables.service is wired."""
+    if on:
+        unit = ("[Unit]\nDescription=TikManager gateway firewall (nftables)\nAfter=network-pre.target\n"
+                "Wants=network-pre.target\n[Service]\nType=oneshot\nRemainAfterExit=yes\n"
+                "ExecStart=%s -f %s\nExecReload=%s -f %s\n[Install]\nWantedBy=multi-user.target\n"
+                % (_nft_bin(), FW_FILE, _nft_bin(), FW_FILE))
+        if write_conf(FW_SERVICE, unit):
+            try:
+                os.chmod(FW_SERVICE, 0o644)   # unit files should be world-readable (avoids a systemd warning)
+            except OSError:
+                pass
+            run("systemctl", "daemon-reload")
+        run("systemctl", "enable", "tikmanager-firewall.service")
+    elif os.path.exists(FW_SERVICE):
+        run("systemctl", "disable", "tikmanager-firewall.service")
+        try:
+            os.remove(FW_SERVICE)
+        except OSError:
+            pass
+        run("systemctl", "daemon-reload")
 
 
 def _set_nft_include(present):
@@ -308,17 +391,18 @@ def apply_firewall(fw, conf):
     """Apply the pushed nftables policy to our own table. Idempotent (only writes/reloads on change)."""
     if not isinstance(fw, dict):
         return
-    if not fw.get("enabled"):   # back out cleanly: drop our table and the include, leave the rest of nftables alone
+    if not fw.get("enabled"):   # back out cleanly: drop our table + boot service, leave the rest of nftables alone
         if run("nft", "list", "table", "inet", "tikmanager").returncode == 0:
             run("nft", "delete", "table", "inet", "tikmanager")
-        _set_nft_include(False)
+        _set_fw_service(False)
+        _set_nft_include(False)   # also remove the legacy /etc/nftables.conf include, if an older agent added one
         return
     if not _ensure_nft():
         return
     write_conf(FW_FILE, firewall_ruleset(fw, conf))
-    _set_nft_include(True)
-    run("nft", "-f", FW_FILE)                       # apply now - replaces only our table, other tables untouched
-    run("systemctl", "enable", "--now", "nftables")   # and load it on every boot
+    run("nft", "-f", FW_FILE)      # apply now - replaces only our table, other tables untouched
+    _set_fw_service(True)          # and load it on every boot (our own systemd unit, distro-independent)
+    _set_nft_include(False)        # migrate off the old /etc/nftables.conf include if a previous agent added it
 
 
 # --- self-update: replace this script in place when TikManager serves a newer agent ------------------------------

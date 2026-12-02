@@ -7158,7 +7158,7 @@ const WIZARDS = [
   { view: "ipsec", title: "IPsec Tunnel", icon: "security",
     desc: "Connect a MikroTik to an any-brand firewall (Fortinet, Cisco, pfSense...) with a policy-based IPsec tunnel." },
   { view: "gwtunnel", title: "Gateway → router", icon: "vpns",
-    desc: "Build a WireGuard tunnel from an Ubuntu Gateway's overlay out to a remote MikroTik — instead of IPsec on the client's firewall." },
+    desc: "Build a WireGuard tunnel from a gateway's overlay out to a remote MikroTik — instead of IPsec on the client's firewall." },
   { view: "mplscore", title: "MPLS Core", icon: "wizards", experimental: true,
     desc: "Build an OSPF + LDP backbone across several routers, so loopbacks are reachable and VPLS can span more than a directly-linked pair." },
   { view: "mpls", title: "MPLS (VPLS)", icon: "wizards", experimental: true,
@@ -8771,7 +8771,7 @@ const NAV_ICONS_EXTRA = {
 };
 const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
 // who sees what: "tech" = technicians, "admin" = technicians or client admins, "techadmin" = administrators
-// --- Ubuntu Gateways (gateways.py): onsite Linux boxes managed over WireGuard -------------------------------------
+// --- Gateways (gateways.py): onsite Linux boxes managed over WireGuard -------------------------------------
 let gwView = { tab: "overview" };
 async function gatewaysPage() {
   let x, m = null;
@@ -8780,10 +8780,10 @@ async function gatewaysPage() {
   const gws = x.gateways || [], pending = gws.filter((g) => g.state !== "adopted"), live = gws.filter((g) => g.state === "adopted");
   const online = (g) => g.last_seen && Date.now() / 1000 - g.last_seen < 600;
   const mos = (m && m.os_info) || {};
-  $("main").innerHTML = `<div class="row"><h1>Ubuntu Gateways</h1><span class="spacer"></span>${x.can_edit ? `<button class="btn primary" type="button" id="gwNew">Build a gateway</button>` : ""}</div>
+  $("main").innerHTML = `<div class="row"><h1>Gateways</h1><span class="spacer"></span>${x.can_edit ? `<button class="btn primary" type="button" id="gwNew">Build a gateway</button>` : ""}</div>
     <p class="muted">Onsite Linux boxes TikManager manages over WireGuard — build the "good" WireGuard tunnels from a gateway to remote routers and Windows clients, instead of attaching IPsec to a client's firewall.</p>
     ${m ? `<div class="card click gw-master" id="gwMaster"><div class="row"><h2>TikManager Master <span class="pill">this server</span></h2><span class="spacer"></span><span class="small muted">${esc(mos.distro || "")}</span></div>
-      <p class="small muted">The Ubuntu server running TikManager — the hub of the management WireGuard network. Always here; onsite gateways connect back to it.</p>
+      <p class="small muted">The server running TikManager — the hub of the management WireGuard network. Always here; onsite gateways connect back to it.</p>
       <div class="gw-master-kv">
         <span>Management network</span><span class="mono">${esc(m.mgmt_net || "")}</span>
         <span>This server</span><span class="mono">${esc(m.server_ip || "")}</span>
@@ -8811,10 +8811,10 @@ async function gatewaysPage() {
   document.querySelectorAll("[data-gwdel]").forEach((b) => b.addEventListener("click", async () => { if (!confirm("Remove this gateway? Its management tunnel is torn down.")) return; try { await post(`/api/gateways/${b.dataset.gwdel}/delete`, {}); gatewaysPage(); } catch (e) { alert(e.message); } }));
 }
 function gwBuildDialog(orgs) {
-  dialog(`<h2>Build an Ubuntu Gateway</h2>
+  dialog(`<h2>Build a gateway</h2>
     <p class="small muted">Create the gateway, then run the installer on the Ubuntu box. It installs WireGuard + the agent, which registers with TikManager; approve it here and TikManager builds the management tunnel.</p>
     <label class="field">Client <select id="gwOrg">${(orgs || []).map((o) => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}</select></label>
-    <label class="field">Name <input id="gwName" value="Ubuntu Gateway" maxlength="100"></label>
+    <label class="field">Name <input id="gwName" value="Gateway" maxlength="100"></label>
     <div class="actions"><button class="btn primary" type="button" id="gwCreate">Create</button><button class="btn" type="button" data-close>Close</button><span class="status" id="gwMsg"></span></div>`);
   $("gwCreate").addEventListener("click", async () => {
     try { const r = await post("/api/gateways", { org_id: $("gwOrg").value, name: $("gwName").value }); gwShowInstall(r.install, r.token); }
@@ -8833,7 +8833,7 @@ let gwmTimer = null, gwmSeries = [], gwmPrev = null;
 const GWM_WINDOW = 300;   // the live bandwidth chart shows the last 5 minutes
 async function gatewayMasterPage() {
   let m;
-  try { m = await api("/api/gateway-master"); } catch (e) { $("main").innerHTML = `<div class="card"><p class="status err">${esc(e.message)}</p><p><a href="#gateways">← Ubuntu Gateways</a></p></div>`; return; }
+  try { m = await api("/api/gateway-master"); } catch (e) { $("main").innerHTML = `<div class="card"><p class="status err">${esc(e.message)}</p><p><a href="#gateways">← Gateways</a></p></div>`; return; }
   const os = m.os_info || {};
   const kv = (k, v) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`;
   const meter = (pct) => pct == null ? "—" : `<span class="mini-meter"><span style="width:${Math.max(2, Math.min(100, pct))}%"></span></span> ${pct}%`;
@@ -8852,7 +8852,7 @@ async function gatewayMasterPage() {
   const curBw = gwmSeries[gwmSeries.length - 1] || { rx: 0, tx: 0 };
   $("main").innerHTML = `<div class="dev-layout">
     <aside class="card dev-side">
-      <a class="small" href="#gateways" id="gwmBack">← Ubuntu Gateways</a>
+      <a class="small" href="#gateways" id="gwmBack">← Gateways</a>
       <h2>TikManager Master</h2>
       <p><span class="dot on"></span>this server${m.version ? ` <span class="small muted">· v${esc(m.version)}</span>` : ""}</p>
       ${kv("Hostname", esc(os.hostname || "—"))}${kv("Role", "Management hub (WireGuard)")}
@@ -8893,13 +8893,13 @@ async function gatewayMasterPage() {
 }
 async function gatewayPage(id) {
   let g;
-  try { g = await api(`/api/gateways/${id}`); } catch (e) { $("main").innerHTML = `<div class="card"><p class="status err">${esc(e.message)}</p><p><a href="#gateways">← Ubuntu Gateways</a></p></div>`; return; }
+  try { g = await api(`/api/gateways/${id}`); } catch (e) { $("main").innerHTML = `<div class="card"><p class="status err">${esc(e.message)}</p><p><a href="#gateways">← Gateways</a></p></div>`; return; }
   const online = g.last_seen && Date.now() / 1000 - g.last_seen < 600, os = g.os_info || {}, tab = gwView.tab;
   const tabs = [["overview", "Overview"], ["tunnels", "Tunnels"], ["clients", "Clients"], ["setup", "Setup guide"], ["settings", "Settings"]];
   const kv = (k, v) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`;
   $("main").innerHTML = `<div class="dev-layout">
     <aside class="card dev-side">
-      <a class="small" href="#gateways" id="gwBack">← Ubuntu Gateways</a>
+      <a class="small" href="#gateways" id="gwBack">← Gateways</a>
       <h2>${esc(g.name)}</h2>
       <p>${online ? `<span class="dot on"></span>online` : `<span class="dot off"></span>offline`} <span class="small muted">${g.last_seen ? `· seen ${ago(g.last_seen)}` : ""}</span></p>
       ${kv("Client", g.org ? esc(g.org) : "—")}${kv("Site", esc(g.site || "—"))}
@@ -9006,7 +9006,7 @@ function gwDiagram(v) {
     base = (o.split("/")[0] || "10.10.10.0").replace(/\.\d+$/, "");
   const box = (x, y, w, h, cls, lines) => `<rect class="box ${cls || ""}" x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>` +
     lines.map((ln, i) => `<text class="${ln.c || "ttl"}" x="${x + w / 2}" y="${y + 21 + i * 16}" text-anchor="middle">${esc(ln.t)}</text>`).join("");
-  return `<svg class="gwd" viewBox="0 0 520 476" role="img" aria-label="Ubuntu Gateway topology">
+  return `<svg class="gwd" viewBox="0 0 520 476" role="img" aria-label="Gateway topology">
     <defs>
       <marker id="gwar" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path class="arw" d="M0 0l6 3-6 3z"/></marker>
       <marker id="gwarn" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path class="ar" d="M0 0l6 3-6 3z"/></marker>
@@ -9016,7 +9016,7 @@ function gwDiagram(v) {
     <text class="sub" x="260" y="92" text-anchor="middle">WireGuard overlay ${esc(o)}</text>
     <path class="ln wg" d="M131 72 V112 H260 V146" marker-end="url(#gwar)"/>
     <path class="ln wg" d="M389 72 V112 H260"/>
-    ${box(150, 146, 220, 80, "soft", [{ t: "Ubuntu Gateway" }, { t: "overlay hub " + hub, c: "mono" }, { t: "LAN " + lan + "  ·  UDP " + port, c: "mono" }])}
+    ${box(150, 146, 220, 80, "soft", [{ t: "Linux gateway" }, { t: "overlay hub " + hub, c: "mono" }, { t: "LAN " + lan + "  ·  UDP " + port, c: "mono" }])}
     <text class="capw" x="260" y="250" text-anchor="middle">dials in to ${esc(ep)}</text>
     <path class="ln" d="M260 226 V300" marker-end="url(#gwarn)"/>
     <text class="cap" x="272" y="284">↕ dedicated VLAN (recommended)</text>
@@ -9028,7 +9028,7 @@ function gwDiagram(v) {
 function gwSetupCard(g) {
   const o = g.overlay_net || "10.10.10.0/24", lan = g.lan_ip || "192.168.1.15", ep = g.endpoint || "(set a public endpoint)";
   const v = { overlay: o, hub: (o && o.split("/")[0]) ? o.split("/")[0].replace(/\.0$/, ".1") : "", lan, endpoint: ep, port: g.wg_port || 51821 };
-  const ros = `/ip route add dst-address=${o} gateway=${lan} comment="route to the Ubuntu Gateway overlay"`;
+  const ros = `/ip route add dst-address=${o} gateway=${lan} comment="route to the gateway overlay"`;
   const linux = `# on the client firewall (Linux): route the overlay to the gateway's LAN IP\nip route add ${o} via ${lan}`;
   return `<div class="card gw-setup"><h2>Setup guide</h2>
     <p class="muted">How this gateway fits in, with its own addresses filled in. Build the tunnels on the <b>Tunnels</b> tab and client configs on <b>Clients</b>; the one piece that lives on the client's own firewall is the static route below.</p>
@@ -9057,7 +9057,7 @@ function gwSettingsCard(g) {
     ${(() => { const up = g.update_policy || {}, hrs = Array.from({ length: 24 }, (_, i) => i), days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
       const hopt = (sel) => hrs.map((h) => `<option value="${h}"${sel === h ? " selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("");
       return `<h3 class="gw-up-h">Automatic updates</h3>
-      <p class="small muted">Managed <b>unattended-upgrades</b> on the box — the agent keeps it patched on a schedule you set (compliance-friendly).</p>
+      <p class="small muted">The agent keeps the box patched on a schedule you set (compliance-friendly), using the distro's own mechanism — <b>unattended-upgrades</b> on Debian/Ubuntu, <b>dnf-automatic</b> on Fedora/RHEL.${g.os_info && g.os_info.updates_managed === false ? ` <span class="status warn">This box (${esc(g.os_info.distro || g.os_info.pkg || "this distro")}) isn't one of those, so TikManager can't manage its updates — set them up manually. The firewall and tunnels still work.</span>` : ""}</p>
       <label class="chk"><input type="checkbox" id="gupEnabled" ${up.enabled ? "checked" : ""}> Keep this gateway patched automatically</label>
       <div class="grid2 gw-up-mt">
         <label class="field">What to install <select id="gupMode"><option value="security"${up.mode !== "all" ? " selected" : ""}>Security updates only</option><option value="all"${up.mode === "all" ? " selected" : ""}>All updates</option></select></label>
@@ -9119,7 +9119,7 @@ async function gwTunnelWizard() {
   const gws = (list.gateways || []).filter((g) => g.state === "adopted");
   if (!gws.length) {
     $("main").innerHTML = `${back}<div class="row"><h1>Gateway → router</h1></div>
-      <div class="card"><p class="muted">No approved Ubuntu Gateways yet. Set one up under <a href="#gateways">Devices → Ubuntu Gateways</a> first, then come back to build a tunnel from it.</p></div>`;
+      <div class="card"><p class="muted">No approved Gateways yet. Set one up under <a href="#gateways">Devices → Gateways</a> first, then come back to build a tunnel from it.</p></div>`;
     return;
   }
   if (!gws.some((g) => g.id === gwWizSel)) gwWizSel = gws[0].id;
@@ -9128,7 +9128,7 @@ async function gwTunnelWizard() {
     try { g = await api(`/api/gateways/${gwWizSel}`); } catch { /* fall through */ }
     $("main").innerHTML = `${back}
       <div class="row"><h1>Gateway → router tunnel</h1></div>
-      <p class="muted">Build a WireGuard tunnel from an Ubuntu Gateway's overlay out to a remote MikroTik — the "good" tunnel in place of IPsec on the client's firewall. TikManager configures the router end live and hands the gateway end to its agent. (Also available on each gateway's <b>Tunnels</b> tab.)</p>
+      <p class="muted">Build a WireGuard tunnel from a gateway's overlay out to a remote MikroTik — the "good" tunnel in place of IPsec on the client's firewall. TikManager configures the router end live and hands the gateway end to its agent. (Also available on each gateway's <b>Tunnels</b> tab.)</p>
       <div class="card"><label class="field">Gateway <select id="gwwSel">${gws.map((x) => `<option value="${x.id}"${x.id === gwWizSel ? " selected" : ""}>${esc(x.org ? x.org + " / " : "")}${esc(x.name)}${x.site ? " · " + esc(x.site) : ""}</option>`).join("")}</select></label></div>
       ${g ? gwTunnelsCard(g) : `<div class="card"><p class="status err">Couldn't load that gateway.</p></div>`}`;
     $("gwwSel").addEventListener("change", () => { gwWizSel = Number($("gwwSel").value); render(); });
@@ -9145,7 +9145,7 @@ const NAV = [
     { view: "routers", label: "All devices", count: "devices" }, { view: "routers", arg: "ap", label: "Access points", count: "ap" },
     { view: "routers", arg: "router", label: "Routers", count: "router" }, { view: "routers", arg: "switch", label: "Switches", count: "switch" },
     { view: "unifi", label: "UniFi / UISP", count: "unifi", who: "unifi" },
-    { view: "gateways", label: "Ubuntu Gateways", who: "tech" }] },
+    { view: "gateways", label: "Gateways", who: "tech" }] },
   { group: "Network", icon: "network", items: [
     { view: "sites", label: "Site map" }, { view: "isps", label: "ISPs" }, { view: "discovered", label: "Discovered", who: "tech" },
     { link: "/ipam", label: "Subnets (IPAM)", who: "ipam" }, { view: "vpns", label: "Site-to-site VPN", who: "vpn" }] },

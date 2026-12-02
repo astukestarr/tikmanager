@@ -17,9 +17,26 @@ done
 [[ $EUID -eq 0 ]] || { echo "Run with sudo."; exit 1; }
 SERVER="${SERVER%/}"
 
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y wireguard wireguard-tools python3 curl unattended-upgrades nftables >/dev/null
+# install dependencies with whatever package manager this distro has (Debian/Ubuntu, RHEL/Fedora/Rocky/Alma, openSUSE,
+# Arch) - WireGuard tools, Python 3, curl, nftables, and the distro's own automatic-update helper. WireGuard's kernel
+# module is in-tree on modern kernels, so only the userspace tools are needed.
+command -v systemctl >/dev/null 2>&1 || { echo "This gateway needs systemd (systemctl); Alpine/OpenRC isn't supported."; exit 1; }
+if command -v apt-get >/dev/null 2>&1; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y wireguard wireguard-tools python3 curl nftables unattended-upgrades >/dev/null
+elif command -v dnf >/dev/null 2>&1; then
+  dnf install -y --setopt=install_weak_deps=False wireguard-tools python3 curl nftables dnf-automatic >/dev/null
+elif command -v yum >/dev/null 2>&1; then
+  yum install -y epel-release >/dev/null 2>&1 || true
+  yum install -y wireguard-tools python3 curl nftables >/dev/null
+elif command -v zypper >/dev/null 2>&1; then
+  zypper --non-interactive install -y wireguard-tools python3 curl nftables >/dev/null
+elif command -v pacman >/dev/null 2>&1; then
+  pacman -Sy --noconfirm --needed wireguard-tools python curl nftables >/dev/null
+else
+  echo "No supported package manager found (need apt, dnf, yum, zypper or pacman)."; exit 1
+fi
 
 install -d -m 0700 /etc/tikmanager-gateway
 install -d -m 0700 /etc/wireguard
