@@ -1166,3 +1166,11 @@ td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: t
 /* Ubuntu Gateway settings: automatic-updates section spacing */
 .gw-up-h { margin-top: 16px; }
 .gw-up-mt { margin-top: 8px; }
+
+/* Ports tab: collapsible VLAN-tagging rows */
+.pt-vtog { display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box; background: none; border: none; color: inherit; font: inherit; text-align: left; cursor: pointer; padding: 4px 2px; }
+.pt-vtog:hover b { color: var(--accent); }
+.pt-chev { font-size: 11px; color: var(--muted); display: inline-block; transition: transform .12s ease; }
+.pt-vlan.collapsed > .pt-vgrid { display: none; }
+.pt-vlan.collapsed .pt-chev { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .pt-chev { transition: none; } }

@@ -5230,7 +5230,7 @@ function webhookDialog(x, h) {
 }
 
 // --- Ports: port diagram, VLAN grids / port table, port + VLAN changes tested with automatic undo (ports.py) -----------
-const ptView = { vlans: true, diagram: true, devices: true, sel: new Set(), q: "", status: "", native: "", tick: 0 };
+const ptView = { vlans: true, diagram: true, devices: true, sel: new Set(), q: "", status: "", native: "", tick: 0, vcollapsed: new Set() };
 // Short tile label: the port number. Prefer trailing digits (ether5, sfp-sfpplus2), but fall back to the first digit
 // run so renamed ports with a text suffix (ether1-gateway, sfp1-slave-local) still show "1" instead of the whole name.
 const ptNum = (n) => (n.match(/(\d+)(?:-\d+)?$/) || n.match(/(\d+)/) || [, n])[1];
@@ -5285,9 +5285,12 @@ async function portsTab(d) {
           <span class="muted">Click ports to select them (shift-click: a range)</span></div>` : ""}
       ${ptView.vlans ? `<h3>Native VLAN</h3>${ptGrid(v.ports, native)}
         <div class="row pt-vhead"><h3>VLAN tagging</h3><span class="pt-legend small"><span><i class="sw2 pt-tag"></i>Tagged</span><span><i class="sw2 pt-blk"></i>Blocked</span><span><i class="sw2 pt-nat"></i>Native</span></span>
-          <span class="spacer"></span><input id="ptQ" type="search" placeholder="Search VLAN ID, name or subnet" value="${esc(ptView.q)}"></div>
-        ${shownV.map((x) => `<div class="pt-vlan"><div class="row small"><b>${esc(x.name || "VLAN")} (${x.id})</b>${x.mgmt ? ` <span class="pill">TikManager's way in</span>` : ""}<span class="spacer"></span>
-          <span class="muted">${esc(x.subnet || "")}${x.bridge ? ` · ${esc(x.bridge)}` : ""}</span></div>${ptGrid(v.ports, vgrid(x))}</div>`).join("") || `<p class="muted small">No VLANs${vq ? " match" : " in the bridge VLAN table yet"}.</p>`}`
+          <span class="spacer"></span>${shownV.length > 1 ? `<button class="btn small" type="button" id="ptColAll">${shownV.every((x) => ptView.vcollapsed.has(Number(x.id))) ? "Expand all" : "Collapse all"}</button>` : ""}
+          <input id="ptQ" type="search" placeholder="Search VLAN ID, name or subnet" value="${esc(ptView.q)}"></div>
+        ${shownV.map((x) => `<div class="pt-vlan${ptView.vcollapsed.has(Number(x.id)) ? " collapsed" : ""}">
+          <button type="button" class="pt-vtog row small" data-vtog="${x.id}" aria-expanded="${!ptView.vcollapsed.has(Number(x.id))}"><span class="pt-chev" aria-hidden="true">▾</span><b>${esc(x.name || "VLAN")} (${x.id})</b>${x.mgmt ? ` <span class="pill">TikManager's way in</span>` : ""}<span class="spacer"></span>
+          <span class="muted">${esc(x.subnet || "")}${x.bridge ? ` · ${esc(x.bridge)}` : ""}</span></button>
+          <div class="pt-vgrid">${ptGrid(v.ports, vgrid(x))}</div></div>`).join("") || `<p class="muted small">No VLANs${vq ? " match" : " in the bridge VLAN table yet"}.</p>`}`
       : `<div class="row pt-filters"><select id="ptStatus" aria-label="Status"><option value="">Any status</option><option value="up">In use</option><option value="down">Not connected / disabled</option></select>
           <select id="ptNative" aria-label="Native VLAN"><option value="">Any native VLAN</option>${[...new Set(v.ports.map((p) => p.pvid).filter((x) => x != null))].sort((a, b) => a - b).map((x) => `<option value="${x}">${esc(vname(x))}</option>`).join("")}</select>
           <span class="small muted">${rows.length} of ${v.ports.length} ports</span></div>
@@ -5340,6 +5343,22 @@ async function portsTab(d) {
   }));
   $("ptRefresh").addEventListener("click", () => portsTab(d));
   $("ptQ")?.addEventListener("input", (e) => { ptView.q = e.target.value; clearTimeout(ptView.qt); ptView.qt = setTimeout(() => portsTab(d).then(() => { $("ptQ")?.focus(); }), 250); });
+  document.querySelectorAll("[data-vtog]").forEach((b) => b.addEventListener("click", () => {   // collapse/expand one VLAN's port grid (no re-render, keeps scroll)
+    const id = Number(b.dataset.vtog), el = b.closest(".pt-vlan"), col = el.classList.toggle("collapsed");
+    if (col) ptView.vcollapsed.add(id); else ptView.vcollapsed.delete(id);
+    b.setAttribute("aria-expanded", String(!col));
+    const all = $("ptColAll"); if (all) all.textContent = [...document.querySelectorAll(".pt-vlan")].every((x) => x.classList.contains("collapsed")) ? "Expand all" : "Collapse all";
+  }));
+  $("ptColAll")?.addEventListener("click", (e) => {
+    const collapse = [...document.querySelectorAll(".pt-vlan")].some((x) => !x.classList.contains("collapsed"));
+    document.querySelectorAll(".pt-vlan").forEach((el) => {
+      const id = Number(el.querySelector("[data-vtog]")?.dataset.vtog);
+      el.classList.toggle("collapsed", collapse);
+      el.querySelector("[data-vtog]")?.setAttribute("aria-expanded", String(!collapse));
+      if (collapse) ptView.vcollapsed.add(id); else ptView.vcollapsed.delete(id);
+    });
+    e.target.textContent = collapse ? "Expand all" : "Collapse all";
+  });
   if ($("ptStatus")) { $("ptStatus").value = ptView.status; $("ptNative").value = ptView.native; }
   $("ptStatus")?.addEventListener("change", (e) => { ptView.status = e.target.value; portsTab(d); });
   $("ptNative")?.addEventListener("change", (e) => { ptView.native = e.target.value; portsTab(d); });

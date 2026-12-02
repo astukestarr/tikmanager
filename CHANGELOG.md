@@ -3,6 +3,12 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.37 - 2026-12-02
+
+- **Router Ports tab: the VLAN tagging list is collapsible.** Click a VLAN to fold its port grid away, or use the
+  new **Collapse all / Expand all** button in the VLAN tagging header. Handy on switches with many VLANs, where the
+  stacked port grids made the page long to scroll.
+
 ## 4.20.0-beta.36 - 2026-12-02
 
 - **Ubuntu Gateway: managed automatic updates (compliance).** A gateway's **Settings** now has an **Automatic updates**
