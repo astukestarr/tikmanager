@@ -152,6 +152,40 @@ def overlay_conf(o):
     return "".join(out)
 
 
+# --- automatic updates (unattended-upgrades), driven by the policy TikManager pushes ------------------------------
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+TIMER_DROPIN = "/etc/systemd/system/apt-daily-upgrade.timer.d/tikmanager.conf"
+
+
+def apply_updates(u):
+    """Configure unattended-upgrades from the pushed policy. Idempotent (only writes/reloads on change)."""
+    if not isinstance(u, dict):
+        return
+    if not u.get("enabled"):
+        write_conf("/etc/apt/apt.conf.d/20auto-upgrades",
+                   'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "0";\n')
+        return
+    origins = ['"${distro_id}:${distro_codename}-security";',
+               '"${distro_id}ESMApps:${distro_codename}-apps-security";',
+               '"${distro_id}ESM:${distro_codename}-infra-security";']
+    if u.get("mode") == "all":
+        origins.append('"${distro_id}:${distro_codename}-updates";')
+    conf = ("Unattended-Upgrade::Allowed-Origins {\n  " + "\n  ".join(origins) + "\n};\n"
+            + 'Unattended-Upgrade::Automatic-Reboot "%s";\n' % ("true" if u.get("auto_reboot") else "false")
+            + 'Unattended-Upgrade::Automatic-Reboot-Time "%02d:00";\n' % int(u.get("reboot_hour", 4)))
+    write_conf("/etc/apt/apt.conf.d/52tikmanager-unattended", conf)
+    write_conf("/etc/apt/apt.conf.d/20auto-upgrades",
+               'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n')
+    wd = u.get("weekday")
+    day = (WEEKDAYS[wd] + " ") if isinstance(wd, int) and 0 <= wd <= 6 else ""
+    oncal = "%s*-*-* %02d:00" % (day, int(u.get("hour", 3)))
+    os.makedirs("/etc/systemd/system/apt-daily-upgrade.timer.d", exist_ok=True)
+    if write_conf(TIMER_DROPIN, "[Timer]\nOnCalendar=\nOnCalendar=%s\nRandomizedDelaySec=0\nPersistent=true\n" % oncal):
+        run("systemctl", "daemon-reload")
+        run("systemctl", "enable", "--now", "apt-daily-upgrade.timer")
+        run("systemctl", "restart", "apt-daily-upgrade.timer")
+
+
 def sync():
     conf = http("GET", "/api/gateway/config")
     for iface, path, text in ((MGMT_IF, MGMT_CONF, mgmt_conf(conf.get("mgmt") or {})),
@@ -159,6 +193,10 @@ def sync():
         if text:
             write_conf(path, text)
             apply_iface(iface, path)
+    try:
+        apply_updates(conf.get("updates") or {})
+    except Exception as e:  # noqa: BLE001 - an update-config hiccup must not stop the WireGuard sync or the report
+        print("tikmanager-gateway-agent: updates: %s" % e, file=sys.stderr)
     http("POST", "/api/gateway/report", {"os_info": os_info(), "wg_status": wg_status(OV_IF)})
 
 

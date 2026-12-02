@@ -1163,3 +1163,6 @@ td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: t
 .board-cfg { margin: 6px 0 2px; }
 .board-row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); }
 .board-row .board-label { flex: 1; min-width: 60px; }
+/* Ubuntu Gateway settings: automatic-updates section spacing */
+.gw-up-h { margin-top: 16px; }
+.gw-up-mt { margin-top: 8px; }

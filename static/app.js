@@ -9028,6 +9028,16 @@ function gwSettingsCard(g) {
       <label class="field">LAN address <input id="gwsLan" class="mono" value="${esc(g.lan_ip || "")}" placeholder="192.168.1.15"></label>
       <label class="field">Overlay UDP port <input id="gwsPort" class="mono" value="${esc(String(g.wg_port || ""))}" placeholder="51821"></label>
     </div>
+    ${(() => { const up = g.update_policy || {}, hrs = Array.from({ length: 24 }, (_, i) => i), days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+      const hopt = (sel) => hrs.map((h) => `<option value="${h}"${sel === h ? " selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("");
+      return `<h3 class="gw-up-h">Automatic updates</h3>
+      <p class="small muted">Managed <b>unattended-upgrades</b> on the box — the agent keeps it patched on a schedule you set (compliance-friendly).</p>
+      <label class="chk"><input type="checkbox" id="gupEnabled" ${up.enabled ? "checked" : ""}> Keep this gateway patched automatically</label>
+      <div class="grid2 gw-up-mt">
+        <label class="field">What to install <select id="gupMode"><option value="security"${up.mode !== "all" ? " selected" : ""}>Security updates only</option><option value="all"${up.mode === "all" ? " selected" : ""}>All updates</option></select></label>
+        <label class="field">When <span class="row"><select id="gupDay"><option value="">Every day</option>${days.map((d, i) => `<option value="${i}"${up.weekday === i ? " selected" : ""}>${d}</option>`).join("")}</select><select id="gupHour">${hopt(up.hour ?? 3)}</select></span></label>
+      </div>
+      <label class="chk gw-up-mt"><input type="checkbox" id="gupReboot" ${up.auto_reboot ? "checked" : ""}> Reboot automatically if an update needs it, at <select id="gupRebootHour">${hopt(up.reboot_hour ?? 4)}</select></label>`; })()}
     <div class="actions"><button class="btn primary" type="button" id="gwsSave">Save</button><button class="btn" type="button" id="gwsDel">Remove gateway</button><span class="status" id="gwsMsg"></span></div></div>`;
 }
 // Wire the Tunnels card's buttons (shared by the gateway page and the WireGuard Wizard). `rerender` redraws whichever
@@ -9051,7 +9061,9 @@ function gwBind(g) {
     try { await navigator.clipboard.writeText(b.dataset.copy); const o = b.textContent; b.textContent = "Copied"; setTimeout(() => { b.textContent = o; }, 1200); } catch { /* clipboard blocked */ }
   }));
   $("gwsSave")?.addEventListener("click", async () => {
-    const body = { name: $("gwsName").value, site: $("gwsSite").value, overlay_net: $("gwsOverlay").value, endpoint: $("gwsEndpoint").value, lan_ip: $("gwsLan").value, wg_port: $("gwsPort").value };
+    const body = { name: $("gwsName").value, site: $("gwsSite").value, overlay_net: $("gwsOverlay").value, endpoint: $("gwsEndpoint").value, lan_ip: $("gwsLan").value, wg_port: $("gwsPort").value,
+      update_policy: { enabled: $("gupEnabled").checked, mode: $("gupMode").value, weekday: $("gupDay").value === "" ? null : Number($("gupDay").value),
+        hour: Number($("gupHour").value), auto_reboot: $("gupReboot").checked, reboot_hour: Number($("gupRebootHour").value) } };
     try { await post(`/api/gateways/${g.id}`, body); $("gwsMsg").textContent = "Saved."; $("gwsMsg").className = "status ok"; gatewayPage(g.id); }
     catch (e) { $("gwsMsg").textContent = e.message; $("gwsMsg").className = "status err"; }
   });

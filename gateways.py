@@ -41,6 +41,26 @@ def _gwt_tag(tid):
     return f"{GWT_TAG} #{tid}"
 
 
+UPDATE_WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]   # systemd OnCalendar day tokens, weekday 0=Mon
+
+
+def clean_update_policy(raw):
+    """Normalize the automatic-updates policy the agent applies via unattended-upgrades.
+    {enabled, mode: security|all, weekday: 0-6 or None (daily), hour 0-23, auto_reboot, reboot_hour 0-23}."""
+    p = raw if isinstance(raw, dict) else {}
+
+    def ci(v, lo, hi, dv):
+        try:
+            return min(hi, max(lo, int(v)))
+        except (TypeError, ValueError):
+            return dv
+    wd = p.get("weekday")
+    weekday = ci(wd, 0, 6, None) if wd not in (None, "", "daily") else None
+    return {"enabled": bool(p.get("enabled")), "mode": "all" if p.get("mode") == "all" else "security",
+            "weekday": weekday, "hour": ci(p.get("hour"), 0, 23, 3),
+            "auto_reboot": bool(p.get("auto_reboot")), "reboot_hour": ci(p.get("reboot_hour"), 0, 23, 4)}
+
+
 def _split_endpoint(endpoint, default_port):
     """A gateway endpoint written as host:port (or just host) -> (host, port). IPv6 in [..]:port is handled."""
     e = str(endpoint or "").strip()
@@ -83,6 +103,7 @@ class Gateways:
                 "endpoint": r.get("endpoint"), "lan_ip": r.get("lan_ip"), "wg_port": r.get("wg_port"),
                 "agent_version": r.get("agent_version"), "last_seen": r.get("last_seen"), "last_ip": r.get("last_ip"),
                 "os_info": _jl(r.get("os_info"), {}), "wg_status": _jl(r.get("wg_status"), {}),
+                "update_policy": clean_update_policy(_jl(r.get("update_policy"), {})),
                 "created_by": r.get("created_by"), "created_at": r.get("created_at"), "registered": bool(r.get("wg_pubkey"))}
 
     def get(self, gid):
@@ -204,6 +225,8 @@ class Gateways:
                 out["wg_port"] = max(1, min(65535, int(f["wg_port"])))
             except (ValueError, TypeError):
                 pass
+        if f.get("update_policy") is not None:
+            out["update_policy"] = json.dumps(clean_update_policy(f["update_policy"]))
         if out:
             self.db.run(f"UPDATE gateways SET {', '.join(k + '=?' for k in out)} WHERE id=?", (*out.values(), int(gid)))
         return self.get(gid)
@@ -336,7 +359,8 @@ class Gateways:
                 if c["pubkey"] and c["overlay_ip"]:
                     peers.append({"pubkey": c["pubkey"], "allowed": [f"{c['overlay_ip']}/32"]})
             overlay = {"address": f"{gw_ip}/{net.prefixlen}" if net else "", "port": row["wg_port"] or GW_PORT, "peers": peers}
-        return {"name": row["name"], "mgmt": mgmt, "overlay": overlay, "overlay_net": row["overlay_net"] or ""}
+        return {"name": row["name"], "mgmt": mgmt, "overlay": overlay, "overlay_net": row["overlay_net"] or "",
+                "updates": clean_update_policy(_jl(row["update_policy"], {}))}
 
     # --- gateway <-> remote-router tunnels ------------------------------------------------------------------------
     # The gateway is the hub; each tunnel adds the router as a peer on the gateway's overlay (pushed to the agent via

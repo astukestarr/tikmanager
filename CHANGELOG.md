@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.36 - 2026-12-02
+
+- **Ubuntu Gateway: managed automatic updates (compliance).** A gateway's **Settings** now has an **Automatic updates**
+  section: turn on **unattended-upgrades**, choose **security-only or all updates**, set a **day and time** window, and
+  optionally **auto-reboot** at a set hour when an update needs it. The installer adds `unattended-upgrades`, and the
+  agent applies the policy (apt config + the `apt-daily-upgrade.timer` schedule) on each check-in - central, auditable
+  patching for the onsite box.
+
 ## 4.20.0-beta.35 - 2026-12-02
 
 - **Ubuntu Gateway: overlay subnets are checked for collisions.** When you set or auto-allocate a gateway's overlay,

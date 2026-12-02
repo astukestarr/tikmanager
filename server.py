@@ -4466,7 +4466,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 g = gateways.update(int(m.group(1)), name=b.get("name"), site=b.get("site"), notes=b.get("notes"),
                                     enabled=b.get("enabled"), overlay_net=b.get("overlay_net"), endpoint=b.get("endpoint"),
-                                    lan_ip=b.get("lan_ip"), wg_port=b.get("wg_port"))
+                                    lan_ip=b.get("lan_ip"), wg_port=b.get("wg_port"), update_policy=b.get("update_policy"))
             except ValueError as e:
                 raise HttpError(400, str(e)) from None
             if not g:
