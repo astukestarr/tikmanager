@@ -990,6 +990,7 @@ async function router(id) {
       ${secCard(d)}
       ${Object.keys(d.health || {}).length ? `<div class="card" id="hwCard"><h2>Hardware health</h2><p class="muted small">Loading…</p></div>` : ""}
       ${lteCard(d.interfaces || [])}
+      ${d.online && isTech() ? `<div class="card" id="cdnsCard"><h2>Cloud &amp; DNS</h2><p class="muted small">Reading…</p></div>` : ""}
       <div class="card"><h2>Interfaces</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Details</th><th>In now</th><th>Out now</th><th>Total in / out</th><th>Comment</th></tr></thead><tbody>
         ${(d.interfaces || []).map((i) => `<tr><td class="mono">${esc(i.name)}</td><td>${esc(i.type)}</td>
           <td>${i.disabled ? `<span class="pill">disabled</span>` : i.running ? `<span class="dot on"></span>up` : `<span class="dot off"></span>down`}</td>
@@ -1118,6 +1119,7 @@ async function router(id) {
   $("rUpCancel")?.addEventListener("click", async () => { await post(`/api/upgrades/${d.upgrade.id}/cancel`); router(d.id); });
   if ($("bkCard")) loadBackups(d).then(() => { if (rView.backupNow) { rView.backupNow = false; $("bkNow")?.click(); } });
   if ($("dhcpCard")) loadDhcp(d);
+  if ($("cdnsCard")) loadCloudDns(d);
   if ($("uptimeCard")) loadUptime(d);
   if ($("consoleCard")) consoleTab(d);
   if ($("wlCard")) loadWireless(d);
@@ -1320,6 +1322,23 @@ function vrrpCard(d) {
     <div class="table-wrap"><table><thead><tr><th>Instance</th><th>Interface</th><th>VRID</th><th>Priority</th><th>Role</th></tr></thead><tbody>
     ${rows.map((v) => `<tr><td>${esc(v.name || "")}</td><td class="mono small">${esc(v.interface || "")}</td><td>${esc(String(v.vrid ?? ""))}</td><td>${v.priority ?? ""}</td><td>${badge(v)}</td></tr>`).join("")}
     </tbody></table></div></div>`;
+}
+
+async function loadCloudDns(d) {
+  let x;
+  try { x = await api(`/api/devices/${d.id}/cloud-dns`); } catch (e) { if ($("cdnsCard")) $("cdnsCard").innerHTML = `<h2>Cloud &amp; DNS</h2><p class="status err small">${esc(e.message)}</p>`; return; }
+  if (!$("cdnsCard")) return;
+  const row = (k, v) => v ? `<div class="kv"><span>${k}</span><span>${v}</span></div>` : "";
+  $("cdnsCard").innerHTML = `<h2>Cloud &amp; DNS</h2>
+    <p class="small muted">MikroTik Cloud (dynamic DNS and Back To Home) and the router's DNS settings.</p>
+    <div class="grid2">
+      ${row("DDNS name", x.dns_name ? `<span class="mono">${esc(x.dns_name)}</span> ${x.ddns_enabled ? `<span class="pill ok">on</span>` : `<span class="pill">off</span>`}` : (x.ddns_enabled ? `<span class="pill ok">on</span>` : `<span class="muted">off</span>`))}
+      ${row("Public address", x.public_address ? `<span class="mono">${esc(x.public_address)}</span>` : "")}
+      ${row("Back To Home", x.bth_users && x.bth_users.length ? `<span class="pill ok">${x.bth_users.length} user${x.bth_users.length > 1 ? "s" : ""}</span> <span class="muted small">${x.bth_users.map((u) => esc(u.name)).join(", ")}</span>` : `<span class="muted">none</span>`)}
+      ${row("DNS servers", x.dns_servers ? `<span class="mono">${esc(x.dns_servers)}</span>${x.dns_dynamic ? ` <span class="muted small">+ ${esc(x.dns_dynamic)} (dynamic)</span>` : ""}` : (x.dns_dynamic ? `<span class="mono">${esc(x.dns_dynamic)}</span> <span class="muted small">(dynamic)</span>` : ""))}
+      ${row("DNS cache used", x.cache_used ? esc(x.cache_used) : "")}
+      ${row("Answers DNS for the LAN", x.allow_remote ? `<span class="pill warn">yes</span> <span class="muted small">reachable from the network</span>` : `<span class="muted">no</span>`)}
+    </div>`;
 }
 
 async function loadDhcp(d) {
@@ -5764,9 +5783,9 @@ async function cellularPage() {
     <p class="muted">LTE / cellular links across your fleet, weakest signal first — read every 10 minutes from each router that has a cellular interface.
       <b>RSRP</b> is the key number (closer to 0 is stronger): roughly −80 and up is excellent, −90 good, −100 fair, −110 poor, below −110 bad.</p>
     <div class="card" id="lteCard"><h2>Cellular links</h2><p class="muted small">Loading…</p></div>`;
-  lteCard();
+  cellularLinksCard();
 }
-async function lteCard() {
+async function cellularLinksCard() {
   let x;
   try { x = await api("/api/lte"); } catch (e) { if ($("lteCard")) $("lteCard").innerHTML = `<h2>Cellular links</h2><p class="status err">${esc(e.message)}</p>`; return; }
   if (!$("lteCard")) return;

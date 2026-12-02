@@ -756,6 +756,18 @@ class RouterOS:
         out.sort(key=lambda x: (x["days"] is None, x["days"] if x["days"] is not None else 1e9))
         return out
 
+    def cloud_dns(self):
+        """MikroTik Cloud (DDNS + Back To Home) and DNS settings for the router page card."""
+        one = lambda m: (m[0] if isinstance(m, list) and m else m) or {}
+        cloud = one(self.optional(lambda: self.get("/ip/cloud"), {}))
+        dns = one(self.optional(lambda: self.get("/ip/dns"), {}))
+        bth = self.optional(lambda: self.get("/ip/cloud/back-to-home-user"), []) or []
+        return {"ddns_enabled": cloud.get("ddns-enabled") == "yes", "dns_name": cloud.get("dns-name") or "",
+                "public_address": cloud.get("public-address") or cloud.get("public-address-ipv6") or "", "status": cloud.get("status") or "",
+                "bth_users": [{"name": u.get("name") or "", "lan": u.get("allow-lan") == "yes"} for u in bth if isinstance(u, dict)],
+                "dns_servers": dns.get("servers") or "", "dns_dynamic": dns.get("dynamic-servers") or "",
+                "allow_remote": dns.get("allow-remote-requests") == "yes", "cache_used": dns.get("cache-used") or ""}
+
     def vrrp(self):
         """VRRP interfaces (gateway high availability) and their state (/interface/vrrp). Empty when none configured."""
         rows = self.optional(lambda: self.get("/interface/vrrp"), []) or []
@@ -2174,6 +2186,13 @@ class SimRouter:
         out.append(mk("local-ca", "TikManager-Local-CA", 1200, ca=True))
         out.sort(key=lambda x: x["days"])
         return out
+
+    def cloud_dns(self):
+        bth = self.id % 3 == 0
+        return {"ddns_enabled": True, "dns_name": f"{self._sim().get('serial', 'ABCD')[:8].lower()}{self.id}.sn.mynetname.net",
+                "public_address": f"203.0.113.{(self.id % 20) + 2}", "status": "updated",
+                "bth_users": [{"name": "field-tech", "lan": True}] if bth else [],
+                "dns_servers": "1.1.1.1,8.8.8.8", "dns_dynamic": "9.9.9.9", "allow_remote": self.id % 4 == 2, "cache_used": f"{40 + self.id * 3} KiB"}
 
     def vrrp(self):
         if self.id % 3 == 2:   # only some demo routers are in a VRRP (HA) pair

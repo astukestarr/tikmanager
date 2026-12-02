@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.14 - 2026-12-02
+
+- **Cloud & DNS card.** The router page **Overview** now shows a **Cloud & DNS** card: the router's MikroTik Cloud
+  dynamic-DNS name and public address, any **Back To Home** users, and its DNS servers, cache and whether it answers
+  DNS for the LAN - a quick look at a site's remote-access name and DNS. Read live (`/ip/cloud`, `/ip/dns`).
+- **Fix:** the Cellular page's fleet card had reused the name `lteCard`, which clobbered the per-router **LTE signal**
+  card on the Overview tab (introduced in beta.9). Renamed the fleet function; the per-router card works again.
+
 ## 4.20.0-beta.13 - 2026-12-02
 
 - **VRRP (gateway high-availability) monitoring.** When a router runs VRRP, its router page **Network** tab now shows a
