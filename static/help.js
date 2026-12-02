@@ -3,9 +3,11 @@
 // CSP forbids inline scripts/handlers, so everything binds via addEventListener + data-* delegation.
 
 let me = null, kb = { articles: [], can_edit: false };
-let tab = "manual";                 // "manual" | "kb"
+let mdocs = { loaded: false, items: [], spaces: [], can_refresh: false, fetched_at: null, running: false };
+let mdPage = null;                  // open MikroTik doc page id, or null for the list
+let tab = "manual";                 // "manual" | "kb" | "mikrotik"
 let kbCat = "";                     // Knowledge Base category filter ("" = all)
-let query = "";                     // search text (both tabs)
+let query = "";                     // search text (all tabs)
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -286,6 +288,8 @@ const MANUAL = [
     ] },
     { id: "help", title: "This Help Center", body: [
       "You're in it. The **Manual** (this tab) explains the app page by page and ships with TikManager. The **Knowledge Base** is your team's own growing set of how-to articles — a client quirk, a workaround, a step list — that administrators add and edit right here. Reach both from the **?** menu in the top bar anywhere in the app, including IPAM.",
+      { h: "MikroTik docs" },
+      "The **MikroTik docs** tab brings MikroTik's own documentation (help.mikrotik.com) inside TikManager — search every RouterOS topic and read it in place, without leaving for a browser. An administrator keeps it current with **Refresh from MikroTik** (it also refreshes itself daily), and every page has a **View on MikroTik** link for the original. It's a reference for technicians; client users don't see it.",
     ] },
   ] },
 ];
@@ -385,7 +389,67 @@ function highlight(root) {
 function render() {
   document.querySelectorAll("#tabs .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   renderToc();
-  if (tab === "manual") renderManual(); else renderKb();
+  if (tab === "manual") renderManual();
+  else if (tab === "mikrotik") { if (mdPage) openMdPage(mdPage); else renderMikrotik(); }
+  else renderKb();
+}
+
+// --- MikroTik documentation (mikrotikdocs.py): searchable index + in-app reader -------------------------------
+function mdMatch(it) { return !query || (it.title + " " + it.spaceName).toLowerCase().includes(query); }
+function mdWhen(ts) { return ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "never"; }
+async function loadMdocs() { mdocs = { ...(await api("/api/mikrotik-docs")), loaded: true }; }
+
+function renderMikrotik() {
+  $("toc").innerHTML = "";
+  const main = $("main");
+  const items = mdocs.items.filter(mdMatch);
+  const bySpace = {};
+  for (const it of items) (bySpace[it.spaceName] = bySpace[it.spaceName] || []).push(it);
+  const groups = Object.keys(bySpace).sort((a, b) => a.localeCompare(b));
+  const head = `<div class="kb-head"><h2>MikroTik documentation</h2><span class="spacer"></span>
+      ${mdocs.can_refresh ? `<button class="btn" type="button" id="mdRefresh" ${mdocs.running ? "disabled" : ""}>${mdocs.running ? "Refreshing…" : "Refresh from MikroTik"}</button>` : ""}</div>
+    <p class="small muted">MikroTik's own documentation from <a href="${esc(mdocs.home || "https://help.mikrotik.com/docs")}" target="_blank" rel="noopener noreferrer">help.mikrotik.com</a>, searchable here and kept in step on a daily refresh.
+      ${mdocs.fetched_at ? ` Last updated ${esc(mdWhen(mdocs.fetched_at))}.` : " Not pulled yet."} <span id="mdStatus" class="status"></span></p>`;
+  if (!mdocs.items.length) {
+    main.innerHTML = head + `<div class="kb-empty card"><p class="muted">${mdocs.running
+      ? "Pulling the documentation index from MikroTik…"
+      : "No documentation pulled yet." + (mdocs.can_refresh ? " Click <b>Refresh from MikroTik</b>." : " An administrator can pull it with Refresh.")}</p></div>`;
+    if (mdocs.running) setTimeout(refreshMdPoll, 2500);
+    return;
+  }
+  main.innerHTML = head + (items.length ? groups.map((g) => `<section class="manual-sec"><div class="sec-group">${esc(g)}</div>
+      <div class="kb-list">${bySpace[g].map((it) => `<button type="button" class="lib-item" data-mdpage="${esc(it.id)}"><b>${esc(it.title)}</b></button>`).join("")}</div></section>`).join("")
+    : `<p class="muted">Nothing in the MikroTik docs matches “${esc(query)}”.</p>`);
+  if (query) highlight(main);
+}
+
+async function openMdPage(id) {
+  const main = $("main");
+  $("toc").innerHTML = "";
+  main.innerHTML = `<p class="muted pad">Loading…</p>`;
+  let p;
+  try { p = await api(`/api/mikrotik-docs/page?id=${encodeURIComponent(id)}`); }
+  catch (e) {
+    main.innerHTML = `<div class="kb-head"><button class="btn" type="button" id="mdBack">← All docs</button></div><p class="status err">${esc(e.message)}</p>`;
+    $("mdBack").onclick = () => { mdPage = null; renderMikrotik(); }; return;
+  }
+  mdPage = id;
+  main.innerHTML = `<div class="kb-head"><button class="btn" type="button" id="mdBack">← All docs</button><span class="spacer"></span>
+      <a class="btn" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">View on MikroTik ↗</a></div>
+    <div class="sec-group">${esc(p.space || "MikroTik")}</div><h2>${esc(p.title)}</h2>
+    <div class="md-doc">${p.html || `<p class="muted">This page has no printable content — open it on MikroTik.</p>`}</div>`;
+  $("mdBack").onclick = () => { mdPage = null; renderMikrotik(); };
+}
+
+async function refreshMdPoll() {
+  try { await loadMdocs(); } catch {}
+  if (tab === "mikrotik" && !mdPage) renderMikrotik();
+  if (mdocs.running && tab === "mikrotik") setTimeout(refreshMdPoll, 2500);
+}
+async function doMdRefresh() {
+  const btn = $("mdRefresh"); if (btn) { btn.disabled = true; btn.textContent = "Refreshing…"; }
+  try { await post("/api/mikrotik-docs/refresh"); mdocs.running = true; refreshMdPoll(); }
+  catch (e) { const st = $("mdStatus"); if (st) { st.textContent = e.message; st.className = "status err"; } if (btn) { btn.disabled = false; btn.textContent = "Refresh from MikroTik"; } }
 }
 
 // --- KB editing (administrators) -----------------------------------------------------------------------------
@@ -418,9 +482,11 @@ async function loadKb() { kb = await api("/api/kb"); }
 // --- wiring --------------------------------------------------------------------------------------------------
 function setTab(t) {
   tab = t;
+  if (t !== "mikrotik") mdPage = null;
   history.replaceState(null, "", "#" + t);
   render();
   if (t === "kb" && !kb.loaded) loadKb().then(() => { kb.loaded = true; render(); }).catch(() => {});
+  if (t === "mikrotik" && !mdocs.loaded) loadMdocs().then(() => render()).catch(() => {});
 }
 
 async function init() {
@@ -428,7 +494,7 @@ async function init() {
   const body = document.querySelector(".help-body");
   // The Knowledge Base is internal team notes - technicians only. Client-portal users see the Manual alone.
   const client = me?.kind === "client";
-  if (client) { const kbTab = document.querySelector('#tabs [data-tab="kb"]'); if (kbTab) kbTab.hidden = true; }
+  if (client) { ['kb', 'mikrotik'].forEach((t) => { const el = document.querySelector(`#tabs [data-tab="${t}"]`); if (el) el.hidden = true; }); }
   $("tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { kbCat = ""; setTab(b.dataset.tab); } });
   $("sideToggle").addEventListener("click", () => body.classList.toggle("side-open"));
   $("sideBackdrop").addEventListener("click", () => body.classList.remove("side-open"));
@@ -448,6 +514,8 @@ async function init() {
   });
 
   $("main").addEventListener("click", async (e) => {
+    const md = e.target.closest("[data-mdpage], #mdRefresh");
+    if (md) { if (md.id === "mdRefresh") return doMdRefresh(); return openMdPage(md.dataset.mdpage); }
     const t = e.target.closest("[data-arttoggle], [data-artedit], [data-artdel], [data-cat], #kbNew");
     if (!t) return;
     if (t.id === "kbNew") return kbDialog(null);
@@ -472,11 +540,12 @@ async function init() {
     }
   });
 
-  // open on the tab from the hash (#manual / #kb); clients only ever get the Manual
+  // open on the tab from the hash (#manual / #kb / #mikrotik); clients only ever get the Manual
   const h = location.hash.slice(1);
-  tab = (h === "kb" && !client) ? "kb" : "manual";
+  tab = (!client && (h === "kb" || h === "mikrotik")) ? h : "manual";
   render();
   if (tab === "kb") { await loadKb(); kb.loaded = true; render(); }
+  if (tab === "mikrotik") { try { await loadMdocs(); } catch {} render(); }
 }
 
 init().catch(() => {});

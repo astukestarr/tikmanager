@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.7 - 2026-12-01
+
+- **MikroTik's own documentation in the Help Center.** A new **MikroTik docs** tab brings help.mikrotik.com's
+  RouterOS documentation inside TikManager - search every topic and read it in place, with images and formatting,
+  without leaving for a browser. It pulls a searchable index (RouterOS, RouterOS knowledge base, Quick Guides,
+  General guides, SwOS) from MikroTik's Confluence REST API, kept current by **Refresh from MikroTik** (admins) and a
+  daily background refresh. Page bodies are fetched on demand and sanitised to a safe allow-list; images are proxied
+  so they load under the strict CSP, and every page keeps a **View on MikroTik** link to the original. Technician-only
+  (`mikrotikdocs.py`, `/api/mikrotik-docs`); client users don't see it. **Manual** updated to document the new tab.
+
 ## 4.20.0-beta.6 - 2026-12-01
 
 - **Community script library: optionally include `eworm-de/routeros-scripts`.** A checkbox at the top of the

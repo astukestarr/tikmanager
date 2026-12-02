@@ -67,6 +67,7 @@ from routerlogs import RouterLogs, SEVERITIES as LOG_SEVERITIES
 from webhooks import FORMATS as WEBHOOK_FORMATS, PLACEHOLDERS as WEBHOOK_PLACEHOLDERS, WebhookError, Webhooks
 from alerts import Alerts
 from scriptlib import LibraryError, ScriptLibrary, secrets as script_secrets
+from mikrotikdocs import DocsError, MikrotikDocs
 import vpninv
 import healthdash
 healthdash.TM_IP = settings.wg_server_ip   # one-click "Limit WebFig to TikManager" uses it
@@ -186,6 +187,7 @@ alerts.mailer = mailer
 alerts.webhooks = Webhooks(db, backups.vault)   # alerts to Slack, Discord, ntfy, JSON or custom endpoints
 lifecycle = Lifecycle(db, settings.data_dir, thumbs)   # router age and discontinued models (from mikrotik.com)
 rossec = RosSecurity(db, settings.data_dir)   # known CVEs and missed MikroTik security releases per router
+mdocs = MikrotikDocs(settings.data_dir)   # MikroTik's own documentation (help.mikrotik.com) in the Help Center
 autoblock = AutoBlock(db, settings, poller.client, secev)   # addresses guessing router passwords: blocked on every router
 geo = GeoIP(settings.data_dir, lambda: integ.config("ipinfo").get("token", ""), dev=settings.dev)   # IPinfo Lite, per country
 threats = ThreatLists(settings.data_dir, dev=settings.dev)   # known bad networks (Spamhaus DROP + FireHOL Level 1)
@@ -1958,6 +1960,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(library.get(q.get("path", "")[:300], repo=q.get("repo", "")[:80] or None))
             except LibraryError as e:
                 raise HttpError(400, str(e)) from None
+        if path == "/api/mikrotik-docs":   # MikroTik's own documentation index (help.mikrotik.com, cached)
+            s = self.require(tech=True)
+            return self.json({**mdocs.index(), "can_refresh": self.can(s, "settings")})
+        if path == "/api/mikrotik-docs/page":   # one doc page's body, sanitised
+            self.require(tech=True)
+            try:
+                return self.json(mdocs.page(q.get("id", "")[:12]))
+            except DocsError as e:
+                raise HttpError(502, str(e)) from None
+        if path == "/api/mikrotik-docs/img":   # CSP-safe proxy for an image on a MikroTik doc page
+            self.require(tech=True)
+            try:
+                data, ctype = mdocs.image(q.get("u", "")[:600])
+            except DocsError as e:
+                raise HttpError(502, str(e)) from None
+            return self.send(200, data, ctype, headers=[("Cache-Control", "public, max-age=86400")])
         if path == "/api/alerts":   # open and recent alerts; the settings (admins change them)
             s = self.require(tech=True)
             return self.json({**alerts.view(), "settings": alerts.settings(), "can_edit": self.can(s, "alerts"),
@@ -4074,6 +4092,21 @@ class Handler(BaseHTTPRequestHandler):
             self.require(tech=True, admin=True)
             updates.check()
             return self.json(updates.info())
+        if path == "/api/mikrotik-docs/refresh":   # pull MikroTik's documentation index again (runs in the background)
+            s = self.require(tech=True)
+            if not self.can(s, "settings"):
+                raise HttpError(403, "You can't refresh the documentation.")
+            if mdocs.status()["running"]:
+                return self.json({"ok": True, **mdocs.status()})
+
+            def run():
+                try:
+                    mdocs.refresh()
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+            threading.Thread(target=run, daemon=True, name="mikrotik-docs-refresh").start()
+            db.audit(s["email"], "MikroTik documentation refresh", "help.mikrotik.com", self.client_ip())
+            return self.json({"ok": True, **mdocs.status(), "running": True})
         if path == "/api/admin/update-channel":   # stable (default) or beta - which releases this installation is offered
             s = self.require(tech=True, admin=True)
             ch = str(self.body().get("channel") or "")
@@ -4962,6 +4995,7 @@ def main():
         traceback.print_exc()
     lifecycle.start()
     rossec.start()
+    mdocs.start()
     autoblock.start()
     if settings.dev:
         secev.seed_dev()

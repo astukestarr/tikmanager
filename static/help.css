@@ -84,3 +84,13 @@ mark { background: #ffe9a8; color: inherit; border-radius: 3px; }
   .help-main { padding: 16px; }
 }
 @media (max-width: 820px) and (prefers-reduced-motion: reduce) { .help-side { transition: none; } }
+
+/* MikroTik documentation reader (sanitised help.mikrotik.com HTML) */
+.md-doc { line-height: 1.6; }
+.md-doc img { max-width: 100%; height: auto; border-radius: 6px; }
+.md-doc pre { overflow-x: auto; background: var(--panel, #f4f5f7); padding: 10px 12px; border-radius: 6px; }
+.md-doc code { word-break: break-word; }
+.md-doc table { border-collapse: collapse; margin: 10px 0; max-width: 100%; display: block; overflow-x: auto; }
+.md-doc th, .md-doc td { border: 1px solid var(--border, #d9dde3); padding: 6px 9px; text-align: left; vertical-align: top; }
+.md-doc h1, .md-doc h2, .md-doc h3 { margin: 18px 0 8px; }
+.md-doc a { word-break: break-word; }
