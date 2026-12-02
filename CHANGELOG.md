@@ -3,6 +3,11 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.29 - 2026-12-02
+
+- **Dashboard edit mode: softer, neutral styling.** The widget-footprint highlight is now a subtle **grey** (it was
+  using the brand accent, which made every widget look like an alert); the grid and outlines are neutral dashed guides.
+
 ## 4.20.0-beta.28 - 2026-12-02
 
 - **My dashboard edit mode: you can now see the grid and each widget's footprint.** While editing, a faint 12-column
