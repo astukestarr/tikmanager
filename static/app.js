@@ -8712,7 +8712,8 @@ function gwShowInstall(install, token) {
   $("gwCopy").addEventListener("click", () => { navigator.clipboard?.writeText(install).then(() => { $("gwCopied").textContent = "Copied."; }).catch(() => {}); });
   $("gwDone").addEventListener("click", () => { $("dlg").close(); gatewaysPage(); });
 }
-let gwmTimer = null;
+let gwmTimer = null, gwmSeries = [], gwmPrev = null;
+const GWM_WINDOW = 300;   // the live bandwidth chart shows the last 5 minutes
 async function gatewayMasterPage() {
   let m;
   try { m = await api("/api/gateway-master"); } catch (e) { $("main").innerHTML = `<div class="card"><p class="status err">${esc(e.message)}</p><p><a href="#gateways">← Ubuntu Gateways</a></p></div>`; return; }
@@ -8721,6 +8722,17 @@ async function gatewayMasterPage() {
   const meter = (pct) => pct == null ? "—" : `<span class="mini-meter"><span style="width:${Math.max(2, Math.min(100, pct))}%"></span></span> ${pct}%`;
   const rate = (v) => v == null ? `<span class="muted">—</span>` : `${bytes(v)}/s`;
   const conns = m.connections || [];
+  // live aggregate bandwidth: the per-second rate across all tunnels, from the change in the cumulative totals between polls
+  const now = Date.now() / 1000;
+  if (gwmPrev) {
+    const dt = now - gwmPrev.t;
+    if (dt > 0 && dt < 60 && m.total_rx >= gwmPrev.rx && m.total_tx >= gwmPrev.tx) {
+      gwmSeries.push({ t: now, rx: (m.total_rx - gwmPrev.rx) / dt, tx: (m.total_tx - gwmPrev.tx) / dt });
+    }
+  }
+  gwmPrev = { t: now, rx: m.total_rx || 0, tx: m.total_tx || 0 };
+  gwmSeries = gwmSeries.filter((p) => p.t >= now - GWM_WINDOW);
+  const curBw = gwmSeries[gwmSeries.length - 1] || { rx: 0, tx: 0 };
   $("main").innerHTML = `<div class="dev-layout">
     <aside class="card dev-side">
       <a class="small" href="#gateways" id="gwmBack">← Ubuntu Gateways</a>
@@ -8737,6 +8749,12 @@ async function gatewayMasterPage() {
         ${kv("CPU cores", os.cores ?? "—")}${kv("Load (1 / 5 / 15 m)", os.load ? `<span class="mono">${os.load.join("  ")}</span>` : "—")}
         ${kv("Memory", meter(os.mem_pct))}${kv("Disk", meter(os.disk_pct))}
         ${kv("Uptime", esc(os.uptime || "—"))}${kv("WireGuard", esc(os.wireguard || "—"))}</div></div>
+      <div class="card"><div class="row"><h2>Live bandwidth</h2><span class="spacer"></span>
+        <span class="small"><span class="in">↓ ${bps(curBw.rx)}</span> &nbsp; <span class="out">↑ ${bps(curBw.tx)}</span></span></div>
+        <p class="small muted">Total WireGuard traffic across the whole management network (every router and gateway), sampled live.</p>
+        <div class="act-wrap"><svg class="act" id="mAct" role="img" aria-label="Live management bandwidth"></svg><div class="tip hidden" id="tip"></div></div>
+        <div class="legend small"><span><i class="sw in"></i> Download (in)</span><span><i class="sw out"></i> Upload (out)</span><span class="muted" id="cNote"></span></div>
+      </div>
       <div class="card"><div class="row"><h2>Connections <span class="small muted">(${conns.length})</span></h2><span class="spacer"></span>
         <span class="small muted">Total ↓ ${bytes(m.total_rx || 0)} · ↑ ${bytes(m.total_tx || 0)}</span></div>
         <p class="small muted">Each adopted router and onsite gateway over the management WireGuard network. <b>↓/↑ are live bandwidth</b> to/from this server (updates every few seconds); the tunnel total is in the tooltip.</p>
@@ -8749,8 +8767,12 @@ async function gatewayMasterPage() {
         </tbody></table></div>` : `<p class="muted">No routers or gateways are connected to the management network yet.</p>`}</div>
     </section></div>`;
   $("gwmBack").addEventListener("click", (e) => { e.preventDefault(); go("gateways"); });
+  activityChart($("mAct"), { traffic: gwmSeries, health: [], range: GWM_WINDOW }, { latency: false, loss: false });
   clearTimeout(gwmTimer);
-  gwmTimer = setTimeout(() => { if (location.hash === "#gwmaster" && !document.hidden) gatewayMasterPage(); }, 5000);
+  gwmTimer = setTimeout(() => {
+    if (location.hash !== "#gwmaster" || document.hidden) return;
+    const y = window.scrollY; gatewayMasterPage().then(() => window.scrollTo({ top: y })).catch(() => {});
+  }, 5000);
 }
 async function gatewayPage(id) {
   let g;

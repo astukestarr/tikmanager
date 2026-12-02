@@ -3,6 +3,12 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.27 - 2026-12-02
+
+- **TikManager Master: live bandwidth chart.** Under System, the Master page now has a **live download/upload chart**
+  of the whole management network — the same chart the router pages use — showing total WireGuard traffic to and from
+  this server over the last few minutes, updating as you watch (with the per-connection bandwidth table below it).
+
 ## 4.20.0-beta.26 - 2026-12-02
 
 - **TikManager Master page: more metrics + per-connection bandwidth.** The Master page now shows router-style host
