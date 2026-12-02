@@ -2347,6 +2347,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(poller.client(d).cloud_dns())
             except RouterError as e:
                 raise HttpError(502, str(e)) from None
+        if m := re.fullmatch(r"/api/devices/(\d+)/queues", path):   # simple queues (bandwidth limits), read live
+            s = self.require(tech=True)
+            d = self.device_for(s, m.group(1))
+            if d["state"] != "adopted" or not d["online"]:
+                raise HttpError(400, "The router is offline.")
+            try:
+                return self.json({"queues": poller.client(d).queues()})
+            except RouterError as e:
+                raise HttpError(502, str(e)) from None
         if m := re.fullmatch(r"/api/devices/(\d+)/wireless", path):   # radios, links and connected clients, read live
             s = self.require()
             d = self.device_for(s, m.group(1))

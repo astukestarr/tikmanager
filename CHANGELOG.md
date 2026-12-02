@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.16 - 2026-12-02
+
+- **Bandwidth (queues).** A router's **Network** tab now shows a **Bandwidth (queues)** card when it has simple queues -
+  each queue's target, its upload / download limits and the current rate (read live).
+- **Dashboard polish:** the Overview no longer repeats **Hardware lifecycle** (Fleet health already summarises it);
+  fixed the missing gap between the KPI tiles and the widgets below; the dashboard tabs and card titles are bolder.
+- **My dashboard:** **Edit layout** is now instant (it renders from cached data and loads only the boards it's
+  missing, in the background, instead of re-fetching everything first). Widgets can also be sized down to a **quarter**
+  width, so you can fit more across a row.
+
 ## 4.20.0-beta.15 - 2026-12-02
 
 - **Fix: the one-click Upgrade button could fail when GitHub's API was briefly rate-limited.** The updater's

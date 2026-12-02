@@ -484,16 +484,15 @@ let mineEdit = false, mineWork = null, mineCtx = null;
 async function dashMine() {
   const layout = mineEdit ? mineWork : mineLayout();
   const needs = new Set(layout.map((it) => WIDGETS.find((w) => w.id === it.id)).filter(Boolean).map((w) => w.need));
-  if (mineEdit) WIDGETS.filter(canUseWidget).forEach((w) => needs.add(w.need));   // editing: load everything the palette can add
-  const jobs = [];
-  if (needs.has("dev")) jobs.push(["dev", Promise.all([api("/api/devices"), api("/api/events")]).then(([devices, events]) => { const adopted = devices.filter((d) => d.state === "adopted"); return { devices, events, adopted, offline: adopted.filter((d) => !d.online) }; })]);
-  if (needs.has("net")) jobs.push(["net", api("/api/dashboard/network")]);
-  if (needs.has("sec")) jobs.push(["sec", api("/api/dashboard/security")]);
-  if (needs.has("maint")) jobs.push(["maint", api("/api/dashboard/maintenance")]);
-  const vals = await Promise.all(jobs.map(([, p]) => p.catch(() => null)));
-  if (!$("dashBody")) return;
-  mineCtx = {}; jobs.forEach(([k], i) => (mineCtx[k] = vals[i]));
-  mineRender();
+  if (mineEdit) WIDGETS.filter(canUseWidget).forEach((w) => needs.add(w.need));   // editing: the palette can add any widget
+  mineCtx = mineCtx || {};
+  mineRender();   // show the layout at once with whatever's already loaded - entering edit mode is instant
+  const FETCH = {
+    dev: () => Promise.all([api("/api/devices"), api("/api/events")]).then(([devices, events]) => { const adopted = devices.filter((d) => d.state === "adopted"); return { devices, events, adopted, offline: adopted.filter((d) => !d.online) }; }),
+    net: () => api("/api/dashboard/network"), sec: () => api("/api/dashboard/security"), maint: () => api("/api/dashboard/maintenance"),
+  };
+  await Promise.all([...needs].filter((k) => mineCtx[k] == null).map((k) =>   // only the boards we don't have yet, in the background
+    FETCH[k]().then((v) => { mineCtx[k] = v; if ($("dashBody")) mineRender(); }).catch(() => {})));
 }
 function mineRender() {
   if (!$("dashBody")) return;
@@ -507,11 +506,11 @@ function mineRender() {
 function mineCell(it) {
   const wdef = WIDGETS.find((w) => w.id === it.id); if (!wdef) return "";
   let body;
-  try { body = mineCtx[wdef.need] != null ? wdef.render(mineCtx) : `<div class="card"><p class="muted">No data for this widget.</p></div>`; }
+  try { body = mineCtx[wdef.need] != null ? wdef.render(mineCtx) : `<div class="card"><p class="muted small">Loading…</p></div>`; }
   catch (e) { body = `<div class="card"><p class="muted">Couldn't render this widget.</p></div>`; }
   return `<div class="w-item" data-id="${esc(it.id)}" data-w="${it.w}" draggable="${mineEdit ? "true" : "false"}">
     ${mineEdit ? `<div class="w-ctrl"><span class="w-grip">⠿ ${esc(wdef.title)}</span><span class="spacer"></span>
-      <button type="button" class="w-size" title="Resize">${it.w >= 12 ? "◫ full" : it.w <= 4 ? "▯ third" : "▭ half"}</button>
+      <button type="button" class="w-size" title="Resize">${it.w >= 12 ? "◫ full" : it.w <= 3 ? "▯ quarter" : it.w <= 4 ? "▯ third" : "▭ half"}</button>
       <button type="button" class="w-del" title="Remove">✕</button></div>` : ""}
     <div class="w-body">${body}</div></div>`;
 }
@@ -547,7 +546,7 @@ function mineMove(id, targetId, after) {
   if (to < 0) mineWork.push(item); else mineWork.splice(after ? to + 1 : to, 0, item);
   mineRender();
 }
-function mineResize(id) { const it = mineWork.find((x) => x.id === id); if (!it) return; const steps = [6, 12, 4]; it.w = steps[(steps.indexOf(it.w) + 1) % steps.length]; mineRender(); }
+function mineResize(id) { const it = mineWork.find((x) => x.id === id); if (!it) return; const steps = [6, 12, 4, 3]; const i = steps.indexOf(it.w); it.w = steps[(i < 0 ? 0 : i + 1) % steps.length]; mineRender(); }
 function mineRemove(id) { mineWork = mineWork.filter((x) => x.id !== id); mineRender(); }
 async function mineSave(layout) {
   try { const r = await post("/api/me/dashboard", { widgets: (layout || []).map((x) => ({ id: x.id, w: x.w })) });
@@ -592,7 +591,6 @@ async function dashOverview() {
       const health = fleetHealthCard(adopted);
       return linksCard ? `<div class="dash-split">${linksCard}${health}</div>` : health;
     })()}
-    ${lifecycleCard(adopted)}
     <div class="card" id="doOffline"><h2>Offline routers</h2>${offline.length ? table(offline, ["state", "org", "name", "last_seen", "last_error"]) : `<p class="muted">Everything is online.</p>`}</div>
     <div class="card"><h2>Recent events</h2>${events.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>Router</th><th>Client</th><th>Event</th><th>Detail</th></tr></thead><tbody>
       ${events.slice(0, 25).map((e) => `<tr class="click" data-dev="${e.device_id}"><td>${when(e.ts)}</td><td>${esc(e.device)}</td><td>${esc(e.org)}</td>
@@ -1005,6 +1003,7 @@ async function router(id) {
         <div class="table-wrap"><table><thead><tr><th>Type</th><th>Name</th><th>Remote end</th><th>Status</th><th>Networks / users</th><th>Traffic</th><th>Notes</th><th></th></tr></thead>
         <tbody>${tunnelRows(d.vpn_found.map((t) => ({ r: d, t })), false)}</tbody></table></div></div>` : ""}
       ${vrrpCard(d)}
+      ${d.online && isTech() ? `<div class="card" id="queuesCard"><h2>Bandwidth (queues)</h2><p class="muted small">Reading…</p></div>` : ""}
       ${d.online ? `<div class="card" id="topoCard"><h2>Network map</h2><p class="muted small">Reading the router's routes, neighbours and devices...</p></div>` : ""}` : ""}
       ${adopted && tab === "wireless" ? (d.online ? `<div class="card" id="wlCard"><div class="row"><h2>Wireless</h2><span class="spacer"></span>
           <input id="wlQ" type="search" placeholder="Search client, IP, MAC" aria-label="Search wireless clients" value="${esc(wlView.q)}">
@@ -1120,6 +1119,7 @@ async function router(id) {
   if ($("bkCard")) loadBackups(d).then(() => { if (rView.backupNow) { rView.backupNow = false; $("bkNow")?.click(); } });
   if ($("dhcpCard")) loadDhcp(d);
   if ($("cdnsCard")) loadCloudDns(d);
+  if ($("queuesCard")) loadQueues(d);
   if ($("uptimeCard")) loadUptime(d);
   if ($("consoleCard")) consoleTab(d);
   if ($("wlCard")) loadWireless(d);
@@ -1322,6 +1322,22 @@ function vrrpCard(d) {
     <div class="table-wrap"><table><thead><tr><th>Instance</th><th>Interface</th><th>VRID</th><th>Priority</th><th>Role</th></tr></thead><tbody>
     ${rows.map((v) => `<tr><td>${esc(v.name || "")}</td><td class="mono small">${esc(v.interface || "")}</td><td>${esc(String(v.vrid ?? ""))}</td><td>${v.priority ?? ""}</td><td>${badge(v)}</td></tr>`).join("")}
     </tbody></table></div></div>`;
+}
+
+async function loadQueues(d) {
+  let x;
+  try { x = await api(`/api/devices/${d.id}/queues`); } catch (e) { if ($("queuesCard")) $("queuesCard").innerHTML = `<h2>Bandwidth (queues)</h2><p class="status err small">${esc(e.message)}</p>`; return; }
+  if (!$("queuesCard")) return;
+  const q = x.queues || [];
+  if (!q.length) { $("queuesCard").innerHTML = `<h2>Bandwidth (queues)</h2><p class="muted small">No simple queues on this router — nothing is bandwidth-limited here.</p>`; return; }
+  const lim = (up, down) => up || down ? `${esc(down || "—")} down / ${esc(up || "—")} up` : `<span class="muted">no limit</span>`;
+  $("queuesCard").innerHTML = `<h2>Bandwidth (queues) <span class="small muted">(${q.length})</span></h2>
+    <p class="small muted">Simple queues on this router — per-target upload / download limits, with the current rate.</p>
+    <div class="table-wrap"><table><thead><tr><th>Queue</th><th>Target</th><th>Limit</th><th>Now</th></tr></thead><tbody>
+    ${q.map((r) => `<tr class="${r.disabled ? "muted" : ""}"><td>${esc(r.name)}${r.disabled ? ` <span class="pill">disabled</span>` : ""}${r.comment ? `<div class="muted small">${esc(r.comment)}</div>` : ""}</td>
+      <td class="mono small">${esc(r.target)}</td><td class="small">${lim(r.up_limit, r.down_limit)}</td>
+      <td class="small nowrap">${r.down_rate || r.up_rate ? `${esc(r.down_rate || "0")} / ${esc(r.up_rate || "0")}` : ""}</td></tr>`).join("")}
+    </tbody></table></div>`;
 }
 
 async function loadCloudDns(d) {

@@ -756,6 +756,19 @@ class RouterOS:
         out.sort(key=lambda x: (x["days"] is None, x["days"] if x["days"] is not None else 1e9))
         return out
 
+    def queues(self):
+        """Simple queues (per-target bandwidth limits) for the router page Bandwidth card. Empty when none configured."""
+        rows = self.optional(lambda: self.get("/queue/simple"), []) or []
+        out = []
+        for q in rows:
+            ml = (q.get("max-limit") or "").split("/")
+            rate = (q.get("rate") or "").split("/")
+            out.append({"name": (q.get("name") or "")[:60], "target": (q.get("target") or "")[:80],
+                        "up_limit": ml[0] if len(ml) > 0 else "", "down_limit": ml[1] if len(ml) > 1 else "",
+                        "up_rate": rate[0] if len(rate) > 0 else "", "down_rate": rate[1] if len(rate) > 1 else "",
+                        "disabled": q.get("disabled") == "true", "comment": (q.get("comment") or "")[:80]})
+        return out
+
     def cloud_dns(self):
         """MikroTik Cloud (DDNS + Back To Home) and DNS settings for the router page card."""
         one = lambda m: (m[0] if isinstance(m, list) and m else m) or {}
@@ -2186,6 +2199,15 @@ class SimRouter:
         out.append(mk("local-ca", "TikManager-Local-CA", 1200, ca=True))
         out.sort(key=lambda x: x["days"])
         return out
+
+    def queues(self):
+        if self.id % 2 == 1:   # about half the demo routers shape traffic
+            return []
+        r = random.Random(self.id * 29 + int(time.time() // 60))
+        return [{"name": "guest-wifi", "target": "10.20.30.0/24", "up_limit": "10M", "down_limit": "20M",
+                 "up_rate": f"{r.randint(1, 8)}M", "down_rate": f"{r.randint(2, 18)}M", "disabled": False, "comment": "Guest network cap"},
+                {"name": f"client-{self.id}", "target": f"192.168.{self.id}.50", "up_limit": "5M", "down_limit": "50M",
+                 "up_rate": f"{r.randint(0, 4)}M", "down_rate": f"{r.randint(5, 45)}M", "disabled": False, "comment": ""}]
 
     def cloud_dns(self):
         bth = self.id % 3 == 0

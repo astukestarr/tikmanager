@@ -1113,3 +1113,9 @@ button, input, select, textarea, .btn { font-family: inherit; }
 .tile .tcol .l { font-weight: 700; }
 .tile .tcol .small, .tile .tcol .muted { flex-basis: 100%; margin-top: 1px; }
 .tile .tcol::before, .tile .tcol::after { display: none; }
+
+/* Dashboard polish (2026-12-02): consistent card spacing + bolder titles */
+#dashBody > * + * { margin-top: 16px; }
+.card h2 { font-weight: 800; }
+.dash-tabs a, .dash-tabs .tab { font-weight: 700; }
+.eyebrow { font-weight: 700; }
