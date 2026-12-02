@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.40 - 2026-12-02
+
+- **Ubuntu Gateway: managed host firewall (nftables).** A gateway's **Settings** now has a **Firewall** section: turn on
+  a managed **nftables** firewall on the box (default-deny inbound), choose how **inbound SSH** is allowed (anywhere,
+  LAN + WireGuard, or WireGuard-only), whether it **answers ping**, and any **extra inbound TCP/UDP ports**. It's
+  lock-out-proof by design — TikManager manages only its own nftables table and always keeps loopback, established
+  traffic and both WireGuard interfaces (management + overlay) open, and permits the overlay's WireGuard port and the
+  overlay↔LAN routing for you. The installer now adds **nftables**, and the agent installs it even on a minimal Ubuntu;
+  turning the section off cleanly removes TikManager's firewall table and leaves the rest of the box's rules alone.
+
 ## 4.20.0-beta.39 - 2026-12-02
 
 - **Fix: a page would keep flipping back to a router you'd left.** If you opened a router and navigated away before it

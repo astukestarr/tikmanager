@@ -19,7 +19,7 @@ SERVER="${SERVER%/}"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y wireguard wireguard-tools python3 curl unattended-upgrades >/dev/null
+apt-get install -y wireguard wireguard-tools python3 curl unattended-upgrades nftables >/dev/null
 
 install -d -m 0700 /etc/tikmanager-gateway
 install -d -m 0700 /etc/wireguard

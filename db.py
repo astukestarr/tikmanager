@@ -412,6 +412,7 @@ CREATE TABLE IF NOT EXISTS gateways (                 -- Ubuntu Gateway (gateway
   agent_version TEXT, last_seen REAL, last_ip TEXT,
   os_info TEXT, wg_status TEXT,                       -- JSON report: system facts, and live overlay peer handshakes
   update_policy TEXT,                                -- JSON: automatic-updates (unattended-upgrades) config the agent applies
+  firewall_policy TEXT,                              -- JSON: host firewall (nftables) policy the agent applies
   created_by TEXT, created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS gateways_hash ON gateways(token_hash);
@@ -605,6 +606,8 @@ class DB:
                     c.execute(f"ALTER TABLE gateway_tunnels ADD COLUMN {col} {ddl}")
         if "gateways" in tables and "update_policy" not in {r[1] for r in c.execute("PRAGMA table_info(gateways)")}:
             c.execute("ALTER TABLE gateways ADD COLUMN update_policy TEXT")
+        if "gateways" in tables and "firewall_policy" not in {r[1] for r in c.execute("PRAGMA table_info(gateways)")}:
+            c.execute("ALTER TABLE gateways ADD COLUMN firewall_policy TEXT")
         if "ipsec_builds" in tables:
             icols = {r[1] for r in c.execute("PRAGMA table_info(ipsec_builds)")}
             for col, ddl in (("p1_life", "TEXT"), ("p2_life", "TEXT"), ("local_nat", "TEXT NOT NULL DEFAULT '[]'"),

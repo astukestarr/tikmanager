@@ -10,6 +10,7 @@ Run periodically by a systemd timer. It:
 Private keys live only in /etc/tikmanager-gateway/{mgmt,overlay}.key and never leave the box; TikManager only ever
 receives the public keys and the status report. The enrol token in config.json is this box's only secret to TikManager.
 """
+import ipaddress
 import json
 import os
 import socket
@@ -41,8 +42,8 @@ def http(method, path, body=None):
         return json.loads(r.read() or b"null")
 
 
-def run(*args, inp=None):
-    return subprocess.run(args, input=inp, capture_output=True, text=True, timeout=30)
+def run(*args, inp=None, timeout=30):
+    return subprocess.run(args, input=inp, capture_output=True, text=True, timeout=timeout)
 
 
 def read_key(p):
@@ -90,6 +91,22 @@ def lan_ip():
         return ip
     except OSError:
         return ""
+
+
+def lan_cidr():
+    """The box's primary LAN network in CIDR (for the SSH-from-LAN firewall rule). Best-effort; '' if unknown."""
+    ip = lan_ip()
+    if not ip:
+        return ""
+    for ln in run("ip", "-o", "-f", "inet", "addr", "show").stdout.splitlines():
+        parts = ln.split()
+        for i, tok in enumerate(parts):
+            if tok == "inet" and i + 1 < len(parts) and parts[i + 1].startswith(ip + "/"):
+                try:
+                    return str(ipaddress.ip_interface(parts[i + 1]).network)
+                except ValueError:
+                    return ""
+    return ""
 
 
 def wg_status(iface):
@@ -186,6 +203,95 @@ def apply_updates(u):
         run("systemctl", "restart", "apt-daily-upgrade.timer")
 
 
+# --- host firewall (nftables), driven by the policy TikManager pushes --------------------------------------------
+# TikManager manages only its own table `inet tikmanager`, so it never touches other nftables rules. Inbound is
+# default-deny, but loopback, established/related and the WireGuard interfaces (tmgw0 management + tmov0 overlay) are
+# ALWAYS accepted - so turning the firewall on can never cut off TikManager's management tunnel or the agent's own
+# phone-home (which is established/return traffic over the box's normal internet route).
+FW_FILE = "/etc/tikmanager-gateway/firewall.nft"
+NFT_CONF = "/etc/nftables.conf"
+FW_INCLUDE = 'include "%s"' % FW_FILE
+
+
+def _ensure_nft():
+    if run("nft", "--version").returncode == 0:
+        return True
+    run("apt-get", "update", timeout=600)
+    env_install = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "nftables"]
+    run(*env_install, timeout=600)
+    return run("nft", "--version").returncode == 0
+
+
+def _set_nft_include(present):
+    """Add or remove the firewall include in /etc/nftables.conf (appended AFTER its `flush ruleset`), so nftables.service
+    loads our table at boot. We never reorder or remove anything else in that file."""
+    try:
+        with open(NFT_CONF, encoding="utf-8") as f:
+            lines = [ln.rstrip("\n") for ln in f]
+    except OSError:
+        lines = ["#!/usr/sbin/nft -f", "flush ruleset"]
+    has = any(ln.strip() == FW_INCLUDE for ln in lines)
+    if present and not has:
+        lines.append(FW_INCLUDE)
+    elif not present and has:
+        lines = [ln for ln in lines if ln.strip() != FW_INCLUDE]
+    else:
+        return
+    with open(NFT_CONF, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def firewall_ruleset(fw, conf):
+    ov_port = int((conf.get("overlay") or {}).get("port") or 51821)
+    inp = ['iif "lo" accept', "ct state established,related accept", "ct state invalid drop",
+           'iifname { "%s", "%s" } accept' % (MGMT_IF, OV_IF)]
+    if fw.get("ping", True):
+        inp += ["meta l4proto icmp accept", "meta l4proto ipv6-icmp accept"]
+    ssh = fw.get("ssh") or "anywhere"
+    if ssh == "anywhere":
+        inp.append("tcp dport 22 accept")
+    elif ssh == "lan":
+        lc = lan_cidr()
+        if lc:
+            inp.append("tcp dport 22 ip saddr %s accept" % lc)
+        # else: reachable only over WireGuard (already accepted above) - we never fall back to open-to-all
+    # ssh == "wg": only via the WireGuard interfaces, which are already accepted
+    inp.append("udp dport %d accept" % ov_port)   # the overlay WireGuard tunnel's inbound port
+
+    def plist(v):
+        return ", ".join(str(int(x)) for x in (v or []))
+    if plist(fw.get("tcp")):
+        inp.append("tcp dport { %s } accept" % plist(fw.get("tcp")))
+    if plist(fw.get("udp")):
+        inp.append("udp dport { %s } accept" % plist(fw.get("udp")))
+    fwd = ["ct state established,related accept", 'iifname "%s" accept' % OV_IF, 'oifname "%s" accept' % OV_IF]
+    return ("#!/usr/sbin/nft -f\n"
+            "table inet tikmanager {}\n"            # ensure it exists so the delete can't fail (atomic replace idiom)
+            "delete table inet tikmanager\n"
+            "table inet tikmanager {\n"
+            "  chain input {\n    type filter hook input priority 0; policy drop;\n    " + "\n    ".join(inp) + "\n  }\n"
+            "  chain forward {\n    type filter hook forward priority 0; policy drop;\n    " + "\n    ".join(fwd) + "\n  }\n"
+            "  chain output {\n    type filter hook output priority 0; policy accept;\n  }\n"
+            "}\n")
+
+
+def apply_firewall(fw, conf):
+    """Apply the pushed nftables policy to our own table. Idempotent (only writes/reloads on change)."""
+    if not isinstance(fw, dict):
+        return
+    if not fw.get("enabled"):   # back out cleanly: drop our table and the include, leave the rest of nftables alone
+        if run("nft", "list", "table", "inet", "tikmanager").returncode == 0:
+            run("nft", "delete", "table", "inet", "tikmanager")
+        _set_nft_include(False)
+        return
+    if not _ensure_nft():
+        return
+    write_conf(FW_FILE, firewall_ruleset(fw, conf))
+    _set_nft_include(True)
+    run("nft", "-f", FW_FILE)                       # apply now - replaces only our table, other tables untouched
+    run("systemctl", "enable", "--now", "nftables")   # and load it on every boot
+
+
 def sync():
     conf = http("GET", "/api/gateway/config")
     for iface, path, text in ((MGMT_IF, MGMT_CONF, mgmt_conf(conf.get("mgmt") or {})),
@@ -197,6 +303,10 @@ def sync():
         apply_updates(conf.get("updates") or {})
     except Exception as e:  # noqa: BLE001 - an update-config hiccup must not stop the WireGuard sync or the report
         print("tikmanager-gateway-agent: updates: %s" % e, file=sys.stderr)
+    try:
+        apply_firewall(conf.get("firewall") or {}, conf)
+    except Exception as e:  # noqa: BLE001 - a firewall hiccup must not stop the report; the next run retries
+        print("tikmanager-gateway-agent: firewall: %s" % e, file=sys.stderr)
     http("POST", "/api/gateway/report", {"os_info": os_info(), "wg_status": wg_status(OV_IF)})
 
 

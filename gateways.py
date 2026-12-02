@@ -61,6 +61,28 @@ def clean_update_policy(raw):
             "auto_reboot": bool(p.get("auto_reboot")), "reboot_hour": ci(p.get("reboot_hour"), 0, 23, 4)}
 
 
+def clean_firewall_policy(raw):
+    """Normalize the host-firewall policy the agent applies with nftables (its own table `inet tikmanager`).
+    {enabled, ssh: anywhere|lan|wg, ping: bool, tcp: [ports], udp: [ports]}. Inbound is default-deny; the agent always
+    keeps loopback, established/related and the WireGuard interfaces (tmgw0 management + tmov0 overlay) open, so turning
+    this on can never cut off TikManager's own management tunnel or lock a tech out of the box."""
+    p = raw if isinstance(raw, dict) else {}
+
+    def ports(v):
+        out = []
+        for x in (v if isinstance(v, list) else str(v or "").replace(",", " ").split()):
+            try:
+                n = int(x)
+            except (TypeError, ValueError):
+                continue
+            if 1 <= n <= 65535 and n not in out:
+                out.append(n)
+        return out[:40]
+    ssh = p.get("ssh")
+    return {"enabled": bool(p.get("enabled")), "ssh": ssh if ssh in ("anywhere", "lan", "wg") else "anywhere",
+            "ping": p.get("ping", True) is not False, "tcp": ports(p.get("tcp")), "udp": ports(p.get("udp"))}
+
+
 def _split_endpoint(endpoint, default_port):
     """A gateway endpoint written as host:port (or just host) -> (host, port). IPv6 in [..]:port is handled."""
     e = str(endpoint or "").strip()
@@ -104,6 +126,7 @@ class Gateways:
                 "agent_version": r.get("agent_version"), "last_seen": r.get("last_seen"), "last_ip": r.get("last_ip"),
                 "os_info": _jl(r.get("os_info"), {}), "wg_status": _jl(r.get("wg_status"), {}),
                 "update_policy": clean_update_policy(_jl(r.get("update_policy"), {})),
+                "firewall_policy": clean_firewall_policy(_jl(r.get("firewall_policy"), {})),
                 "created_by": r.get("created_by"), "created_at": r.get("created_at"), "registered": bool(r.get("wg_pubkey"))}
 
     def get(self, gid):
@@ -227,6 +250,8 @@ class Gateways:
                 pass
         if f.get("update_policy") is not None:
             out["update_policy"] = json.dumps(clean_update_policy(f["update_policy"]))
+        if f.get("firewall_policy") is not None:
+            out["firewall_policy"] = json.dumps(clean_firewall_policy(f["firewall_policy"]))
         if out:
             self.db.run(f"UPDATE gateways SET {', '.join(k + '=?' for k in out)} WHERE id=?", (*out.values(), int(gid)))
         return self.get(gid)
@@ -360,7 +385,8 @@ class Gateways:
                     peers.append({"pubkey": c["pubkey"], "allowed": [f"{c['overlay_ip']}/32"]})
             overlay = {"address": f"{gw_ip}/{net.prefixlen}" if net else "", "port": row["wg_port"] or GW_PORT, "peers": peers}
         return {"name": row["name"], "mgmt": mgmt, "overlay": overlay, "overlay_net": row["overlay_net"] or "",
-                "updates": clean_update_policy(_jl(row["update_policy"], {}))}
+                "updates": clean_update_policy(_jl(row["update_policy"], {})),
+                "firewall": clean_firewall_policy(_jl(row["firewall_policy"], {}))}
 
     # --- gateway <-> remote-router tunnels ------------------------------------------------------------------------
     # The gateway is the hub; each tunnel adds the router as a peer on the gateway's overlay (pushed to the agent via

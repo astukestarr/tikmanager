@@ -9057,6 +9057,19 @@ function gwSettingsCard(g) {
         <label class="field">When <span class="row"><select id="gupDay"><option value="">Every day</option>${days.map((d, i) => `<option value="${i}"${up.weekday === i ? " selected" : ""}>${d}</option>`).join("")}</select><select id="gupHour">${hopt(up.hour ?? 3)}</select></span></label>
       </div>
       <label class="chk gw-up-mt"><input type="checkbox" id="gupReboot" ${up.auto_reboot ? "checked" : ""}> Reboot automatically if an update needs it, at <select id="gupRebootHour">${hopt(up.reboot_hour ?? 4)}</select></label>`; })()}
+    ${(() => { const fw = g.firewall_policy || {}, ssh = fw.ssh || "anywhere";
+      const so = (v, t) => `<option value="${v}"${ssh === v ? " selected" : ""}>${t}</option>`;
+      return `<h3 class="gw-up-h">Firewall</h3>
+      <p class="small muted">A managed <b>nftables</b> firewall on the box — default-deny inbound. TikManager always keeps loopback, established traffic and the WireGuard tunnels (management + overlay) open, so this can't cut off management or lock you out. Installed automatically even on a minimal Ubuntu.</p>
+      <label class="chk"><input type="checkbox" id="gfwEnabled" ${fw.enabled ? "checked" : ""}> Manage this gateway's host firewall</label>
+      <div class="grid2 gw-up-mt">
+        <label class="field">Inbound SSH <select id="gfwSsh">${so("anywhere", "From anywhere")}${so("lan", "LAN + WireGuard only")}${so("wg", "Over WireGuard only")}</select></label>
+        <label class="chk"><input type="checkbox" id="gfwPing" ${fw.ping !== false ? "checked" : ""}> Answer ping (ICMP)</label>
+      </div>
+      <div class="grid2 gw-up-mt">
+        <label class="field">Extra inbound TCP ports <input id="gfwTcp" class="mono" value="${esc((fw.tcp || []).join(" "))}" placeholder="e.g. 443 8080"></label>
+        <label class="field">Extra inbound UDP ports <input id="gfwUdp" class="mono" value="${esc((fw.udp || []).join(" "))}" placeholder="e.g. 1194"></label>
+      </div>`; })()}
     <div class="actions"><button class="btn primary" type="button" id="gwsSave">Save</button><button class="btn" type="button" id="gwsDel">Remove gateway</button><span class="status" id="gwsMsg"></span></div></div>`;
 }
 // Wire the Tunnels card's buttons (shared by the gateway page and the WireGuard Wizard). `rerender` redraws whichever
@@ -9082,7 +9095,8 @@ function gwBind(g) {
   $("gwsSave")?.addEventListener("click", async () => {
     const body = { name: $("gwsName").value, site: $("gwsSite").value, overlay_net: $("gwsOverlay").value, endpoint: $("gwsEndpoint").value, lan_ip: $("gwsLan").value, wg_port: $("gwsPort").value,
       update_policy: { enabled: $("gupEnabled").checked, mode: $("gupMode").value, weekday: $("gupDay").value === "" ? null : Number($("gupDay").value),
-        hour: Number($("gupHour").value), auto_reboot: $("gupReboot").checked, reboot_hour: Number($("gupRebootHour").value) } };
+        hour: Number($("gupHour").value), auto_reboot: $("gupReboot").checked, reboot_hour: Number($("gupRebootHour").value) },
+      firewall_policy: { enabled: $("gfwEnabled").checked, ssh: $("gfwSsh").value, ping: $("gfwPing").checked, tcp: $("gfwTcp").value, udp: $("gfwUdp").value } };
     try { await post(`/api/gateways/${g.id}`, body); $("gwsMsg").textContent = "Saved."; $("gwsMsg").className = "status ok"; gatewayPage(g.id); }
     catch (e) { $("gwsMsg").textContent = e.message; $("gwsMsg").className = "status err"; }
   });
