@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.11 - 2026-12-01
+
+- **Container inventory.** TikManager now lists any **RouterOS 7 containers** running across the fleet, on a new
+  **Containers** card on Security > Vulnerabilities - the router, container name and image, its interface and whether
+  it's running (read every 15 minutes). Containers run real software on the router, so this is a quick way to see where
+  they're in use and spot one you didn't expect. SimRouter grows a couple of demo containers. Manual updated.
+
 ## 4.20.0-beta.10 - 2026-12-01
 
 - **PoE power-cycle.** A port that's powering a device over PoE now has a **⟳ Power-cycle** action on the router's

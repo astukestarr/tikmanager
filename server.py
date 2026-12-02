@@ -2174,6 +2174,21 @@ class Handler(BaseHTTPRequestHandler):
                     out.append({"device_id": d["id"], "device": d["name"], "org": d["org"], "certs_at": d["certs_at"], **c})
             out.sort(key=lambda x: (x.get("days") is None, x.get("days") if x.get("days") is not None else 1e9))
             return self.json({"certs": out, "warn_days": 14, "soon_days": 30})
+        if path == "/api/security/containers":   # RouterOS containers across the fleet (inventory)
+            s = self.require(tech=True)
+            where, args = self.org_scope(s, None, "d.org_id")
+            rows = db.q(f"""SELECT d.id, d.name, d.containers, d.containers_at, o.name AS org FROM devices d LEFT JOIN orgs o ON o.id = d.org_id
+                            WHERE d.state='adopted' AND d.containers IS NOT NULL AND d.containers NOT IN ('', '[]') AND {where}""", args)
+            out = []
+            for d in rows:
+                try:
+                    cs = json.loads(d["containers"] or "[]")
+                except ValueError:
+                    cs = []
+                for c in cs:
+                    out.append({"device_id": d["id"], "device": d["name"], "org": d["org"], "at": d["containers_at"], **c})
+            out.sort(key=lambda x: (x.get("device") or "", x.get("name") or ""))
+            return self.json({"containers": out, "routers": len(rows)})
         if path == "/api/lte":   # LTE/cellular links across the fleet, weakest signal first
             s = self.require()
             where, args = self.org_scope(s, None, "d.org_id")

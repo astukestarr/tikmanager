@@ -283,6 +283,11 @@ class Poller:
                 self.db.run("UPDATE devices SET lte=?, lte_at=? WHERE id=?", (json.dumps(cl.lte()), now, d["id"]))
             except RouterError:
                 pass
+        if now - (d.get("containers_at") or 0) > 900 and hasattr(cl, "containers"):   # RouterOS containers, every 15 minutes
+            try:
+                self.db.run("UPDATE devices SET containers=?, containers_at=? WHERE id=?", (json.dumps(cl.containers()), now, d["id"]))
+            except RouterError:
+                pass
         if now - (d.get("dm_checked") or 0) > 3600 and hasattr(cl, "device_mode"):   # hourly: has RouterOS flagged itself?
             try:
                 dm = cl.device_mode()

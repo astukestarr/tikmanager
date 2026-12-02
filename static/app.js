@@ -5447,6 +5447,20 @@ async function certCard() {
       </tbody></table></div>` : `<p class="muted">No certificates collected yet — they're read hourly from each adopted router.</p>`}`;
 }
 
+async function containersCard() {
+  let x;
+  try { x = await api("/api/security/containers"); } catch (e) { if ($("ctrCard")) $("ctrCard").innerHTML = `<h2>Containers</h2><p class="status err">${esc(e.message)}</p>`; return; }
+  if (!$("ctrCard")) return;
+  const rows = x.containers || [];
+  $("ctrCard").innerHTML = `<h2>Containers <span class="small muted">(${rows.length})</span></h2>
+    <p class="small muted">RouterOS 7 containers running on your routers (read every 15 minutes). Containers run real software on the router — a container you don't recognise is worth a look.</p>
+    ${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>Client</th><th>Container</th><th>Image</th><th>Interface</th><th>Status</th></tr></thead><tbody>
+      ${rows.map((c) => `<tr><td><a href="#router/${c.device_id}">${esc(c.device)}</a></td><td>${c.org ? esc(c.org) : `<span class="muted">—</span>`}</td>
+        <td>${esc(c.name)}</td><td class="mono small">${esc(c.image || "")}</td><td class="small muted">${esc(c.interface || "")}</td>
+        <td>${/running/i.test(c.status) ? `<span class="pill ok">${esc(c.status)}</span>` : `<span class="pill">${esc(c.status || "—")}</span>`}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No containers found on any router.</p>`}`;
+}
+
 async function rosSecCard() {
   let x;
   try { x = await api("/api/security/routeros"); } catch (e) { if ($("rosSec")) $("rosSec").innerHTML = `<h2>RouterOS vulnerabilities</h2><p class="status err">${esc(e.message)}</p>`; return; }
@@ -5707,9 +5721,11 @@ async function vulnsPage() {
     <p class="muted">Routers whose RouterOS has a newer security fix on its channel (from MikroTik's changelogs) or known CVEs for its version
       (NIST's vulnerability database, checked daily). Upgrade them on Maintenance &gt; Upgrades.</p>
     <div class="card" id="rosSec"><h2>RouterOS vulnerabilities</h2><p class="muted small">Loading…</p></div>
-    <div class="card" id="certCard"><h2>Certificates</h2><p class="muted small">Loading…</p></div>`;
+    <div class="card" id="certCard"><h2>Certificates</h2><p class="muted small">Loading…</p></div>
+    <div class="card" id="ctrCard"><h2>Containers</h2><p class="muted small">Loading…</p></div>`;
   rosSecCard();
   certCard();
+  containersCard();
 }
 
 async function cellularPage() {

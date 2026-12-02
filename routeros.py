@@ -756,6 +756,18 @@ class RouterOS:
         out.sort(key=lambda x: (x["days"] is None, x["days"] if x["days"] is not None else 1e9))
         return out
 
+    def containers(self):
+        """RouterOS 7 containers on the router (/container) - name, image, status. Empty when none or unsupported.
+        Useful as a fleet inventory: a container nobody expected is worth a look (containers run real software on the router)."""
+        rows = self.optional(lambda: self.get("/container"), []) or []
+        out = []
+        for c in rows:
+            out.append({"name": (c.get("name") or c.get("comment") or "container")[:60],
+                        "image": (c.get("tag") or c.get("os") or "")[:120], "status": (c.get("status") or "")[:30],
+                        "interface": (c.get("interface") or "")[:40], "root_dir": (c.get("root-dir") or "")[:120],
+                        "logging": c.get("logging") == "true"})
+        return out
+
     def lte(self):
         """LTE / cellular interfaces with signal, for the Cellular page and the weak-signal alert. Empty list when the
         router has no LTE interface - so it's cheap on routers that aren't cellular."""
@@ -2115,6 +2127,14 @@ class SimRouter:
         out.append(mk("local-ca", "TikManager-Local-CA", 1200, ca=True))
         out.sort(key=lambda x: x["days"])
         return out
+
+    def containers(self):
+        if self.id % 5 != 2 and self.id % 4 != 1:   # only a couple of demo routers run containers
+            return []
+        imgs = [("adguardhome", "adguard/adguardhome:latest", "running"), ("pihole", "pihole/pihole:latest", "running"),
+                ("netshoot", "nicolaka/netshoot:latest", "stopped")]
+        p = imgs[self.id % 3]
+        return [{"name": p[0], "image": p[1], "status": p[2], "interface": "veth1", "root_dir": f"usb1/{p[0]}", "logging": True}]
 
     def lte(self):
         which = self.id % 4   # 0: not cellular, 1: strong, 2: fair, 3: weak - so a demo fleet has a mix (and a weak one to alert on)
