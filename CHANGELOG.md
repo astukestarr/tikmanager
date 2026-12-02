@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.32 - 2026-12-02
+
+- **My dashboard: no more empty gaps in the display.** Widgets now **size to their content** when you're just viewing
+  the dashboard (and empty rows collapse), so a widget set taller than its content — like the counts row — no longer
+  leaves a big empty band below it. **Edit mode is unchanged**: it keeps the fixed grid and footprints so you can still
+  place and size widgets precisely; the height you set is the edit-time footprint, and the display packs to content.
+
 ## 4.20.0-beta.31 - 2026-12-02
 
 - **Dashboard templates, part 2: admin board controls.** From the **Templates** dialog an administrator can now
