@@ -1141,3 +1141,8 @@ button, input, select, textarea, .btn { font-family: inherit; }
 .gw-master:hover { background: var(--accent-soft); }
 .gw-master-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 13px; margin-top: 6px; }
 .gw-master-kv > span:nth-child(odd) { color: var(--muted); }
+
+/* TikManager Master: tiny usage meter + right-aligned bandwidth columns */
+.mini-meter { display: inline-block; width: 70px; height: 7px; border-radius: 4px; background: var(--border); vertical-align: middle; overflow: hidden; }
+.mini-meter > span { display: block; height: 100%; background: var(--accent); }
+td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }

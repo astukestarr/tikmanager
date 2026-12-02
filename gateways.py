@@ -67,6 +67,7 @@ class Gateways:
         self.client_for, self.backups = client_for, backups   # RouterOS client factory + backups, for gateway-router tunnels
         self.lock = threading.Lock()
         self.busy = set()   # tunnel ids currently being applied / removed
+        self._xfer_prev = {}   # last {pubkey: (rx, tx, ts)} snapshot, for per-connection live bandwidth on the Master page
 
     # --- management (administrators, through the normal session API) ----------------------------------------------
     def list(self):
@@ -122,18 +123,52 @@ class Gateways:
             info["wireguard"] = r.stdout.split()[1] if r.returncode == 0 and len(r.stdout.split()) > 1 else ""
         except Exception:  # noqa: BLE001 - wg may be absent (dev)
             info["wireguard"] = ""
+        try:
+            info["load"] = [round(x, 2) for x in os.getloadavg()]   # 1/5/15-min load average (Linux/mac; not on Windows)
+        except (OSError, AttributeError):
+            info["load"] = None
         return info
 
     def master(self, version=""):
-        """The TikManager Master card/page: this host's own data + the management WireGuard network it's the hub of."""
+        """The TikManager Master card/page: this host's own data + the management WireGuard network it's the hub of, with
+        per-connection traffic (each router/gateway's tunnel). rx/tx are cumulative bytes from `wg show`; rx_rate/tx_rate
+        are bytes/sec computed against the previous call's snapshot (so a page that refreshes shows live bandwidth)."""
         s = self.wg.s
-        routers = self.db.q("SELECT COUNT(*) AS n FROM devices WHERE state='adopted' AND tunnel_ip IS NOT NULL")
-        gws = self.db.q("SELECT COUNT(*) AS n FROM gateways WHERE state='adopted' AND tunnel_ip IS NOT NULL")
-        online = self.db.q("SELECT COUNT(*) AS n FROM devices WHERE state='adopted' AND online=1 AND tunnel_ip IS NOT NULL")
+        try:
+            xfers = self.wg.transfers()   # {pubkey: (rx, tx, handshake, endpoint)}; {} in dev
+        except Exception:  # noqa: BLE001
+            xfers = {}
+        now, prev, cur = time.time(), self._xfer_prev, {}
+        conns = []
+
+        def add(kind, cid, name, org, tunnel_ip, online, pubkey):
+            x = xfers.get(pubkey) if pubkey else None
+            rx, tx = (x[0], x[1]) if x else (0, 0)
+            c = {"kind": kind, "id": cid, "name": name, "org": org, "tunnel_ip": tunnel_ip, "online": bool(online),
+                 "handshake": x[2] if x else None, "endpoint": (x[3] if x else "") or "", "rx": rx, "tx": tx, "rx_rate": None, "tx_rate": None}
+            if pubkey:
+                cur[pubkey] = (rx, tx, now)
+                p = prev.get(pubkey)
+                if p and now > p[2] and rx >= p[0] and tx >= p[1]:   # ignore counter resets (interface restarted)
+                    dt = now - p[2]
+                    c["rx_rate"], c["tx_rate"] = (rx - p[0]) / dt, (tx - p[1]) / dt
+            conns.append(c)
+
+        for d in self.db.q("""SELECT d.id, d.name, d.tunnel_ip, d.wg_pubkey, d.online, o.name AS org FROM devices d
+                             LEFT JOIN orgs o ON o.id=d.org_id WHERE d.state='adopted' AND d.tunnel_ip IS NOT NULL"""):
+            add("router", d["id"], d["name"], d["org"], d["tunnel_ip"], d["online"], d["wg_pubkey"])
+        for g in self.db.q("""SELECT g.id, g.name, g.tunnel_ip, g.wg_pubkey, g.last_seen, o.name AS org FROM gateways g
+                             LEFT JOIN orgs o ON o.id=g.org_id WHERE g.state='adopted' AND g.tunnel_ip IS NOT NULL"""):
+            add("gateway", g["id"], g["name"], g["org"], g["tunnel_ip"], g["last_seen"] and now - g["last_seen"] < 600, g["wg_pubkey"])
+        self._xfer_prev = cur
+        conns.sort(key=lambda c: (c["tx_rate"] or 0) + (c["rx_rate"] or 0), reverse=True)
+        routers = [c for c in conns if c["kind"] == "router"]
         return {"name": "TikManager Master", "master": True, "version": version, "os_info": self.master_info(),
                 "mgmt_net": s.wg_network, "server_ip": s.wg_server_ip, "endpoint": s.wg_endpoint or "",
                 "wg_port": getattr(s, "wg_port", None), "pubkey_set": bool(s.wg_server_pubkey),
-                "routers": routers[0]["n"], "routers_online": online[0]["n"], "gateways": gws[0]["n"]}
+                "routers": len(routers), "routers_online": sum(1 for c in routers if c["online"]),
+                "gateways": sum(1 for c in conns if c["kind"] == "gateway"), "connections": conns,
+                "total_rx": sum(c["rx"] for c in conns), "total_tx": sum(c["tx"] for c in conns)}
 
     def create(self, org_id, name, user):
         """Make a new gateway for a client. Returns (public row, full token) - the token is shown only this once."""

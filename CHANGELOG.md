@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.26 - 2026-12-02
+
+- **TikManager Master page: more metrics + per-connection bandwidth.** The Master page now shows router-style host
+  health — **CPU load** (1/5/15-min), memory and disk meters, cores and uptime — and a **Connections** table of every
+  adopted router and onsite gateway on the management network, each with its tunnel address, online state, last
+  handshake, and **live bandwidth** (↓ in / ↑ out) to and from this server, with the cumulative tunnel total on hover.
+  The table refreshes every few seconds and sorts the busiest connections to the top.
+
 ## 4.20.0-beta.25 - 2026-12-02
 
 - **Help Center: "Official MikroTik docs" is now a proper two-pane reader.** Renamed from "MikroTik docs"; the list of

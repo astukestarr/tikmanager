@@ -8712,11 +8712,15 @@ function gwShowInstall(install, token) {
   $("gwCopy").addEventListener("click", () => { navigator.clipboard?.writeText(install).then(() => { $("gwCopied").textContent = "Copied."; }).catch(() => {}); });
   $("gwDone").addEventListener("click", () => { $("dlg").close(); gatewaysPage(); });
 }
+let gwmTimer = null;
 async function gatewayMasterPage() {
   let m;
   try { m = await api("/api/gateway-master"); } catch (e) { $("main").innerHTML = `<div class="card"><p class="status err">${esc(e.message)}</p><p><a href="#gateways">← Ubuntu Gateways</a></p></div>`; return; }
   const os = m.os_info || {};
   const kv = (k, v) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`;
+  const meter = (pct) => pct == null ? "—" : `<span class="mini-meter"><span style="width:${Math.max(2, Math.min(100, pct))}%"></span></span> ${pct}%`;
+  const rate = (v) => v == null ? `<span class="muted">—</span>` : `${bytes(v)}/s`;
+  const conns = m.connections || [];
   $("main").innerHTML = `<div class="dev-layout">
     <aside class="card dev-side">
       <a class="small" href="#gateways" id="gwmBack">← Ubuntu Gateways</a>
@@ -8725,18 +8729,28 @@ async function gatewayMasterPage() {
       ${kv("Hostname", esc(os.hostname || "—"))}${kv("Role", "Management hub (WireGuard)")}
       ${kv("Management network", `<span class="mono">${esc(m.mgmt_net || "—")}</span>`)}${kv("This server", `<span class="mono">${esc(m.server_ip || "—")}</span>`)}
       ${kv("Public endpoint", `<span class="mono small">${esc(m.endpoint || "—")}</span>`)}
+      ${kv("Connections", `${m.routers_online + (conns.filter((c) => c.kind === "gateway" && c.online).length)} up / ${conns.length}`)}
     </aside>
     <section class="dev-main">
       <div class="card"><h2>System</h2><div class="grid2">
-        ${kv("Distribution", esc(os.distro || "—"))}${kv("Kernel", `<span class="mono small">${esc(os.kernel || "—")}</span>`)}${kv("Cores", os.cores ?? "—")}${kv("WireGuard", esc(os.wireguard || "—"))}
-        ${kv("Memory", os.mem_pct != null ? os.mem_pct + "%" : "—")}${kv("Disk", os.disk_pct != null ? os.disk_pct + "%" : "—")}${kv("Uptime", esc(os.uptime || "—"))}</div></div>
-      <div class="card"><h2>Management WireGuard network</h2>
-        <p class="small muted">Every adopted router and onsite gateway connects back to this server over this network. It's the always-on hub — it isn't approved or removed like an onsite gateway.</p>
-        <div class="grid2">
-          ${kv("Network", `<span class="mono">${esc(m.mgmt_net || "—")}</span>`)}${kv("This server's address", `<span class="mono">${esc(m.server_ip || "—")}</span>`)}
-          ${kv("Routers connected", `${m.routers_online} online / ${m.routers} total`)}${kv("Gateways connected", m.gateways)}</div></div>
+        ${kv("Distribution", esc(os.distro || "—"))}${kv("Kernel", `<span class="mono small">${esc(os.kernel || "—")}</span>`)}
+        ${kv("CPU cores", os.cores ?? "—")}${kv("Load (1 / 5 / 15 m)", os.load ? `<span class="mono">${os.load.join("  ")}</span>` : "—")}
+        ${kv("Memory", meter(os.mem_pct))}${kv("Disk", meter(os.disk_pct))}
+        ${kv("Uptime", esc(os.uptime || "—"))}${kv("WireGuard", esc(os.wireguard || "—"))}</div></div>
+      <div class="card"><div class="row"><h2>Connections <span class="small muted">(${conns.length})</span></h2><span class="spacer"></span>
+        <span class="small muted">Total ↓ ${bytes(m.total_rx || 0)} · ↑ ${bytes(m.total_tx || 0)}</span></div>
+        <p class="small muted">Each adopted router and onsite gateway over the management WireGuard network. <b>↓/↑ are live bandwidth</b> to/from this server (updates every few seconds); the tunnel total is in the tooltip.</p>
+        ${conns.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Address</th><th>Status</th><th>Last handshake</th><th class="num">↓ in</th><th class="num">↑ out</th></tr></thead><tbody>
+          ${conns.map((c) => `<tr><td>${c.kind === "gateway" ? `<a href="#gateway/${c.id}">${esc(c.name)}</a>` : `<a href="#router/${c.id}">${esc(c.name)}</a>`}${c.org ? ` <span class="small muted">${esc(c.org)}</span>` : ""}</td>
+            <td><span class="pill">${c.kind}</span></td><td class="mono small">${esc(c.tunnel_ip || "")}</td>
+            <td>${c.online ? `<span class="dot on"></span>online` : `<span class="dot off"></span>offline`}</td>
+            <td class="small">${c.handshake ? ago(c.handshake) : "—"}</td>
+            <td class="num" title="${bytes(c.rx || 0)} total">${rate(c.rx_rate)}</td><td class="num" title="${bytes(c.tx || 0)} total">${rate(c.tx_rate)}</td></tr>`).join("")}
+        </tbody></table></div>` : `<p class="muted">No routers or gateways are connected to the management network yet.</p>`}</div>
     </section></div>`;
   $("gwmBack").addEventListener("click", (e) => { e.preventDefault(); go("gateways"); });
+  clearTimeout(gwmTimer);
+  gwmTimer = setTimeout(() => { if (location.hash === "#gwmaster" && !document.hidden) gatewayMasterPage(); }, 5000);
 }
 async function gatewayPage(id) {
   let g;
