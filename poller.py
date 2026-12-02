@@ -293,6 +293,11 @@ class Poller:
                 self.db.run("UPDATE devices SET fw_audit=?, fw_audit_at=? WHERE id=?", (json.dumps(cl.fw_exposure()), now, d["id"]))
             except RouterError:
                 pass
+        if now - (d.get("vrrp_at") or 0) > 600 and hasattr(cl, "vrrp"):   # VRRP (gateway HA) state, every 10 minutes
+            try:
+                self.db.run("UPDATE devices SET vrrp=?, vrrp_at=? WHERE id=?", (json.dumps(cl.vrrp()), now, d["id"]))
+            except RouterError:
+                pass
         if now - (d.get("dm_checked") or 0) > 3600 and hasattr(cl, "device_mode"):   # hourly: has RouterOS flagged itself?
             try:
                 dm = cl.device_mode()

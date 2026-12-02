@@ -1003,6 +1003,7 @@ async function router(id) {
       ${d.vpn_found && d.vpn_found.length ? `<div class="card"><div class="row"><h2>VPNs on this router</h2><span class="spacer"></span><span class="small muted">read ${ago(d.vpn_inv_at)}</span></div>
         <div class="table-wrap"><table><thead><tr><th>Type</th><th>Name</th><th>Remote end</th><th>Status</th><th>Networks / users</th><th>Traffic</th><th>Notes</th><th></th></tr></thead>
         <tbody>${tunnelRows(d.vpn_found.map((t) => ({ r: d, t })), false)}</tbody></table></div></div>` : ""}
+      ${vrrpCard(d)}
       ${d.online ? `<div class="card" id="topoCard"><h2>Network map</h2><p class="muted small">Reading the router's routes, neighbours and devices...</p></div>` : ""}` : ""}
       ${adopted && tab === "wireless" ? (d.online ? `<div class="card" id="wlCard"><div class="row"><h2>Wireless</h2><span class="spacer"></span>
           <input id="wlQ" type="search" placeholder="Search client, IP, MAC" aria-label="Search wireless clients" value="${esc(wlView.q)}">
@@ -1308,6 +1309,19 @@ const dhcpKey = {   // how each sortable column compares (numbers sort numerical
   status: (l) => l.status || "", type: (l) => (l.dynamic ? "dynamic" : "static"),
   last_seen: (l) => (l.last_seen == null ? Infinity : l.last_seen), expires: (l) => (l.expires == null ? Infinity : l.expires),
 };
+function vrrpCard(d) {
+  let rows = [];
+  try { rows = JSON.parse(d.vrrp || "[]") || []; } catch (e) { rows = []; }
+  if (!rows.length) return "";
+  const badge = (v) => v.invalid ? `<span class="pill bad">invalid</span>` : v.disabled ? `<span class="pill">disabled</span>`
+    : !v.running ? `<span class="pill bad">down</span>` : v.master ? `<span class="pill ok">master</span>` : v.backup ? `<span class="pill">backup</span>` : `<span class="pill">up</span>`;
+  return `<div class="card"><div class="row"><h2>High availability (VRRP)</h2><span class="spacer"></span><span class="small muted">read ${ago(d.vrrp_at)}</span></div>
+    <p class="small muted">Virtual Router Redundancy — two routers share a gateway IP; the one with the higher priority is <b>master</b>, the other stands by as <b>backup</b>. An <b>invalid</b> or <b>down</b> instance means the failover isn't protecting this gateway.</p>
+    <div class="table-wrap"><table><thead><tr><th>Instance</th><th>Interface</th><th>VRID</th><th>Priority</th><th>Role</th></tr></thead><tbody>
+    ${rows.map((v) => `<tr><td>${esc(v.name || "")}</td><td class="mono small">${esc(v.interface || "")}</td><td>${esc(String(v.vrid ?? ""))}</td><td>${v.priority ?? ""}</td><td>${badge(v)}</td></tr>`).join("")}
+    </tbody></table></div></div>`;
+}
+
 async function loadDhcp(d) {
   let x;
   try { x = await api(`/api/devices/${d.id}/dhcp`); }

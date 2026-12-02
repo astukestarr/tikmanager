@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.13 - 2026-12-02
+
+- **VRRP (gateway high-availability) monitoring.** When a router runs VRRP, its router page **Network** tab now shows a
+  **High availability (VRRP)** card with each instance's interface, VRID, priority and role (master / backup), read
+  every ten minutes. An **invalid** or **down** instance - meaning the failover isn't protecting that gateway - is
+  flagged, and a new **vrrp** alert fires when one goes bad. SimRouter grows a VRRP pair for the demo. Manual updated.
+
 ## 4.20.0-beta.12 - 2026-12-02
 
 - **Fleet firewall exposure audit.** A new **Firewall exposure** card on Security > Vulnerabilities checks every

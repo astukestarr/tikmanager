@@ -756,6 +756,17 @@ class RouterOS:
         out.sort(key=lambda x: (x["days"] is None, x["days"] if x["days"] is not None else 1e9))
         return out
 
+    def vrrp(self):
+        """VRRP interfaces (gateway high availability) and their state (/interface/vrrp). Empty when none configured."""
+        rows = self.optional(lambda: self.get("/interface/vrrp"), []) or []
+        out = []
+        for r in rows:
+            out.append({"name": r.get("name"), "interface": r.get("interface") or r.get("on-interface") or "",
+                        "vrid": r.get("vrid"), "priority": _int(r.get("priority")), "master": r.get("master") == "true",
+                        "backup": r.get("backup") == "true", "invalid": r.get("invalid") == "true",
+                        "running": r.get("running") == "true", "disabled": r.get("disabled") == "true", "version": r.get("version")})
+        return out
+
     def fw_exposure(self):
         """Firewall / service exposure findings for this router (reads /ip service + /ip firewall filter)."""
         services = self.optional(lambda: self.get("/ip/service"), []) or []
@@ -2163,6 +2174,15 @@ class SimRouter:
         out.append(mk("local-ca", "TikManager-Local-CA", 1200, ca=True))
         out.sort(key=lambda x: x["days"])
         return out
+
+    def vrrp(self):
+        if self.id % 3 == 2:   # only some demo routers are in a VRRP (HA) pair
+            return []
+        master = self.id % 3 == 0
+        invalid = self.id % 7 == 3   # one demo router's VRRP is invalid (for the alert)
+        return [{"name": "vrrp-gw", "interface": "bridge-lan", "vrid": "50", "priority": 200 if master else 100,
+                 "master": master and not invalid, "backup": not master and not invalid, "invalid": invalid,
+                 "running": not invalid, "disabled": False, "version": "3"}]
 
     def fw_exposure(self):
         out = []

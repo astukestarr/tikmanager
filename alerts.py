@@ -38,6 +38,7 @@ KINDS = {   # kind -> (label, on by default, threshold name, default threshold)
     "cert": ("Router certificate expiring soon or expired (a cert the router presents, e.g. HTTPS / SSTP / hotspot)", True, "days", 14),
     "lte": ("Cellular link weak or not registered (an LTE interface with poor signal or no network - Monitoring > Cellular)", True, None, None),
     "firewall": ("Firewall exposure (a management service open to any address, or an input chain with no catch-all drop)", True, None, None),
+    "vrrp": ("VRRP (gateway HA) instance invalid or down - the failover isn't protecting that gateway", True, None, None),
     "backup_failed": ("Configuration backup failed", True, None, None),
     "security": ("Security warnings (password guessing, a sign-in right after failures ...)", True, None, None),
     "server": ("Server security check finds a FAIL", True, None, None),
@@ -180,6 +181,20 @@ class Alerts:
                     out[f"firewall:{d['id']}"] = ("firewall", d["id"], d["org_id"], short(f"{label(d)}: firewall exposure - {first.get('text')}{extra}"),
                         f"{label(d)} has {len(high)} high-risk firewall / service exposure finding{'s' if len(high) != 1 else ''}: "
                         + "; ".join(f.get("text", "") for f in high[:4]) + ". Restrict the service to your management addresses, or add an input drop rule.")
+        if k.get("vrrp", {}).get("on"):
+            for d in devs:
+                try:
+                    vs = json.loads(d.get("vrrp") or "[]") or []
+                except ValueError:
+                    vs = []
+                for v in vs:
+                    if v.get("disabled"):
+                        continue
+                    if v.get("invalid") or not v.get("running"):
+                        why = "is invalid (check its settings)" if v.get("invalid") else "is down"
+                        out[f"vrrp:{d['id']}:{v.get('name')}"] = ("vrrp", d["id"], d["org_id"], short(f"{label(d)}: VRRP '{v.get('name')}' {why}"),
+                            f"The VRRP instance '{v.get('name')}' on {label(d)} (interface {v.get('interface')}, VRID {v.get('vrid')}) {why}. "
+                            "Gateway failover isn't protecting this network until it's healthy again.")
         remote = getattr(self, "remote", None)
         if k.get("remote_access", {}).get("on") and remote:
             for f in remote.flagged(now - 3600):
