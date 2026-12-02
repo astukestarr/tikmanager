@@ -434,6 +434,14 @@ CREATE TABLE IF NOT EXISTS gateway_clients (          -- a Windows/laptop WireGu
   dl_token_hash TEXT, dl_expires REAL,               -- one-time download token
   created_by TEXT, created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dash_templates (           -- a saved dashboard layout (widgets) a user can load, or an admin can publish to everyone
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  layout TEXT NOT NULL DEFAULT '[]',                  -- JSON: [{id,x,y,w,h}, ...] (same shape as users.prefs.dash.widgets)
+  owner_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,   -- the person who made it (NULL = a built-in / system template)
+  published INTEGER NOT NULL DEFAULT 0,               -- 1 = live for everyone (admins publish up to a cap)
+  created_by TEXT, created_at REAL NOT NULL, updated_at REAL
+);
 -- IPAM (IP Address Management): a separated workspace at /ipam. Subnets/addresses are discovered live from the
 -- managed routers and overlaid on manual records. A subnet can belong to a client (org_id) and/or a free-form section.
 CREATE TABLE IF NOT EXISTS ipam_sections (            -- free-form folders for shared / infrastructure space (nested)

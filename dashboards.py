@@ -180,3 +180,98 @@ def mobile(db, rows, tech, now=None):
             "alerts": alerts, "events": events,
             "routers": [{"id": r["id"], "name": r["name"], "org": r.get("org") or "", "online": bool(r["online"]), "site": r.get("site") or "",
                          "ip": r.get("wan_ip") or r.get("public_ip") or "", "model": r.get("model") or ""} for r in rows]}
+
+
+# --- Dashboard templates (saved widget layouts) -----------------------------------------------------------------------
+# A template is a named widget layout - the same shape as users.prefs.dash.widgets (My dashboard). Anyone (staff or a
+# client-portal user) can save their own and load one; an administrator can publish up to MAX_PUBLISHED so everyone can
+# pick them. Same functional style as the boards above: each takes `db` first.
+MAX_PUBLISHED = 10
+BOARDS = ("mine", "overview", "network", "security", "maintenance")
+BOARD_NAMES = {"mine": "My dashboard", "overview": "Overview", "network": "Network", "security": "Security", "maintenance": "Maintenance"}
+
+
+def clean_widgets(raw):
+    """Validate a widget layout to [{id,x,y,w,h}] - ids are short slugs, positions clamped. Shared by templates + prefs."""
+    def ci(v, lo, hi, dv):
+        try:
+            return min(hi, max(lo, int(v)))
+        except (TypeError, ValueError):
+            return dv
+    out = []
+    for it in (raw or [])[:60]:
+        if isinstance(it, dict) and isinstance(it.get("id"), str) and re.fullmatch(r"[a-z0-9-]{1,40}", it["id"]):
+            w = ci(it.get("w"), 1, 12, 6)
+            out.append({"id": it["id"], "x": ci(it.get("x"), 0, 12 - w, 0), "y": ci(it.get("y"), 0, 400, 0), "w": w, "h": ci(it.get("h"), 1, 12, 3)})
+    return out
+
+
+def _tpl_pub(r, uid):
+    r = dict(r)
+    try:
+        n = len(json.loads(r["layout"] or "[]"))
+    except (ValueError, TypeError):
+        n = 0
+    return {"id": r["id"], "name": r["name"], "widgets": n, "mine": r["owner_user_id"] == uid,
+            "published": bool(r["published"]), "created_by": r.get("created_by"), "created_at": r.get("created_at")}
+
+
+def tpl_list(db, uid, is_admin=False):
+    """Templates this user can load: their own plus every published one (admins see all, to manage them)."""
+    if is_admin:
+        rows = db.q("SELECT * FROM dash_templates ORDER BY published DESC, name COLLATE NOCASE")
+    else:
+        rows = db.q("SELECT * FROM dash_templates WHERE owner_user_id=? OR published=1 ORDER BY published DESC, name COLLATE NOCASE", (uid,))
+    return [_tpl_pub(r, uid) for r in rows]
+
+
+def tpl_get(db, tid, uid, is_admin=False):
+    r = db.one("SELECT * FROM dash_templates WHERE id=?", (int(tid),))
+    if not r or (r["owner_user_id"] != uid and not r["published"] and not is_admin):
+        return None
+    try:
+        wl = clean_widgets(json.loads(r["layout"] or "[]"))
+    except (ValueError, TypeError):
+        wl = []
+    return {"id": r["id"], "name": r["name"], "widgets": wl}
+
+
+def tpl_create(db, uid, name, widgets, created_by):
+    name = " ".join(str(name or "").split())[:60] or "My template"
+    now = time.time()
+    return db.run("""INSERT INTO dash_templates (name, layout, owner_user_id, published, created_by, created_at, updated_at)
+                     VALUES (?,?,?,0,?,?,?)""", (name, json.dumps(clean_widgets(widgets)), uid, created_by, now, now))
+
+
+def _tpl_own_or_admin(db, tid, uid, is_admin):
+    r = db.one("SELECT * FROM dash_templates WHERE id=?", (int(tid),))
+    if not r:
+        raise ValueError("That template no longer exists.")
+    if r["owner_user_id"] != uid and not is_admin:
+        raise ValueError("You can only change your own templates.")
+    return r
+
+
+def tpl_rename(db, tid, uid, name, is_admin=False):
+    r = _tpl_own_or_admin(db, tid, uid, is_admin)
+    db.run("UPDATE dash_templates SET name=?, updated_at=? WHERE id=?", (" ".join(str(name or "").split())[:60] or r["name"], time.time(), int(tid)))
+
+
+def tpl_delete(db, tid, uid, is_admin=False):
+    _tpl_own_or_admin(db, tid, uid, is_admin)
+    db.run("DELETE FROM dash_templates WHERE id=?", (int(tid),))
+
+
+def tpl_published_count(db):
+    return db.one("SELECT COUNT(*) AS n FROM dash_templates WHERE published=1")["n"]
+
+
+def tpl_set_published(db, tid, on, is_admin):
+    if not is_admin:
+        raise ValueError("Only an administrator can publish templates.")
+    r = db.one("SELECT published FROM dash_templates WHERE id=?", (int(tid),))
+    if not r:
+        raise ValueError("That template no longer exists.")
+    if on and not r["published"] and tpl_published_count(db) >= MAX_PUBLISHED:
+        raise ValueError(f"You can publish at most {MAX_PUBLISHED} templates. Unpublish one first.")
+    db.run("UPDATE dash_templates SET published=?, updated_at=? WHERE id=?", (1 if on else 0, time.time(), int(tid)))

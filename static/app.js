@@ -551,8 +551,9 @@ function mineToolbar() {
     ? `<button class="btn primary" type="button" id="mineAddBtn">+ Add widget</button>
        <button class="btn" type="button" id="mineDoneBtn">Save</button>
        <button class="btn ghost" type="button" id="mineCancelBtn">Cancel</button>
-       <span class="small muted">Drag a widget anywhere · change its width / height or remove it with the controls on each one.</span>`
+       <span class="spacer"></span><button class="btn" type="button" id="mineTplBtn">Templates</button>`
     : `<span class="small muted">Your widgets — arrange this dashboard however you like.</span><span class="spacer"></span>
+       <button class="btn" type="button" id="mineTplBtn">Templates</button>
        <button class="btn" type="button" id="mineEditBtn">Edit layout</button>`}</div>`;
 }
 function mineBind() {
@@ -564,6 +565,7 @@ function mineBind() {
     mineEdit = false; mineWork = null; mineRender();
   });
   $("mineAddBtn")?.addEventListener("click", mineOpenPalette);
+  $("mineTplBtn")?.addEventListener("click", mineTemplatesDialog);
   if (!mineEdit) return;
   const grid = $("dashBody").querySelector(".w-grid"); if (!grid) return;
   grid.querySelectorAll(".w-item").forEach((el) => {
@@ -599,6 +601,48 @@ function mineOpenPalette() {
   dialog(`<h2>Add a widget</h2>${avail.length ? cats.map((cat) => `<h3>${esc(cat)}</h3><div class="w-pal">${avail.filter((w) => w.cat === cat).map((w) => `<button type="button" class="w-pal-item" data-add="${esc(w.id)}">${esc(w.title)}</button>`).join("")}</div>`).join("") : `<p class="muted">Every widget is already on your dashboard.</p>`}
     <div class="actions"><button class="btn" type="button" data-close>Close</button></div>`);
   $("dlg").querySelectorAll("[data-add]").forEach((b) => b.addEventListener("click", () => { const w = WIDGETS.find((x) => x.id === b.dataset.add); if (w) { const y = mineWork.reduce((m, it) => Math.max(m, it.y + it.h), 0); mineWork.push({ id: w.id, x: 0, y, w: Math.min(12, w.w || 6), h: 3 }); } $("dlg").close(); mineRender(); }));
+}
+async function mineTemplatesDialog() {
+  let x;
+  try { x = await api("/api/dashboard/templates"); } catch (e) { alert(e.message); return; }
+  const tpls = x.templates || [];
+  const reload = () => { $("dlg").close(); mineTemplatesDialog(); };
+  const err = (e) => { const m = $("tplMsg"); if (m) { m.textContent = e.message; m.className = "status err"; } };
+  dialog(`<h2>Dashboard templates</h2>
+    <p class="small muted">Save your current layout as a template, or load one into My dashboard (you review it before saving).</p>
+    <label class="field">Save current dashboard as a template
+      <span class="row"><input id="tplName" maxlength="60" placeholder="e.g. NOC view"><button class="btn primary" type="button" id="tplSave">Save</button></span></label>
+    <h3>Load a template</h3>
+    ${tpls.length ? `<div class="tpl-list">${tpls.map((t) => `<div class="tpl-row">
+        <div><b>${esc(t.name)}</b> <span class="small muted">${t.widgets} widget${t.widgets === 1 ? "" : "s"}${t.published ? ` · <span class="pill">Published</span>` : ""}${t.mine ? " · yours" : (t.created_by ? " · by " + esc(t.created_by) : "")}</span></div>
+        <span class="spacer"></span>
+        <button class="btn small" type="button" data-tplload="${t.id}">Load</button>
+        ${x.can_publish ? `<button class="btn small" type="button" data-tplpub="${t.id}">${t.published ? "Unpublish" : "Publish"}</button>` : ""}
+        ${(t.mine || x.can_publish) ? `<button class="btn small ghost" type="button" data-tpldel="${t.id}">Delete</button>` : ""}</div>`).join("")}</div>`
+      : `<p class="muted">No templates yet. Save your current dashboard above to create the first one.</p>`}
+    ${x.can_publish ? `<p class="small muted">Published templates are available to every user — ${x.published}/${x.max} published.</p>` : ""}
+    <div class="actions"><button class="btn" type="button" data-close>Close</button><span class="status" id="tplMsg"></span></div>`);
+  $("tplSave").addEventListener("click", async () => {
+    const layout = mineEdit ? mineWork : mineLayout();
+    if (!layout.length) { err({ message: "Add some widgets first." }); return; }
+    try { await post("/api/dashboard/templates", { name: $("tplName").value, widgets: layout }); reload(); } catch (e) { err(e); }
+  });
+  document.querySelectorAll("[data-tplload]").forEach((b) => b.addEventListener("click", () => loadTemplate(Number(b.dataset.tplload))));
+  document.querySelectorAll("[data-tplpub]").forEach((b) => b.addEventListener("click", async () => {
+    const t = tpls.find((z) => z.id === Number(b.dataset.tplpub));
+    try { await post(`/api/dashboard/templates/${b.dataset.tplpub}/${t && t.published ? "unpublish" : "publish"}`, {}); reload(); } catch (e) { err(e); }
+  }));
+  document.querySelectorAll("[data-tpldel]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Delete this template?")) return;
+    try { await post(`/api/dashboard/templates/${b.dataset.tpldel}/delete`, {}); reload(); } catch (e) { err(e); }
+  }));
+}
+async function loadTemplate(tid) {
+  let t;
+  try { t = await api(`/api/dashboard/templates/${tid}`); } catch (e) { alert(e.message); return; }
+  $("dlg").close();
+  mineEdit = true; mineWork = (t.widgets || []).map((w) => ({ ...w }));   // load into edit mode so the user reviews, then Saves (or Cancels to keep the old one)
+  dashMine();
 }
 
 async function dashOverview() {

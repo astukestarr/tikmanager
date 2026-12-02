@@ -2171,6 +2171,17 @@ class Handler(BaseHTTPRequestHandler):
                    else dashboards.mobile(db, rows, s["kind"] == "tech") if board == "mobile"
                    else dashboards.security(db, rows, geo if geo.meta() else None, autoblock, region))
             return self.json({**out, "read_at": time.time()})
+        if path == "/api/dashboard/templates":   # saved dashboard layouts: the user's own + published ones (any signed-in user)
+            s = self.require()
+            adm = s["kind"] == "tech" and roles.is_admin(s)
+            return self.json({"templates": dashboards.tpl_list(db, s["user_id"], adm), "can_publish": adm,
+                              "published": dashboards.tpl_published_count(db), "max": dashboards.MAX_PUBLISHED})
+        if m := re.fullmatch(r"/api/dashboard/templates/(\d+)", path):   # one template's layout, to load it
+            s = self.require()
+            t = dashboards.tpl_get(db, int(m.group(1)), s["user_id"], s["kind"] == "tech" and roles.is_admin(s))
+            if not t:
+                raise HttpError(404, "That template isn't available.")
+            return self.json(t)
         if path == "/api/region":   # Security > Region blocking: the country data, one client's policy and its routers
             self.require(tech=True)
             orgs = db.q("SELECT id, name FROM orgs ORDER BY name")
@@ -2712,6 +2723,29 @@ class Handler(BaseHTTPRequestHandler):
             prefs["dash"] = {"widgets": widgets}
             db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(prefs), s["user_id"]))
             return self.json({"ok": True, "dash": prefs["dash"]})
+        if path == "/api/dashboard/templates":   # save a new template from a widget layout (any signed-in user)
+            b = self.body()
+            try:
+                tid = dashboards.tpl_create(db, s["user_id"], b.get("name"), b.get("widgets") or [], s["email"])
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "dashboard template saved", b.get("name") or str(tid), self.client_ip())
+            return self.json({"ok": True, "id": tid})
+        if m := re.fullmatch(r"/api/dashboard/templates/(\d+)/(delete|publish|unpublish|rename)", path):
+            b = self.body()
+            adm = s["kind"] == "tech" and roles.is_admin(s)
+            act, tid = m.group(2), int(m.group(1))
+            try:
+                if act == "delete":
+                    dashboards.tpl_delete(db, tid, s["user_id"], adm)
+                elif act == "rename":
+                    dashboards.tpl_rename(db, tid, s["user_id"], b.get("name"), adm)
+                else:
+                    dashboards.tpl_set_published(db, tid, act == "publish", adm)
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], f"dashboard template {act}", str(tid), self.client_ip())
+            return self.json({"ok": True})
         if path == "/api/logout":
             sessions.end(read_cookie(self.headers.get("Cookie"), SESSION_COOKIE))
             db.audit(s["email"], "sign-out", ip=self.client_ip())

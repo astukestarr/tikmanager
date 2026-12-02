@@ -1151,3 +1151,7 @@ button, input, select, textarea, .btn { font-family: inherit; }
 .mini-meter { display: inline-block; width: 70px; height: 7px; border-radius: 4px; background: var(--border); vertical-align: middle; overflow: hidden; }
 .mini-meter > span { display: block; height: 100%; background: var(--accent); }
 td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Dashboard templates dialog */
+.tpl-list { max-height: 320px; overflow-y: auto; margin: 6px 0; }
+.tpl-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }

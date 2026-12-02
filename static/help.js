@@ -102,6 +102,8 @@ const MANUAL = [
       { h: "My dashboard — arrange your own" },
       "**My dashboard** is the first tab and it's yours to lay out, on a free 12-column grid. Click **Edit layout** and you can **drag a widget anywhere** on the grid, change its **width** (quarter, third, half or full) and its **height**, and **remove** the ones you don't want; **+ Add widget** opens a catalog of everything the ready-made boards show — fleet counts, the fleet-health bar, links-down, lifecycle, offline routers, recent events, plus the network, security and maintenance cards. Widgets never overlap — drop one where another sits and the others shuffle down, and you can leave gaps wherever you like. Click **Done** to save.",
       "Your layout is saved to **your account**, so it follows you to any device you sign in on, and it's yours alone — it doesn't change what anyone else sees. Technician-only widgets only appear for technicians.",
+      { h: "Templates" },
+      "The **Templates** button lets you **save your current layout as a template** and **load a template** into My dashboard (it opens in edit mode so you can review and Save, or Cancel to keep what you had). You can keep as many of your own as you like. An **administrator** can **publish** up to ten templates so they're available to everyone — handy for a standard \"NOC view\" or a client-friendly layout. Templates work for staff and client-portal users alike.",
     ] },
     { id: "wizards", title: "Router Wizard", body: [
       "Wizards build a piece of configuration for you and push it, instead of hand-typing it on each router.",

@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.30 - 2026-12-02
+
+- **Dashboard templates (new).** A **Templates** button on My dashboard lets anyone **save their current layout as a
+  template** and **load a template** (it opens in edit mode to review, then Save or Cancel). Keep as many of your own as
+  you like. An **administrator** can **publish** up to ten templates so every user — staff or client-portal — can pick
+  them. (Admin board controls — turn boards on/off, rename them, and set a template as a board's default — come next.)
+
 ## 4.20.0-beta.29 - 2026-12-02
 
 - **Dashboard edit mode: softer, neutral styling.** The widget-footprint highlight is now a subtle **grey** (it was
