@@ -98,6 +98,7 @@ const MANUAL = [
       "To bring a new MikroTik under management, run the adoption one-liner on it (TikManager shows the exact command). Once adopted, TikManager polls it, charts its traffic and health, backs it up and can upgrade it.",
       { h: "The router page" },
       "Click any device to open its page: an overview, interfaces and traffic charts, an **Uptime** history bar (how much of the last day / week / month it was online), its backups, and a **Console** tab that runs a single RouterOS command through the API (audited — it is a command runner, not a full SSH session; Winbox stays the place for interactive work).",
+      "On the **Ports** tab, a port that's powering a device over **PoE** shows a **⟳ cycle** button: it briefly cuts power to that port to reboot the attached device — a camera, access point or phone — without a trip to the site. It's audited, and available to technicians who can change configuration (and client users with the Troubleshoot role).",
     ] },
     { id: "unifi", title: "UniFi / UISP", body: [
       "If you connect a UniFi or UISP controller (Admin > Integrations), its sites, gateways, switches and access points show up here alongside your MikroTiks, and their networks flow into IPAM. TikManager reads this gear; it doesn't reconfigure it.",

@@ -1903,6 +1903,12 @@ class RouterOS:
         except RouterError:
             pass
 
+    def poe_cycle(self, port, duration="5s"):
+        """Power-cycle a PoE-out port - briefly cuts power to reboot the powered device (ROS7 /interface/ethernet/poe/power-cycle)."""
+        if not re.fullmatch(r"[\w./-]{1,32}", str(port or "")):
+            raise RouterError("Unexpected port name.")
+        self.post("/interface/ethernet/poe/power-cycle", {"numbers": port, "duration": duration})
+
     def export(self, sensitive=False) -> str:
         """The router's configuration as text (/export). Secrets are left out unless sensitive=True.
         Tries the REST 'execute' call that returns the output directly; falls back to writing a file and reading it back."""
@@ -2357,6 +2363,10 @@ class SimRouter:
             st["version"] = f"{self.LATEST[st['channel']]} ({st['channel']})"
         if st.get("fw_staged"):
             st["fw"] = st.pop("fw_staged")
+
+    def poe_cycle(self, port, duration="5s"):
+        time.sleep(0.3)
+        return True
 
     def vpn_inventory(self):
         """A plausible mix: IPsec to another simulated router, a WireGuard road-warrior server, an L2TP client, a PPTP server."""

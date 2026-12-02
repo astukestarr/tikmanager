@@ -5108,7 +5108,7 @@ async function portsTab(d) {
           <td class="mono">${esc(p.name)}${p.uplink ? ` <span class="pill">uplink</span>` : ""}</td><td>${esc(p.comment)}</td>
           <td>${p.disabled ? `<span class="pill">disabled</span>` : p.running ? `<span class="dot on"></span>${esc(p.rate || "up")}` : `<span class="dot off"></span>no link`}</td>
           <td class="small">${esc(ptDevice(p))}${p.devices.length > 1 ? ` <span class="muted">+${p.devices.length - 1}</span>` : ""}</td>
-          <td class="small">${p.poe ? `${esc(p.poe)}${p.poe_watts ? ` · ${esc(p.poe_watts)}` : ""}` : "—"}</td>
+          <td class="small">${p.poe ? `${esc(p.poe)}${p.poe_watts ? ` · ${esc(p.poe_watts)}` : ""}${p.poe_status === "powered-on" && canReboot() && d.online ? ` <button class="linkish small" type="button" data-poecycle="${esc(p.name)}" title="Power-cycle this PoE port — reboots the powered device">⟳ cycle</button>` : ""}` : "—"}</td>
           <td>${p.bridge ? esc(vname(p.pvid)) : `<span class="muted">routed</span>`}</td>
           <td class="small">${p.bridge ? (p.tagged.length ? esc(p.tagged.join(", ")) : `<span class="muted">none</span>`) : ""}</td>
           <td class="small">${p.hw_offload == null ? "" : p.hw_offload ? `<span class="status ok">yes</span>` : `<span class="status warn">no</span>`}</td></tr>`).join("")}</tbody></table></div>`}
@@ -5143,6 +5143,13 @@ async function portsTab(d) {
   document.querySelectorAll("#ptRoot [data-ptsel]").forEach((c) => c.addEventListener("change", () => pick(c.dataset.ptsel, false)));
   $("ptAll")?.addEventListener("change", (e) => { rows.forEach((p) => (e.target.checked ? ptView.sel.add(p.name) : ptView.sel.delete(p.name))); redrawSel(); });
   document.querySelectorAll("[data-ptopt]").forEach((c) => c.addEventListener("change", () => { ptView[c.dataset.ptopt] = c.checked; portsTab(d); }));
+  document.querySelectorAll("[data-poecycle]").forEach((b) => b.addEventListener("click", async () => {
+    const port = b.dataset.poecycle;
+    if (!confirm(`Power-cycle PoE on ${port}? This briefly cuts power to — and reboots — the device plugged into that port.`)) return;
+    b.disabled = true; const old = b.textContent; b.textContent = "Cycling…";
+    try { await post(`/api/devices/${d.id}/poe-cycle`, { port }); b.textContent = "Cycled ✓"; setTimeout(() => portsTab(d), 7000); }
+    catch (e) { b.disabled = false; b.textContent = old; alert(e.message); }
+  }));
   $("ptRefresh").addEventListener("click", () => portsTab(d));
   $("ptQ")?.addEventListener("input", (e) => { ptView.q = e.target.value; clearTimeout(ptView.qt); ptView.qt = setTimeout(() => portsTab(d).then(() => { $("ptQ")?.focus(); }), 250); });
   if ($("ptStatus")) { $("ptStatus").value = ptView.status; $("ptNative").value = ptView.native; }
@@ -5209,8 +5216,17 @@ function portEditor(d, v, sel) {
       <label class="chk"><input type="radio" name="peT" value="custom"> Custom</label>
       <div class="pe-vl hidden" id="peVl">${bvl.map((x) => `<label class="chk"><input type="checkbox" data-pev="${x.id}" ${sel.every((p) => p.tagged.includes(x.id)) ? "checked" : ""}> ${esc(x.name ? `${x.name} (${x.id})` : `VLAN ${x.id}`)}</label>`).join("") || `<span class="muted small">No VLANs on ${esc(bridge || "")} yet - add one below.</span>`}</div></fieldset>`
       : `<p class="small muted">${bridged.length ? "Some" : "These"} ports aren't in a bridge (routed), so they have no VLANs here.</p>`}
-    <div class="actions"><button class="btn primary" type="button" id="peGo">Review changes</button><span class="status" id="peSt"></span></div></div>`;
+    <div class="actions"><button class="btn primary" type="button" id="peGo">Review changes</button>
+      ${sel.length === 1 && sel[0].poe_status === "powered-on" && canReboot() && d.online ? `<button class="btn" type="button" id="pePoeCycle" title="Briefly cut power to reboot the device on this port">⟳ Power-cycle PoE</button>` : ""}
+      <span class="status" id="peSt"></span></div></div>`;
   $("peClear").addEventListener("click", () => { ptView.sel.clear(); portsTab(d); });
+  $("pePoeCycle")?.addEventListener("click", async () => {
+    const port = sel[0].name;
+    if (!confirm(`Power-cycle PoE on ${port}? This briefly cuts power to — and reboots — the device plugged into that port.`)) return;
+    const b = $("pePoeCycle"); b.disabled = true; b.textContent = "Cycling…";
+    try { await post(`/api/devices/${d.id}/poe-cycle`, { port }); $("peSt").textContent = `Power-cycled ${port}.`; $("peSt").className = "status ok"; b.textContent = "Cycled ✓"; setTimeout(() => portsTab(d), 7000); }
+    catch (e) { b.disabled = false; b.textContent = "⟳ Power-cycle PoE"; $("peSt").textContent = e.message; $("peSt").className = "status err"; }
+  });
   document.querySelectorAll("[name=peT]").forEach((r) => r.addEventListener("change", () => $("peVl").classList.toggle("hidden", r.value !== "custom" || !r.checked)));
   $("peGo").addEventListener("click", () => {
     const b = { op: "ports", ports: sel.map((p) => p.name) };

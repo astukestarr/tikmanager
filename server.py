@@ -3573,6 +3573,29 @@ class Handler(BaseHTTPRequestHandler):
             except RouterError as e:
                 raise HttpError(502, f"Couldn't reach {d['name']} to reboot it: {e}") from None
             return self.json({"ok": True})
+        if m := re.fullmatch(r"/api/devices/(\d+)/poe-cycle", path):   # power-cycle a PoE port (reboots the powered device)
+            s = self.require()
+            if s["kind"] == "tech":
+                if not self.can(s, "config"):
+                    raise HttpError(403, f"Your role doesn't allow this - it needs: {PERM_LABEL['config']}.")
+            elif not self.client_can(s, "troubleshoot"):
+                raise HttpError(403, "Your role doesn't allow power-cycling ports.")
+            d = self.device_for(s, m.group(1))
+            if d["state"] != "adopted":
+                raise HttpError(409, "This router isn't adopted yet.")
+            if not d["online"]:
+                raise HttpError(409, f"{d['name']} is offline.")
+            port = str(self.body().get("port") or "")[:32]
+            if not port:
+                raise HttpError(400, "Which port?")
+            if s["kind"] == "client" and not router_act_limit.allow(s["email"]):
+                raise HttpError(429, "Please wait a moment before trying that again.")
+            db.audit(s["email"], "PoE power-cycle", f"{d['name']} {port}", self.client_ip(), org_id=d["org_id"])
+            try:
+                poller.client(d).poe_cycle(port)
+            except RouterError as e:
+                raise HttpError(502, f"Couldn't power-cycle {port} on {d['name']}: {e}") from None
+            return self.json({"ok": True})
         if m := re.fullmatch(r"/api/diag/runs/(\d+)/cancel", path):
             s = self.require(tech=True, write=True)
             diag.cancel(int(m.group(1)), s["email"])
