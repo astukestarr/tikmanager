@@ -769,6 +769,22 @@ class RouterOS:
                         "disabled": q.get("disabled") == "true", "comment": (q.get("comment") or "")[:80]})
         return out
 
+    def wifi_summary(self):
+        return wifi_summary_of(self.wireless())
+
+    def hotspot(self):
+        """Hotspot servers + active guests and User Manager user count, for the router page Guest access card."""
+        servers = self.optional(lambda: self.get("/ip/hotspot"), []) or []
+        active = self.optional(lambda: self.get("/ip/hotspot/active"), []) or []
+        um = self.optional(lambda: self.get("/user-manager/user"), None)
+        out = {"servers": [{"name": s.get("name"), "interface": s.get("interface"), "disabled": s.get("disabled") == "true",
+                            "profile": s.get("profile") or ""} for s in servers],
+               "active": [{"user": a.get("user") or "", "address": a.get("address") or "", "mac": a.get("mac-address") or "",
+                           "uptime": a.get("uptime") or "", "in": a.get("bytes-in"), "out": a.get("bytes-out")} for a in active[:50]],
+               "active_count": len(active)}
+        out["userman_users"] = len(um) if isinstance(um, list) else None
+        return out
+
     def cloud_dns(self):
         """MikroTik Cloud (DDNS + Back To Home) and DNS settings for the router page card."""
         one = lambda m: (m[0] if isinstance(m, list) and m else m) or {}
@@ -2040,6 +2056,29 @@ def fw_findings(services, rules):
     return out
 
 
+_RADIO_RE = re.compile(r"^(wlan|wifi|w60g|wireless|wifiwave2)", re.I)
+
+
+def is_radio_iface(i):
+    t, n = (i.get("type") or ""), (i.get("name") or "")
+    return bool(_RADIO_RE.match(t) or "60g" in t.lower() or _RADIO_RE.match(n))
+
+
+def wifi_summary_of(w):
+    """Compact per-router wireless summary (radios + client counts) for the fleet WiFi page, from a wireless() read."""
+    peers = w.get("peers") or []
+    out, total, weak = [], 0, 0
+    for r in (w.get("radios") or []):
+        n = r.get("name")
+        clients = [p for p in peers if p.get("interface") == n and not p.get("is_ap")]
+        wk = sum(1 for p in clients if isinstance(p.get("signal"), (int, float)) and p["signal"] <= -75)
+        total += len(clients); weak += wk
+        out.append({"name": n, "ssid": r.get("ssid") or "", "band": r.get("band") or "", "mode": r.get("mode") or "",
+                    "channel": str(r.get("channel") or r.get("frequency") or ""), "clients": len(clients), "weak": wk,
+                    "disabled": bool(r.get("disabled")), "running": bool(r.get("running"))})
+    return {"radios": out, "clients": total, "weak": weak}
+
+
 def _days_until(s):
     """Days from now until a RouterOS date string ("2027-01-15 12:00:00" or "jan/15/2027 12:00:00"); None if unparsable."""
     s = str(s or "").strip()
@@ -2208,6 +2247,20 @@ class SimRouter:
                  "up_rate": f"{r.randint(1, 8)}M", "down_rate": f"{r.randint(2, 18)}M", "disabled": False, "comment": "Guest network cap"},
                 {"name": f"client-{self.id}", "target": f"192.168.{self.id}.50", "up_limit": "5M", "down_limit": "50M",
                  "up_rate": f"{r.randint(0, 4)}M", "down_rate": f"{r.randint(5, 45)}M", "disabled": False, "comment": ""}]
+
+    def wifi_summary(self):
+        return wifi_summary_of(self.wireless())
+
+    def hotspot(self):
+        if self.id % 4 != 1:
+            return {"servers": [], "active": [], "active_count": 0, "userman_users": None}
+        rr = random.Random(self.id * 17 + int(time.time() // 120))
+        n = rr.randint(4, 26)
+        active = [{"user": f"guest{i + 1}", "address": f"10.5.50.{10 + i}", "mac": f"AA:BB:CC:00:{self.id:02X}:{i:02X}",
+                   "uptime": f"{rr.randint(1, 120)}m", "in": rr.randint(1_000_000, 90_000_000), "out": rr.randint(100_000, 9_000_000)}
+                  for i in range(min(n, 8))]
+        return {"servers": [{"name": "hs-guest", "interface": "bridge-guest", "disabled": False, "profile": "default"}],
+                "active": active, "active_count": n, "userman_users": 14 if self.id % 3 == 0 else None}
 
     def cloud_dns(self):
         bth = self.id % 3 == 0

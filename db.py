@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS devices (
   containers TEXT, containers_at REAL,      -- RouterOS 7 containers on the router (every ~15 min); for the Containers inventory card
   fw_audit TEXT, fw_audit_at REAL,          -- firewall/service exposure findings (every ~30 min); for the Firewall exposure card + alert
   vrrp TEXT, vrrp_at REAL,                   -- VRRP (gateway HA) interfaces + state (every ~10 min); for the router HA card + alert
+  wifi TEXT, wifi_at REAL,                    -- per-router wireless summary (radios + client counts, every ~12 min); for the fleet WiFi page
   bgp_at REAL,                              -- when the BGP sessions were last read
   flows_on INTEGER NOT NULL DEFAULT 0, flows_prev TEXT,   -- Flows pilot: on, and the Traffic Flow settings to put back
   bgp_state TEXT,                           -- BGP peers (JSON {name: {up, remote, as, since, uptime, prefixes}}); NULL = no BGP
@@ -591,7 +592,7 @@ class DB:
                              ("cw_config_id", "INTEGER"), ("conn_mode", "TEXT NOT NULL DEFAULT 'wireguard'"),
                              ("certs", "TEXT"), ("certs_at", "REAL"), ("lte", "TEXT"), ("lte_at", "REAL"),
                              ("containers", "TEXT"), ("containers_at", "REAL"), ("fw_audit", "TEXT"), ("fw_audit_at", "REAL"),
-                             ("vrrp", "TEXT"), ("vrrp_at", "REAL")):
+                             ("vrrp", "TEXT"), ("vrrp_at", "REAL"), ("wifi", "TEXT"), ("wifi_at", "REAL")):
                 if col not in info and "name_custom" in info:   # (older schemas are rebuilt below with every column)
                     c.execute(f"ALTER TABLE devices ADD COLUMN {col} {ddl}")
             if info["org_id"][3] == 1 or "name_custom" not in info:   # org_id NOT NULL (old schema)

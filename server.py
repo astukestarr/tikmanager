@@ -2205,6 +2205,26 @@ class Handler(BaseHTTPRequestHandler):
                     out.append({"device_id": d["id"], "device": d["name"], "org": d["org"], "at": d["containers_at"], **c})
             out.sort(key=lambda x: (x.get("device") or "", x.get("name") or ""))
             return self.json({"containers": out, "routers": len(rows)})
+        if path == "/api/wifi":   # wireless across the fleet - radios, client counts, SSIDs
+            s = self.require(tech=True)
+            where, args = self.org_scope(s, None, "d.org_id")
+            rows = db.q(f"""SELECT d.id, d.name, d.wifi, d.wifi_at, o.name AS org FROM devices d LEFT JOIN orgs o ON o.id = d.org_id
+                            WHERE d.state='adopted' AND d.wifi IS NOT NULL AND d.wifi NOT IN ('', '{{}}') AND {where}""", args)
+            radios, total, weak, aps, ssids = [], 0, 0, 0, {}
+            for d in rows:
+                try:
+                    sm = json.loads(d["wifi"] or "{}")
+                except ValueError:
+                    sm = {}
+                for r in sm.get("radios", []):
+                    if r.get("disabled"):
+                        continue
+                    aps += 1; total += r.get("clients", 0) or 0; weak += r.get("weak", 0) or 0
+                    key = r.get("ssid") or "(hidden)"; ssids[key] = ssids.get(key, 0) + (r.get("clients", 0) or 0)
+                    radios.append({"device_id": d["id"], "device": d["name"], "org": d["org"], **r})
+            radios.sort(key=lambda x: (-(x.get("weak") or 0), -(x.get("clients") or 0), x.get("device") or ""))
+            return self.json({"radios": radios, "clients": total, "weak": weak, "aps": aps,
+                              "ssids": sorted(([k, v] for k, v in ssids.items()), key=lambda x: -x[1])[:20]})
         if path == "/api/lte":   # LTE/cellular links across the fleet, weakest signal first
             s = self.require()
             where, args = self.org_scope(s, None, "d.org_id")
@@ -2354,6 +2374,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(400, "The router is offline.")
             try:
                 return self.json({"queues": poller.client(d).queues()})
+            except RouterError as e:
+                raise HttpError(502, str(e)) from None
+        if m := re.fullmatch(r"/api/devices/(\d+)/hotspot", path):   # hotspot servers + active guests + User Manager count, read live
+            s = self.require(tech=True)
+            d = self.device_for(s, m.group(1))
+            if d["state"] != "adopted" or not d["online"]:
+                raise HttpError(400, "The router is offline.")
+            try:
+                return self.json(poller.client(d).hotspot())
             except RouterError as e:
                 raise HttpError(502, str(e)) from None
         if m := re.fullmatch(r"/api/devices/(\d+)/wireless", path):   # radios, links and connected clients, read live

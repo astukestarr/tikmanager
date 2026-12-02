@@ -102,6 +102,7 @@ const MANUAL = [
       "When a router runs **VRRP** (two routers sharing a gateway IP for failover), the **Network** tab shows a **High availability (VRRP)** card with each instance's interface, priority and role (master / backup) — and flags one that's **invalid** or **down**, which means the failover isn't protecting that gateway. The **vrrp** alert (Monitoring > Alerts) covers it.",
       "The **Overview** tab's **Cloud & DNS** card shows the router's MikroTik Cloud settings — its **dynamic-DNS** name and public address, and any **Back To Home** users — alongside its DNS servers and cache, so you can see a site's remote-access name and DNS at a glance.",
       "When a router shapes traffic with **simple queues**, the **Network** tab shows a **Bandwidth (queues)** card listing each queue's target, its upload / download limits and the current rate — handy for seeing a guest-network cap or a per-client limit at a glance.",
+      "A router running a **Hotspot** shows a **Guest access** card on the **Network** tab: how many guests are connected right now (with each one's address, MAC and uptime) and, if the router runs **User Manager**, how many accounts it holds.",
     ] },
     { id: "unifi", title: "UniFi / UISP", body: [
       "If you connect a UniFi or UISP controller (Admin > Integrations), its sites, gateways, switches and access points show up here alongside your MikroTiks, and their networks flow into IPAM. TikManager reads this gear; it doesn't reconfigure it.",
@@ -153,6 +154,10 @@ const MANUAL = [
     ] },
     { id: "checks", title: "Critical checks", body: [
       "A critical check makes sure a client's routers can always reach an address that matters — a server, a phone system, the far end of a VPN. Every router pings it each minute (you can exclude routers, or target by tag), and an alert fires the moment one can't.",
+    ] },
+    { id: "wifi", title: "WiFi", body: [
+      "**Monitoring > WiFi** rolls up the wireless across your whole fleet: how many **clients** are connected, how many **radios (access points)** are serving them, and how many clients have a **weak signal** (below −75 dBm). It lists every access point — the router, SSID, band, channel and client count — and breaks the clients down **by SSID**, summarised from each AP every few minutes.",
+      "For the live picture of one router's radios and who's connected to them, open that router and use its **Wireless** tab.",
     ] },
     { id: "cellular", title: "Cellular", body: [
       "**Monitoring > Cellular** lists every LTE / cellular link across your fleet, weakest signal first, read every ten minutes from each router that has a cellular interface. For each link it shows the operator, radio technology and band, the signal numbers (**RSRP** is the key one — closer to zero is stronger — plus RSRQ and SINR), a signal-strength meter, and whether the link is up and registered.",

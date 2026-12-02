@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.18 - 2026-12-02
+
+- **Fleet-wide WiFi view.** A new **Monitoring > WiFi** page rolls up wireless across the whole fleet: total connected
+  **clients**, **radios (APs)** serving them, and clients on a **weak signal** (below −75 dBm), with every access point
+  (router, SSID, band, channel, client count) and a breakdown **by SSID**. Summarised from each AP every ~12 minutes
+  (only routers that actually have radios are polled). The per-router **Wireless** tab stays the live view.
+- **Guest access (Hotspot / User Manager).** A router running a Hotspot now shows a **Guest access** card on its
+  **Network** tab - how many guests are connected right now (address, MAC, uptime) and, if it runs User Manager, how
+  many accounts it holds. Read live. Manual updated for both.
+
 ## 4.20.0-beta.17 - 2026-12-02
 
 - **My dashboard: free-placement grid.** The widget board is now a true 12-column grid you can lay out however you

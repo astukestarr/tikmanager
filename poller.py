@@ -7,7 +7,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from routeros import RouterError, RouterOS, SimRouter, _dur_s
+from routeros import RouterError, RouterOS, SimRouter, _dur_s, is_radio_iface
 from security import derive
 
 POLL_SECONDS = 60
@@ -296,6 +296,11 @@ class Poller:
         if now - (d.get("vrrp_at") or 0) > 600 and hasattr(cl, "vrrp"):   # VRRP (gateway HA) state, every 10 minutes
             try:
                 self.db.run("UPDATE devices SET vrrp=?, vrrp_at=? WHERE id=?", (json.dumps(cl.vrrp()), now, d["id"]))
+            except RouterError:
+                pass
+        if now - (d.get("wifi_at") or 0) > 720 and hasattr(cl, "wifi_summary") and any(is_radio_iface(i) for i in st["interfaces"]):   # wireless summary, every 12 min (APs only)
+            try:
+                self.db.run("UPDATE devices SET wifi=?, wifi_at=? WHERE id=?", (json.dumps(cl.wifi_summary()), now, d["id"]))
             except RouterError:
                 pass
         if now - (d.get("dm_checked") or 0) > 3600 and hasattr(cl, "device_mode"):   # hourly: has RouterOS flagged itself?

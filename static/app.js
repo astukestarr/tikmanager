@@ -1031,6 +1031,7 @@ async function router(id) {
         <tbody>${tunnelRows(d.vpn_found.map((t) => ({ r: d, t })), false)}</tbody></table></div></div>` : ""}
       ${vrrpCard(d)}
       ${d.online && isTech() ? `<div class="card" id="queuesCard"><h2>Bandwidth (queues)</h2><p class="muted small">Reading…</p></div>` : ""}
+      ${d.online && isTech() ? `<div class="card" id="hsCard"><h2>Guest access (Hotspot)</h2><p class="muted small">Reading…</p></div>` : ""}
       ${d.online ? `<div class="card" id="topoCard"><h2>Network map</h2><p class="muted small">Reading the router's routes, neighbours and devices...</p></div>` : ""}` : ""}
       ${adopted && tab === "wireless" ? (d.online ? `<div class="card" id="wlCard"><div class="row"><h2>Wireless</h2><span class="spacer"></span>
           <input id="wlQ" type="search" placeholder="Search client, IP, MAC" aria-label="Search wireless clients" value="${esc(wlView.q)}">
@@ -1147,6 +1148,7 @@ async function router(id) {
   if ($("dhcpCard")) loadDhcp(d);
   if ($("cdnsCard")) loadCloudDns(d);
   if ($("queuesCard")) loadQueues(d);
+  if ($("hsCard")) loadHotspot(d);
   if ($("uptimeCard")) loadUptime(d);
   if ($("consoleCard")) consoleTab(d);
   if ($("wlCard")) loadWireless(d);
@@ -1349,6 +1351,19 @@ function vrrpCard(d) {
     <div class="table-wrap"><table><thead><tr><th>Instance</th><th>Interface</th><th>VRID</th><th>Priority</th><th>Role</th></tr></thead><tbody>
     ${rows.map((v) => `<tr><td>${esc(v.name || "")}</td><td class="mono small">${esc(v.interface || "")}</td><td>${esc(String(v.vrid ?? ""))}</td><td>${v.priority ?? ""}</td><td>${badge(v)}</td></tr>`).join("")}
     </tbody></table></div></div>`;
+}
+
+async function loadHotspot(d) {
+  let x;
+  try { x = await api(`/api/devices/${d.id}/hotspot`); } catch (e) { if ($("hsCard")) $("hsCard").innerHTML = `<h2>Guest access (Hotspot)</h2><p class="status err small">${esc(e.message)}</p>`; return; }
+  if (!$("hsCard")) return;
+  if (!((x.servers || []).length || x.active_count || x.userman_users)) { $("hsCard").remove(); return; }   // no hotspot / user-manager here
+  const a = x.active || [];
+  $("hsCard").innerHTML = `<h2>Guest access <span class="small muted">(hotspot)</span></h2>
+    <p class="small muted">${x.active_count} guest${x.active_count === 1 ? "" : "s"} connected right now${x.userman_users != null ? ` · ${x.userman_users} User Manager account${x.userman_users === 1 ? "" : "s"}` : ""}.</p>
+    ${a.length ? `<div class="table-wrap"><table><thead><tr><th>User</th><th>Address</th><th>MAC</th><th>Uptime</th></tr></thead><tbody>
+      ${a.map((g) => `<tr><td>${esc(g.user || "—")}</td><td class="mono small">${esc(g.address || "")}</td><td class="mono small">${esc(g.mac || "")}</td><td class="small nowrap">${esc(g.uptime || "")}</td></tr>`).join("")}
+      </tbody></table>${x.active_count > a.length ? `<p class="small muted">Showing ${a.length} of ${x.active_count}.</p>` : ""}</div>` : `<p class="muted small">No guests connected right now.</p>`}`;
 }
 
 async function loadQueues(d) {
@@ -5821,6 +5836,30 @@ async function vulnsPage() {
   containersCard();
 }
 
+async function wifiPage() {
+  $("main").innerHTML = `<h1>WiFi</h1>
+    <p class="muted">Wireless across your fleet — radios, connected clients and where the signal is weak. Summarised from each access point every few minutes.</p>
+    <div id="wifiCard"><p class="muted pad">Loading…</p></div>`;
+  wifiCard();
+}
+async function wifiCard() {
+  let x;
+  try { x = await api("/api/wifi"); } catch (e) { if ($("wifiCard")) $("wifiCard").innerHTML = `<div class="card"><p class="status err">${esc(e.message)}</p></div>`; return; }
+  if (!$("wifiCard")) return;
+  const rr = x.radios || [];
+  $("wifiCard").innerHTML = `<div class="tiles">
+      ${dTile(x.clients, "Wireless clients", "", "", "")}
+      ${dTile(x.aps, "Radios (APs)", "", "", "")}
+      ${dTile(x.weak, "Weak-signal clients", x.weak ? "warn" : "good", "below −75 dBm", "")}</div>
+    ${x.ssids && x.ssids.length ? `<div class="card"><h2>By SSID</h2><p>${x.ssids.map(([s, n]) => `<span class="pill">${esc(s)} <b>${n}</b></span>`).join(" ")}</p></div>` : ""}
+    <div class="card"><h2>Access points <span class="small muted">(${rr.length})</span></h2>
+      ${rr.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>Client</th><th>SSID</th><th>Band</th><th>Channel</th><th>Clients</th><th>Weak</th></tr></thead><tbody>
+      ${rr.map((r) => `<tr><td><a href="#router/${r.device_id}">${esc(r.device)}</a> <span class="muted small">${esc(r.name || "")}</span></td><td>${r.org ? esc(r.org) : `<span class="muted">—</span>`}</td>
+        <td>${esc(r.ssid || "(hidden)")}</td><td class="small">${esc(r.band || "")}</td><td class="small nowrap">${esc(String(r.channel || ""))}</td>
+        <td>${r.clients}</td><td>${r.weak ? `<span class="pill warn">${r.weak}</span>` : "0"}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No access points reporting yet — wireless is summarised from each AP every few minutes.</p>`}</div>`;
+}
+
 async function cellularPage() {
   $("main").innerHTML = `<h1>Cellular</h1>
     <p class="muted">LTE / cellular links across your fleet, weakest signal first — read every 10 minutes from each router that has a cellular interface.
@@ -8626,7 +8665,7 @@ const NAV = [
     { link: "/ipam", label: "Subnets (IPAM)", who: "ipam" }, { view: "vpns", label: "Site-to-site VPN", who: "vpn" }] },
   { group: "Monitoring", icon: "monitor", count: "alerts", items: [
     { view: "health", label: "Router health", who: "tech" }, { view: "tunnels", label: "Tunnels", who: "troubleshoot" }, { view: "checks", label: "Critical checks", who: "tech" },
-    { view: "cellular", label: "Cellular", who: "tech" }, { view: "alerts", label: "Alerts", who: "tech", count: "alerts" },
+    { view: "wifi", label: "WiFi", who: "tech" }, { view: "cellular", label: "Cellular", who: "tech" }, { view: "alerts", label: "Alerts", who: "tech", count: "alerts" },
     { view: "logs", label: "Logs", who: "tech" }] },
   { group: "Security", icon: "security", items: [
     { view: "security", label: "Sign-ins & events", who: "tech" }, { view: "blocking", label: "Blocking", who: "tech" },
@@ -8798,7 +8837,7 @@ async function refreshNavCounts() {
   } catch (e) { return; }
   renderNav();
 }
-const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
+const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
 async function go(v, arg) {
   view = v;
   rView.hold = false;
