@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.17 - 2026-12-02
+
+- **My dashboard: free-placement grid.** The widget board is now a true 12-column grid you can lay out however you
+  like - **drag any widget to any cell**, set its **width *and* height**, and leave gaps wherever you want. Widgets
+  never overlap: drop one where another sits and the rest shuffle down. Existing layouts migrate automatically. (Each
+  widget's cell is positioned from JavaScript, keeping the strict CSP intact; on phones the grid stacks to one column.)
+
 ## 4.20.0-beta.16 - 2026-12-02
 
 - **Bandwidth (queues).** A router's **Network** tab now shows a **Bandwidth (queues)** card when it has simple queues -

@@ -473,11 +473,34 @@ const WIDGETS = [
   { id: "maint-behind", title: "Behind on RouterOS", cat: "Maintenance", need: "maint", w: 6, tech: true, render: (c) => dCard("Behind on RouterOS", dTable(c.maint.behind.slice(0, 15), [["name", "Router", dRouter], ["version", "Running"], ["latest", "Newest on its channel"]], "Every router runs the newest RouterOS on its channel.")) },
 ];
 const canUseWidget = (w) => !w.tech || isTech();
-const mineDefaultLayout = () => [{ id: "fleet-kpis", w: 12 }, { id: "links-down", w: 6 }, { id: "fleet-health", w: 6 }, { id: "lifecycle", w: 12 }];
+// My dashboard = a free-placement grid: each widget has a position (x column, y row) and a size (w columns, h rows).
+const W_COLS = 12, W_ROWH = 118, W_GAP = 16, W_WSTEPS = [6, 12, 4, 3], W_HSTEPS = [2, 3, 4, 6];
+const mineDefaultLayout = () => [{ id: "fleet-kpis", x: 0, y: 0, w: 12, h: 1 }, { id: "links-down", x: 0, y: 1, w: 6, h: 3 },
+  { id: "fleet-health", x: 6, y: 1, w: 6, h: 3 }, { id: "offline", x: 0, y: 4, w: 6, h: 3 }, { id: "events", x: 6, y: 4, w: 6, h: 3 }];
+const wHit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;   // do two footprints overlap?
+function wPack(moved, list) {   // resolve overlaps by pushing the OTHER widget down (the one you moved/resized stays put); gaps elsewhere are kept
+  let g = 0, changed = true;
+  while (changed && g++ < 800) {
+    changed = false;
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const a = list[i], b = list[j];
+      if (!wHit(a, b)) continue;
+      const push = (a === moved) ? b : (b === moved) ? a : (a.y >= b.y ? a : b);
+      push.y += 1; changed = true;
+    }
+  }
+}
 function mineLayout() {
   const saved = me.prefs && me.prefs.dash && Array.isArray(me.prefs.dash.widgets) ? me.prefs.dash.widgets : null;
-  const list = (saved && saved.length ? saved : mineDefaultLayout())
-    .map((it) => { const w = WIDGETS.find((x) => x.id === it.id); return w && canUseWidget(w) ? { id: it.id, w: it.w || w.w } : null; }).filter(Boolean);
+  const src = saved && saved.length ? saved : mineDefaultLayout();
+  let rx = 0, ry = 0, rh = 0, list = [];   // pack old width-only layouts into rows (advance y by the tallest widget in the row), once
+  for (const it of src) {
+    const wdef = WIDGETS.find((x) => x.id === it.id); if (!wdef || !canUseWidget(wdef)) continue;
+    const w = Math.max(1, Math.min(12, it.w || wdef.w || 6)), h = Math.max(1, Math.min(12, it.h || 3));
+    let x = it.x, y = it.y;
+    if (x == null || y == null) { if (rx + w > 12) { ry += rh; rx = 0; rh = 0; } x = rx; y = ry; rx += w; rh = Math.max(rh, h); }
+    list.push({ id: it.id, x: Math.max(0, Math.min(12 - w, x)), y: Math.max(0, y), w, h });
+  }
   return list;   // may be empty (all removed) - the board shows an add hint
 }
 let mineEdit = false, mineWork = null, mineCtx = null;
@@ -500,6 +523,8 @@ function mineRender() {
   $("dashBody").innerHTML = mineToolbar() +
     (layout.length ? `<div class="w-grid${mineEdit ? " editing" : ""}">${layout.map((it) => mineCell(it)).join("")}</div>`
       : `<div class="card w-empty"><p class="muted">No widgets yet.${mineEdit ? ` Use <b>+ Add widget</b> above.` : ` Click <b>Edit layout</b> to add some.`}</p></div>`);
+  const grid = $("dashBody").querySelector(".w-grid");   // CSP-safe positioning: set each widget's grid cell via CSSOM, not an inline style attribute
+  if (grid) layout.forEach((it) => { const el = grid.querySelector(`.w-item[data-id="${it.id}"]`); if (el) { el.style.gridColumn = `${it.x + 1} / span ${it.w}`; el.style.gridRow = `${it.y + 1} / span ${it.h}`; } });
   mineBind();
   bindRows(); bindTiles(); setBars($("main"));
 }
@@ -510,7 +535,8 @@ function mineCell(it) {
   catch (e) { body = `<div class="card"><p class="muted">Couldn't render this widget.</p></div>`; }
   return `<div class="w-item" data-id="${esc(it.id)}" data-w="${it.w}" draggable="${mineEdit ? "true" : "false"}">
     ${mineEdit ? `<div class="w-ctrl"><span class="w-grip">⠿ ${esc(wdef.title)}</span><span class="spacer"></span>
-      <button type="button" class="w-size" title="Resize">${it.w >= 12 ? "◫ full" : it.w <= 3 ? "▯ quarter" : it.w <= 4 ? "▯ third" : "▭ half"}</button>
+      <button type="button" class="w-size" title="Width">${it.w >= 12 ? "◫ full" : it.w <= 3 ? "▯ quarter" : it.w <= 4 ? "▯ third" : "▭ half"}</button>
+      <button type="button" class="w-size-h" title="Height">↕ ${it.h}</button>
       <button type="button" class="w-del" title="Remove">✕</button></div>` : ""}
     <div class="w-body">${body}</div></div>`;
 }
@@ -518,7 +544,7 @@ function mineToolbar() {
   return `<div class="row mine-bar">${mineEdit
     ? `<button class="btn primary" type="button" id="mineAddBtn">+ Add widget</button>
        <button class="btn" type="button" id="mineDoneBtn">Done</button>
-       <span class="small muted">Drag to reorder · resize or remove with the controls on each widget.</span>`
+       <span class="small muted">Drag a widget anywhere · change its width / height or remove it with the controls on each one.</span>`
     : `<span class="small muted">Your widgets — arrange this dashboard however you like.</span><span class="spacer"></span>
        <button class="btn" type="button" id="mineEditBtn">Edit layout</button>`}</div>`;
 }
@@ -530,26 +556,27 @@ function mineBind() {
   const grid = $("dashBody").querySelector(".w-grid"); if (!grid) return;
   grid.querySelectorAll(".w-item").forEach((el) => {
     el.addEventListener("dragstart", (e) => { el.classList.add("dragging"); e.dataTransfer.setData("text/plain", el.dataset.id); e.dataTransfer.effectAllowed = "move"; });
-    el.addEventListener("dragend", () => { el.classList.remove("dragging"); grid.querySelectorAll(".drop-before,.drop-after").forEach((n) => n.classList.remove("drop-before", "drop-after")); });
-    el.addEventListener("dragover", (e) => { e.preventDefault(); const r = el.getBoundingClientRect(); const after = (e.clientX - r.left) > r.width / 2; el.classList.toggle("drop-after", after); el.classList.toggle("drop-before", !after); });
-    el.addEventListener("dragleave", () => el.classList.remove("drop-before", "drop-after"));
-    el.addEventListener("drop", (e) => { e.preventDefault(); const id = e.dataTransfer.getData("text/plain"); const r = el.getBoundingClientRect(); const after = (e.clientX - r.left) > r.width / 2; mineMove(id, el.dataset.id, after); });
+    el.addEventListener("dragend", () => el.classList.remove("dragging"));
+  });
+  grid.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; });
+  grid.addEventListener("drop", (e) => {   // drop onto any cell: place the widget there (nudged clear if it lands on another)
+    e.preventDefault();
+    const id = e.dataTransfer.getData("text/plain"); const it = mineWork.find((x) => x.id === id); if (!it) return;
+    const r = grid.getBoundingClientRect();
+    it.x = Math.max(0, Math.min(W_COLS - it.w, Math.floor((e.clientX - r.left) / ((r.width + W_GAP) / W_COLS))));
+    it.y = Math.max(0, Math.floor((e.clientY - r.top) / (W_ROWH + W_GAP)));
+    wPack(it, mineWork);
+    mineRender();
   });
   grid.querySelectorAll(".w-size").forEach((b) => b.addEventListener("click", () => mineResize(b.closest(".w-item").dataset.id)));
+  grid.querySelectorAll(".w-size-h").forEach((b) => b.addEventListener("click", () => mineResizeH(b.closest(".w-item").dataset.id)));
   grid.querySelectorAll(".w-del").forEach((b) => b.addEventListener("click", () => mineRemove(b.closest(".w-item").dataset.id)));
 }
-function mineMove(id, targetId, after) {
-  if (id === targetId) return;
-  const from = mineWork.findIndex((x) => x.id === id); if (from < 0) return;
-  const [item] = mineWork.splice(from, 1);
-  let to = mineWork.findIndex((x) => x.id === targetId);
-  if (to < 0) mineWork.push(item); else mineWork.splice(after ? to + 1 : to, 0, item);
-  mineRender();
-}
-function mineResize(id) { const it = mineWork.find((x) => x.id === id); if (!it) return; const steps = [6, 12, 4, 3]; const i = steps.indexOf(it.w); it.w = steps[(i < 0 ? 0 : i + 1) % steps.length]; mineRender(); }
+function mineResize(id) { const it = mineWork.find((x) => x.id === id); if (!it) return; const i = W_WSTEPS.indexOf(it.w); it.w = W_WSTEPS[(i < 0 ? 0 : i + 1) % W_WSTEPS.length]; it.x = Math.min(it.x, 12 - it.w); wPack(it, mineWork); mineRender(); }
+function mineResizeH(id) { const it = mineWork.find((x) => x.id === id); if (!it) return; const i = W_HSTEPS.indexOf(it.h); it.h = W_HSTEPS[(i < 0 ? 0 : i + 1) % W_HSTEPS.length]; wPack(it, mineWork); mineRender(); }
 function mineRemove(id) { mineWork = mineWork.filter((x) => x.id !== id); mineRender(); }
 async function mineSave(layout) {
-  try { const r = await post("/api/me/dashboard", { widgets: (layout || []).map((x) => ({ id: x.id, w: x.w })) });
+  try { const r = await post("/api/me/dashboard", { widgets: (layout || []).map((x) => ({ id: x.id, x: x.x, y: x.y, w: x.w, h: x.h })) });
     if (me.prefs) me.prefs.dash = r.dash; else me.prefs = { dash: r.dash }; }
   catch (e) { alert("Couldn't save your dashboard: " + e.message); }
 }
@@ -559,7 +586,7 @@ function mineOpenPalette() {
   const cats = [...new Set(avail.map((w) => w.cat))];
   dialog(`<h2>Add a widget</h2>${avail.length ? cats.map((cat) => `<h3>${esc(cat)}</h3><div class="w-pal">${avail.filter((w) => w.cat === cat).map((w) => `<button type="button" class="w-pal-item" data-add="${esc(w.id)}">${esc(w.title)}</button>`).join("")}</div>`).join("") : `<p class="muted">Every widget is already on your dashboard.</p>`}
     <div class="actions"><button class="btn" type="button" data-close>Close</button></div>`);
-  $("dlg").querySelectorAll("[data-add]").forEach((b) => b.addEventListener("click", () => { const w = WIDGETS.find((x) => x.id === b.dataset.add); if (w) mineWork.push({ id: w.id, w: w.w }); $("dlg").close(); mineRender(); }));
+  $("dlg").querySelectorAll("[data-add]").forEach((b) => b.addEventListener("click", () => { const w = WIDGETS.find((x) => x.id === b.dataset.add); if (w) { const y = mineWork.reduce((m, it) => Math.max(m, it.y + it.h), 0); mineWork.push({ id: w.id, x: 0, y, w: Math.min(12, w.w || 6), h: 3 }); } $("dlg").close(); mineRender(); }));
 }
 
 async function dashOverview() {

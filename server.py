@@ -2607,13 +2607,15 @@ class Handler(BaseHTTPRequestHandler):
                 prefs["mode"] = b["mode"]
             db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(prefs), s["user_id"]))
             return self.json({"ok": True, "prefs": prefs})
-        if path == "/api/me/dashboard":   # the signed-in person's "My dashboard" widget layout {widgets:[{id,w},...]}
+        if path == "/api/me/dashboard":   # the signed-in person's "My dashboard" widget layout {widgets:[{id,x,y,w,h},...]}
             b = self.body()
             widgets = []
-            for it in (b.get("widgets") or [])[:40]:
+            clampi = lambda v, lo, hi, dv: min(hi, max(lo, int(v))) if isinstance(v, (int, float)) else dv
+            for it in (b.get("widgets") or [])[:60]:
                 if isinstance(it, dict) and isinstance(it.get("id"), str) and re.fullmatch(r"[a-z0-9-]{1,40}", it["id"]):
-                    w = it.get("w") if it.get("w") in (3, 4, 6, 8, 9, 12) else 6
-                    widgets.append({"id": it["id"], "w": w})
+                    w = clampi(it.get("w"), 1, 12, 6)
+                    widgets.append({"id": it["id"], "x": clampi(it.get("x"), 0, 12 - w, 0), "y": clampi(it.get("y"), 0, 400, 0),
+                                    "w": w, "h": clampi(it.get("h"), 1, 12, 3)})
             prefs = user_prefs(s["user_id"])
             prefs["dash"] = {"widgets": widgets}
             db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(prefs), s["user_id"]))
