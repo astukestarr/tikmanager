@@ -89,6 +89,7 @@ from remoteaccess import RemoteAccess, RaError
 from tasks import PLACEHOLDERS, Tasks, next_run
 from apikeys import ApiKeys, SCOPES as API_SCOPES
 from collectors import Collectors
+from gateways import Gateways
 from kb import Kb
 from security import (MAX_FAILS, LOCK_SECONDS, SESSION_COOKIE, SESSION_SECONDS, RateLimiter, Sessions, check_password,
                       check_totp, cookie, derive, hash_password, new_totp_secret, password_problem, read_cookie, token,
@@ -205,6 +206,7 @@ isps = ISPs(db, settings, geo, wg, lambda: integ.config("cloudflare").get("token
 alerts.isps = isps   # technician roles and their permissions (Admin > Technicians > Roles)   # the bell: release notes and notices, acknowledged per person   # Flows pilot: Traffic Flow (IPFIX) over the tunnel
 apikeys = ApiKeys(db)                  # Admin > API access: tokens that let other systems pull data over /api/v1
 collectors = Collectors(db)            # Admin > Collectors: on-site agents that scan a client's LAN and report to IPAM
+gateways = Gateways(db, wg, backups.vault)   # Devices > Ubuntu Gateways: onsite Linux boxes managed over WireGuard
 kb = Kb(db)                            # Help Center > Knowledge Base: how-to articles technicians write
 api_limit = RateLimiter(300, 60)       # per key: 300 requests a minute
 login_limit = RateLimiter(10, 300)     # per IP
@@ -1065,6 +1067,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"ok": True, **summary})
         raise HttpError(404, "No such collector endpoint.")
 
+    def route_gateway(self, method, path, q):
+        """The Ubuntu Gateway agent API (gateways.py). Bearer token = a per-gateway enrol token; the agent registers its
+        WireGuard public keys, pulls the config to apply, and reports system + tunnel status."""
+        row = gateways.verify(self.headers.get("Authorization"), self.client_ip(), self.headers.get("X-Agent-Version"))
+        if not row:
+            raise HttpError(401, "Missing or invalid gateway token. Send header 'Authorization: Bearer <token>'.")
+        if not api_limit.allow(f"g{row['id']}"):
+            raise HttpError(429, "Rate limit exceeded (300 requests per minute).")
+        if method == "POST" and path == "/api/gateway/register":
+            return self.json(gateways.register(row, self.body()))
+        if method == "GET" and path == "/api/gateway/config":
+            return self.json(gateways.config_for(row))
+        if method == "POST" and path == "/api/gateway/report":
+            return self.json(gateways.ingest(row, self.body()))
+        raise HttpError(404, "No such gateway endpoint.")
+
+    def _serve_gateway_script(self, path):
+        """Serve the Linux installer / agent for an Ubuntu Gateway (generic - the key is passed as a param, never baked in)."""
+        fn = "install-gateway.sh" if path.endswith("install.sh") else "gateway-agent.py"
+        p = (ROOT / "agent" / "gateway" / fn).resolve()
+        if not p.is_file():
+            raise HttpError(404, "Not found.")
+        self.send(200, p.read_bytes(), "text/plain; charset=utf-8", headers=[("Cache-Control", "no-store")])
+
     def _serve_collector_script(self, path):
         """Serve the PowerShell agent / installer (generic - the key is passed as a param, never baked into the file)."""
         fn = "install-collector.ps1" if path.endswith("install.ps1") else "agent.ps1"
@@ -1213,6 +1239,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.route_collector("GET", path, q)
         if path in ("/collector/install.ps1", "/collector/agent.ps1"):
             return self._serve_collector_script(path)
+        if path.startswith("/api/gateway/"):
+            return self.route_gateway("GET", path, q)
+        if path in ("/gateway/install.sh", "/gateway/agent.py"):
+            return self._serve_gateway_script(path)
         if path in ("/", "/index.html"):
             if not self.session():
                 return self.redirect("/login")
@@ -1314,6 +1344,24 @@ class Handler(BaseHTTPRequestHandler):
             self.require(tech=True, admin=True)
             orgs = db.q("SELECT id, name FROM orgs WHERE active=1 ORDER BY name")
             return self.json({"collectors": collectors.list(), "orgs": orgs, "public_url": settings.public_url})
+        if path == "/api/gateways":   # Ubuntu Gateways list (techs see them; clients, only their own)
+            s = self.require(tech=True)
+            orgs = db.q("SELECT id, name FROM orgs WHERE active=1 ORDER BY name")
+            gws = gateways.list()
+            return self.json({"gateways": gws, "orgs": orgs, "public_url": settings.public_url, "can_edit": self.can(s, "settings")})
+        if m := re.fullmatch(r"/api/gateways/(\d+)", path):   # one gateway + its tunnels, clients, and management-tunnel telemetry
+            self.require(tech=True)
+            g = gateways.get(m.group(1))
+            if not g:
+                raise HttpError(404, "No such gateway.")
+            row = gateways.row(m.group(1))
+            xfer = wg.transfers().get(row["wg_pubkey"]) if row.get("wg_pubkey") else None
+            g["mgmt"] = {"rx": xfer[0], "tx": xfer[1], "handshake": xfer[2], "endpoint": xfer[3]} if xfer else None
+            g["tunnels"] = [dict(t) for t in db.q("""SELECT t.*, d.name AS router FROM gateway_tunnels t LEFT JOIN devices d ON d.id=t.router_device_id
+                                                     WHERE t.gateway_id=? ORDER BY t.created_at DESC""", (int(m.group(1)),))]
+            g["clients"] = [{"id": c["id"], "name": c["name"], "overlay_ip": c["overlay_ip"], "created_at": c["created_at"]}
+                            for c in db.q("SELECT * FROM gateway_clients WHERE gateway_id=? ORDER BY name", (int(m.group(1)),))]
+            return self.json(g)
         if path == "/api/kb":   # Knowledge Base articles (technicians read; administrators write)
             s = self.require(tech=True)   # internal team notes - never exposed to client-portal users
             return self.json({"articles": kb.list(), "can_edit": self.can(s, "settings")})   # same gate as the write routes (admin=True -> 'settings')
@@ -2588,6 +2636,8 @@ class Handler(BaseHTTPRequestHandler):
         # unauthenticated endpoints (each has its own protection)
         if path.startswith("/api/collector/"):   # collector agents: bearer token, not a session (see route_collector)
             return self.route_collector("POST", path, q)
+        if path.startswith("/api/gateway/"):   # gateway agents: bearer token, not a session (see route_gateway)
+            return self.route_gateway("POST", path, q)
         if path == "/api/login":
             return self.login_password()
         if path == "/api/login/mfa":
@@ -4338,6 +4388,59 @@ class Handler(BaseHTTPRequestHandler):
             install = (f"powershell -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create("
                        f"(irm '{url}/collector/install.ps1'))) -Server '{url}' -Key '{token}'\"")
             return self.json({"ok": True, "collector": row, "token": token, "install": install})   # token: shown once
+        if path == "/api/gateways":   # create an Ubuntu Gateway for a client; enrol token + install command shown once
+            s = self.require(tech=True, admin=True)
+            b = self.body()
+            try:
+                g, token = gateways.create(b.get("org_id"), b.get("name"), s["email"])
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "gateway created", f"{g['org']} / {g['name']}", self.client_ip())
+            url = settings.public_url.rstrip("/")
+            install = f"curl -fsSL {url}/gateway/install.sh | sudo bash -s -- --server {url} --key {token}"
+            return self.json({"ok": True, "gateway": g, "token": token, "install": install})
+        if m := re.fullmatch(r"/api/gateways/(\d+)", path):   # rename / site / notes / overlay / endpoint / lan / port
+            s = self.require(tech=True, admin=True)
+            b = self.body()
+            try:
+                g = gateways.update(int(m.group(1)), name=b.get("name"), site=b.get("site"), notes=b.get("notes"),
+                                    enabled=b.get("enabled"), overlay_net=b.get("overlay_net"), endpoint=b.get("endpoint"),
+                                    lan_ip=b.get("lan_ip"), wg_port=b.get("wg_port"))
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
+            if not g:
+                raise HttpError(404, "No such gateway.")
+            db.audit(s["email"], "gateway changed", g["name"], self.client_ip())
+            return self.json({"ok": True, "gateway": g})
+        if m := re.fullmatch(r"/api/gateways/(\d+)/approve", path):   # create its management WireGuard peer + allocate its overlay
+            s = self.require(tech=True, admin=True)
+            try:
+                g = gateways.approve(int(m.group(1)))
+            except (ValueError, RuntimeError) as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "gateway approved", g["name"], self.client_ip(), org_id=g["org_id"])
+            return self.json({"ok": True, "gateway": g})
+        if m := re.fullmatch(r"/api/gateways/(\d+)/delete", path):   # revoke a gateway (removes its management peer)
+            s = self.require(tech=True, admin=True)
+            g = gateways.get(int(m.group(1)))
+            gateways.delete(int(m.group(1)))
+            if g:
+                db.audit(s["email"], "gateway deleted", g["name"], self.client_ip())
+            return self.json({"ok": True})
+        if path == "/api/dev/gateway":   # dev only: create + register a simulated gateway so the whole UI/flows are demoable
+            if not settings.dev:
+                raise HttpError(404, "Not found.")
+            s = self.require(tech=True)
+            org = db.one("SELECT id FROM orgs WHERE active=1 ORDER BY id LIMIT 1")
+            if not org:
+                raise HttpError(400, "Add a client first.")
+            g, _tok = gateways.create(org["id"], "Ubuntu Gateway " + __import__("secrets").token_hex(2), s["email"])
+            pub = lambda tag: base64.b64encode(__import__("hashlib").sha256(f"{tag}-{g['id']}".encode()).digest()).decode()
+            gateways.register(gateways.row(g["id"]), {"mgmt_pubkey": pub("gwm"), "overlay_pubkey": pub("gwo"),
+                              "endpoint": f"gw{g['id']}.example.com:51821", "lan_ip": "192.168.1.15",
+                              "os_info": {"distro": "Ubuntu 24.04 LTS", "kernel": "6.8.0-56-generic", "cores": 2,
+                                          "cpu_pct": 4, "mem_pct": 22, "disk_pct": 31, "uptime": "6 days, 2 hours", "wireguard": "1.0.20210914"}})
+            return self.json({"ok": True, "gateway": gateways.get(g["id"])})
         if m := re.fullmatch(r"/api/admin/collectors/(\d+)", path):   # rename / enable-disable / scan ranges / interval
             s = self.require(tech=True, admin=True)
             b = self.body()

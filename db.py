@@ -395,6 +395,44 @@ CREATE TABLE IF NOT EXISTS collectors (               -- Auvik-style network col
   created_by TEXT, created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS collectors_hash ON collectors(token_hash);
+CREATE TABLE IF NOT EXISTS gateways (                 -- Ubuntu Gateway (gateways.py): an onsite Linux box TikManager manages over WireGuard
+  id INTEGER PRIMARY KEY,
+  org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL,   -- the client; NULL until approved
+  name TEXT NOT NULL, site TEXT, notes TEXT, tags TEXT,
+  prefix TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,   -- enrol token tkg_… (SHA-256, shown once, never stored)
+  enabled INTEGER NOT NULL DEFAULT 1,
+  state TEXT NOT NULL DEFAULT 'pending',              -- pending | adopted
+  wg_pubkey TEXT UNIQUE,                              -- the gateway's management WireGuard public key (on wg0)
+  tunnel_ip TEXT UNIQUE,                              -- its /32 on TikManager's management overlay (settings.wg_network)
+  overlay_net TEXT,                                   -- its own overlay subnet (hub for remote routers + clients), e.g. 10.10.10.0/24
+  overlay_pubkey TEXT,                                -- the gateway's overlay WireGuard public key (hub side)
+  wg_port INTEGER,                                    -- the UDP port its overlay listens on
+  endpoint TEXT,                                      -- public host:port the firewall / clients reach it on
+  lan_ip TEXT,                                        -- its LAN address (for the firewall-route example)
+  agent_version TEXT, last_seen REAL, last_ip TEXT,
+  os_info TEXT, wg_status TEXT,                       -- JSON report: system facts, and live overlay peer handshakes
+  created_by TEXT, created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS gateways_hash ON gateways(token_hash);
+CREATE TABLE IF NOT EXISTS gateway_tunnels (          -- a WireGuard tunnel from a gateway's overlay to a remote MikroTik
+  id INTEGER PRIMARY KEY,
+  gateway_id INTEGER NOT NULL REFERENCES gateways(id) ON DELETE CASCADE,
+  router_device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+  router_iface TEXT, router_pubkey TEXT, gateway_peer_pubkey TEXT,
+  overlay_ip_router TEXT,                             -- the router's /32 in the gateway overlay
+  subnets_router TEXT,                               -- JSON: LAN subnets behind the router
+  status TEXT NOT NULL DEFAULT 'draft',              -- draft | applying | active | failed | disabled
+  router_hs REAL, gateway_hs REAL, checked_at REAL,
+  created_by TEXT, created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gateway_clients (          -- a Windows/laptop WireGuard client peer on a gateway's overlay
+  id INTEGER PRIMARY KEY,
+  gateway_id INTEGER NOT NULL REFERENCES gateways(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, overlay_ip TEXT, pubkey TEXT,
+  cfg_blob TEXT, cfg_alg TEXT,                        -- vault-sealed client config (the private key handed over once)
+  dl_token_hash TEXT, dl_expires REAL,               -- one-time download token
+  created_by TEXT, created_at REAL NOT NULL
+);
 -- IPAM (IP Address Management): a separated workspace at /ipam. Subnets/addresses are discovered live from the
 -- managed routers and overlaid on manual records. A subnet can belong to a client (org_id) and/or a free-form section.
 CREATE TABLE IF NOT EXISTS ipam_sections (            -- free-form folders for shared / infrastructure space (nested)

@@ -3,6 +3,18 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.19 - 2026-12-02
+
+- **Ubuntu Gateways (new, under Devices).** You can now stand up a small **Ubuntu box at a client site** that
+  TikManager manages over WireGuard, so you can build the "good" WireGuard tunnels from that gateway to remote routers
+  (and to Windows clients) instead of attaching IPsec to the client's existing firewall. **Devices > Ubuntu Gateways**
+  lists them; **Build a gateway** creates one for a client and shows a one-line installer
+  (`curl … | sudo bash -s -- --server … --key …`) to run on the box. The box's agent installs WireGuard, generates its
+  keys **locally** (private keys never leave it), and registers; you then **Approve** it, and TikManager allocates its
+  management `/32`, carves it an overlay subnet (e.g. `10.10.0.0/24`), and manages it. Each gateway has its own page
+  (system health, management-tunnel status, Tunnels, Clients, a Setup guide, and Settings). The gateway↔router tunnel
+  builder, Windows-client VPNs and the diagrammed setup guide land in the next updates. Manual updated.
+
 ## 4.20.0-beta.18 - 2026-12-02
 
 - **Fleet-wide WiFi view.** A new **Monitoring > WiFi** page rolls up wireless across the whole fleet: total connected
