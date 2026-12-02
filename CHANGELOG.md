@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.35 - 2026-12-02
+
+- **Ubuntu Gateway: overlay subnets are checked for collisions.** When you set or auto-allocate a gateway's overlay,
+  TikManager now rejects a range that overlaps **the management network**, **another gateway's overlay**, **the
+  gateway's own LAN**, or **any subnet it already knows for that client** (from IPAM). That last check catches a
+  conflict a couple of hops into the client's network, not just the gateway's directly-connected LAN - as long as a
+  managed router advertises the subnet. The auto-allocator also skips all of these.
+- **Ubuntu Gateway page refreshes itself.** The Overview tab now updates on its own, so the management-tunnel handshake
+  and traffic appear without a manual reload. First real-hardware gateway (Ubuntu 26.04) is live and handshaking.
+
 ## 4.20.0-beta.34 - 2026-12-02
 
 - **Ubuntu Gateway installer: clean IP-forwarding setup on minimal Ubuntu.** The installer wrote the `ip_forward`

@@ -8903,6 +8903,8 @@ async function gatewayPage(id) {
   $("gwBack").addEventListener("click", (e) => { e.preventDefault(); go("gateways"); });
   document.querySelectorAll("[data-gwtab]").forEach((b) => b.addEventListener("click", () => { gwView.tab = b.dataset.gwtab; gatewayPage(id); }));
   gwBind(g);
+  clearTimeout(gwView._refresh);   // the Overview tab (system + management-tunnel status) refreshes itself so the handshake shows without a reload
+  if (gwView.tab === "overview") gwView._refresh = setTimeout(() => { if (location.hash === `#gateway/${id}` && gwView.tab === "overview" && !document.hidden) gatewayPage(id); }, 10000);
 }
 const GW_TSTATE = { active: ["ok", "active"], applying: ["warn", "applying…"], failed: ["err", "failed"], disabled: ["muted", "disabled"], draft: ["muted", "not applied"] };
 function gwTunnelsCard(g) {

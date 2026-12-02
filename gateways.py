@@ -194,7 +194,7 @@ class Gateways:
         if f.get("enabled") is not None:
             out["enabled"] = int(bool(f["enabled"]))
         if f.get("overlay_net") is not None:
-            out["overlay_net"] = str(self._valid_overlay(f["overlay_net"], exclude=int(gid)))
+            out["overlay_net"] = str(self._valid_overlay(f["overlay_net"], row=row, exclude=int(gid)))
         if f.get("endpoint") is not None:
             out["endpoint"] = f["endpoint"].strip()[:120] or None
         if f.get("lan_ip") is not None:
@@ -218,38 +218,51 @@ class Gateways:
         self.db.run("DELETE FROM gateways WHERE id=?", (int(gid),))
 
     # --- WireGuard overlay allocation + approval ------------------------------------------------------------------
-    def _valid_overlay(self, cidr, exclude=None):
+    def _avoid_nets(self, row, exclude_gid):
+        """(network, label) ranges an overlay must steer clear of: TikManager's management net, every other gateway's
+        overlay, this gateway's own LAN, and every subnet TikManager already knows for this client (from IPAM). The last
+        one covers conflicts a couple of hops into the client's network too - as long as a managed router advertises the
+        subnet, IPAM has it, so we can catch it even though the gateway itself can't see it."""
+        out = [(ipaddress.ip_network(self.wg.s.wg_network), f"TikManager's management network ({self.wg.s.wg_network})")]
+        for r in self.db.q("SELECT overlay_net FROM gateways WHERE overlay_net IS NOT NULL AND id!=?", (exclude_gid or -1,)):
+            try:
+                out.append((ipaddress.ip_network(r["overlay_net"]), f"another gateway's overlay ({r['overlay_net']})"))
+            except ValueError:
+                pass
+        if row:
+            lan = str(row["lan_ip"] or "").strip()
+            if lan:
+                try:
+                    out.append((ipaddress.ip_network(lan + "/24", strict=False), f"the gateway's own LAN (around {lan})"))
+                except ValueError:
+                    pass
+            if row["org_id"]:
+                for sb in self.db.q("SELECT cidr FROM ipam_subnets WHERE org_id=? AND family=4", (row["org_id"],)):
+                    try:
+                        out.append((ipaddress.ip_network(sb["cidr"]), f"a client network ({sb['cidr']})"))
+                    except (ValueError, TypeError):
+                        pass
+        return out
+
+    def _valid_overlay(self, cidr, row=None, exclude=None):
         try:
             net = ipaddress.ip_network(str(cidr).strip(), strict=False)
         except ValueError:
             raise ValueError("The overlay subnet must look like 10.10.10.0/24.") from None
         if net.version != 4 or not (16 <= net.prefixlen <= 29):
             raise ValueError("Use an IPv4 /16 to /29 overlay subnet.")
-        if net.overlaps(ipaddress.ip_network(self.wg.s.wg_network)):
-            raise ValueError(f"The overlay can't overlap TikManager's management network ({self.wg.s.wg_network}).")
-        for r in self.db.q("SELECT id, overlay_net FROM gateways WHERE overlay_net IS NOT NULL AND id!=?", (exclude or -1,)):
-            try:
-                if net.overlaps(ipaddress.ip_network(r["overlay_net"])):
-                    raise ValueError(f"That overlay overlaps another gateway's ({r['overlay_net']}).")
-            except ValueError as e:
-                if "overlaps another" in str(e):
-                    raise
+        for avoid, label in self._avoid_nets(row, exclude):
+            if net.overlaps(avoid):
+                raise ValueError(f"That overlay ({net}) overlaps {label} - pick a range the client isn't using.")
         return net
 
-    def _next_overlay(self):
-        used = [r["overlay_net"] for r in self.db.q("SELECT overlay_net FROM gateways WHERE overlay_net IS NOT NULL")]
-        usednets = []
-        for c in used:
-            try:
-                usednets.append(ipaddress.ip_network(c))
-            except ValueError:
-                pass
-        mgmt = ipaddress.ip_network(self.wg.s.wg_network)
+    def _next_overlay(self, row=None):
+        avoid = [a for a, _ in self._avoid_nets(row, row["id"] if row else None)]
         for net in ipaddress.ip_network(GW_POOL).subnets(new_prefix=24):
-            if net.overlaps(mgmt) or any(net.overlaps(u) for u in usednets):
+            if any(net.overlaps(a) for a in avoid):
                 continue
             return str(net)
-        raise ValueError("No free gateway overlay subnet in the pool.")
+        raise ValueError("No free gateway overlay subnet in the pool clear of the client's networks - set one by hand on the gateway's Settings.")
 
     def approve(self, gid):
         """Create the management WireGuard peer for an onsite gateway that has registered, and allocate its overlay."""
@@ -263,7 +276,7 @@ class Gateways:
             used = {r["tunnel_ip"] for r in self.db.q("SELECT tunnel_ip FROM devices WHERE tunnel_ip IS NOT NULL")} | \
                    {r["tunnel_ip"] for r in self.db.q("SELECT tunnel_ip FROM gateways WHERE tunnel_ip IS NOT NULL")}
             tunnel_ip = self.wg.next_ip(used)
-        overlay = row["overlay_net"] or self._next_overlay()
+        overlay = row["overlay_net"] or self._next_overlay(row)
         self.wg.add_peer(row["wg_pubkey"], tunnel_ip)   # no-op in dev
         self.db.run("UPDATE gateways SET state='adopted', tunnel_ip=?, overlay_net=?, wg_port=COALESCE(wg_port,?) WHERE id=?",
                     (tunnel_ip, overlay, GW_PORT, int(gid)))
