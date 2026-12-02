@@ -180,6 +180,8 @@ const MANUAL = [
       "The Vulnerabilities page flags routers running firmware with known issues, or settings that leave a router exposed, so you can prioritise what to patch — and tie straight into **Upgrades** to fix it.",
       { h: "Certificates" },
       "The **Certificates** card lists the certificates on your routers and when each one expires, read hourly. A certificate the router *presents* — HTTPS / WebFig, SSTP, hotspot, OpenVPN — that lapses will break that access, so expiring and expired ones are flagged in red (trust-only certificates are shown greyed). Turn on the **certificate** alert (Monitoring > Alerts) to be told a set number of days before one expires.",
+      { h: "Firewall exposure" },
+      "The **Firewall exposure** card checks every router's management services and input firewall (every thirty minutes) and flags what looks open: a management service — **Winbox, SSH, API, WebFig** — left with no source restriction on `/ip service`, or an **input chain with no catch-all drop** (so traffic to the router is accepted by default). High-risk findings are called out, and the **firewall** alert (Monitoring > Alerts) tells you when one appears. The fix is to restrict the service to your management addresses or add an input drop rule — the router's own **Firewall** tab is where you do it.",
       { h: "Containers" },
       "The **Containers** card lists any **RouterOS 7 containers** running across your fleet, read every fifteen minutes — the router, the container name and image, its interface and whether it's running. Containers run real software on the router, so this is a quick way to see where they're in use and to spot one you didn't expect.",
     ] },

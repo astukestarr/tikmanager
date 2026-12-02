@@ -37,6 +37,7 @@ KINDS = {   # kind -> (label, on by default, threshold name, default threshold)
     "patch": ("Router needs a RouterOS security update (MikroTik security release, or a high / critical CVE)", True, None, None),
     "cert": ("Router certificate expiring soon or expired (a cert the router presents, e.g. HTTPS / SSTP / hotspot)", True, "days", 14),
     "lte": ("Cellular link weak or not registered (an LTE interface with poor signal or no network - Monitoring > Cellular)", True, None, None),
+    "firewall": ("Firewall exposure (a management service open to any address, or an input chain with no catch-all drop)", True, None, None),
     "backup_failed": ("Configuration backup failed", True, None, None),
     "security": ("Security warnings (password guessing, a sign-in right after failures ...)", True, None, None),
     "server": ("Server security check finds a FAIL", True, None, None),
@@ -166,6 +167,19 @@ class Alerts:
                     extra = f" (operator {ln.get('operator')}, {ln.get('tech') or 'cellular'})." if ln.get("operator") else "."
                     out[f"lte:{d['id']}:{ln.get('name')}"] = ("lte", d["id"], d["org_id"], short(f"{label(d)}: cellular link '{ln.get('name')}' {issue}"),
                         f"The cellular link '{ln.get('name')}' on {label(d)} {issue}{extra} If it's a primary or failover WAN, the site may be slow or offline.")
+        if k.get("firewall", {}).get("on"):
+            for d in devs:
+                try:
+                    fs = json.loads(d.get("fw_audit") or "[]") or []
+                except ValueError:
+                    fs = []
+                high = [f for f in fs if f.get("severity") == "high"]
+                if high:
+                    first = high[0]
+                    extra = f" (and {len(high) - 1} more)" if len(high) > 1 else ""
+                    out[f"firewall:{d['id']}"] = ("firewall", d["id"], d["org_id"], short(f"{label(d)}: firewall exposure - {first.get('text')}{extra}"),
+                        f"{label(d)} has {len(high)} high-risk firewall / service exposure finding{'s' if len(high) != 1 else ''}: "
+                        + "; ".join(f.get("text", "") for f in high[:4]) + ". Restrict the service to your management addresses, or add an input drop rule.")
         remote = getattr(self, "remote", None)
         if k.get("remote_access", {}).get("on") and remote:
             for f in remote.flagged(now - 3600):

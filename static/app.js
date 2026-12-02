@@ -5447,6 +5447,21 @@ async function certCard() {
       </tbody></table></div>` : `<p class="muted">No certificates collected yet — they're read hourly from each adopted router.</p>`}`;
 }
 
+async function fwAuditCard() {
+  let x;
+  try { x = await api("/api/security/firewall"); } catch (e) { if ($("fwaCard")) $("fwaCard").innerHTML = `<h2>Firewall exposure</h2><p class="status err">${esc(e.message)}</p>`; return; }
+  if (!$("fwaCard")) return;
+  const f = x.findings || [];
+  const sev = (s) => s === "high" ? `<span class="pill cve-crit">high</span>` : s === "medium" ? `<span class="pill cve-med">medium</span>` : `<span class="pill">${esc(s || "low")}</span>`;
+  $("fwaCard").innerHTML = `<h2>Firewall exposure <span class="small muted">(${f.length})</span></h2>
+    <p class="small muted">Routers whose management services or input firewall look exposed, checked every 30 minutes — a management service (Winbox, SSH, API, WebFig) with no source restriction, or an input chain with no catch-all drop.
+      ${x.high ? `<b class="status err">${x.high} high-risk.</b>` : f.length ? "" : "Nothing exposed."}</p>
+    ${f.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>Client</th><th>Risk</th><th>Finding</th></tr></thead><tbody>
+      ${f.map((r) => `<tr><td><a href="#router/${r.device_id}">${esc(r.device)}</a></td><td>${r.org ? esc(r.org) : `<span class="muted">—</span>`}</td>
+        <td>${sev(r.severity)}</td><td class="small">${esc(r.text)}${r.port ? ` <span class="muted">(port ${esc(r.port)})</span>` : ""}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No firewall exposure found across the fleet.</p>`}`;
+}
+
 async function containersCard() {
   let x;
   try { x = await api("/api/security/containers"); } catch (e) { if ($("ctrCard")) $("ctrCard").innerHTML = `<h2>Containers</h2><p class="status err">${esc(e.message)}</p>`; return; }
@@ -5722,9 +5737,11 @@ async function vulnsPage() {
       (NIST's vulnerability database, checked daily). Upgrade them on Maintenance &gt; Upgrades.</p>
     <div class="card" id="rosSec"><h2>RouterOS vulnerabilities</h2><p class="muted small">Loading…</p></div>
     <div class="card" id="certCard"><h2>Certificates</h2><p class="muted small">Loading…</p></div>
+    <div class="card" id="fwaCard"><h2>Firewall exposure</h2><p class="muted small">Loading…</p></div>
     <div class="card" id="ctrCard"><h2>Containers</h2><p class="muted small">Loading…</p></div>`;
   rosSecCard();
   certCard();
+  fwAuditCard();
   containersCard();
 }
 

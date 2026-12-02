@@ -2174,6 +2174,22 @@ class Handler(BaseHTTPRequestHandler):
                     out.append({"device_id": d["id"], "device": d["name"], "org": d["org"], "certs_at": d["certs_at"], **c})
             out.sort(key=lambda x: (x.get("days") is None, x.get("days") if x.get("days") is not None else 1e9))
             return self.json({"certs": out, "warn_days": 14, "soon_days": 30})
+        if path == "/api/security/firewall":   # firewall/service exposure findings across the fleet
+            s = self.require(tech=True)
+            where, args = self.org_scope(s, None, "d.org_id")
+            rows = db.q(f"""SELECT d.id, d.name, d.fw_audit, d.fw_audit_at, o.name AS org FROM devices d LEFT JOIN orgs o ON o.id = d.org_id
+                            WHERE d.state='adopted' AND d.fw_audit IS NOT NULL AND d.fw_audit NOT IN ('', '[]') AND {where}""", args)
+            out = []
+            for d in rows:
+                try:
+                    fs = json.loads(d["fw_audit"] or "[]")
+                except ValueError:
+                    fs = []
+                for f in fs:
+                    out.append({"device_id": d["id"], "device": d["name"], "org": d["org"], "at": d["fw_audit_at"], **f})
+            rank = {"high": 0, "medium": 1, "low": 2}
+            out.sort(key=lambda x: (rank.get(x.get("severity"), 3), x.get("device") or ""))
+            return self.json({"findings": out, "high": sum(1 for x in out if x.get("severity") == "high"), "routers": len(rows)})
         if path == "/api/security/containers":   # RouterOS containers across the fleet (inventory)
             s = self.require(tech=True)
             where, args = self.org_scope(s, None, "d.org_id")

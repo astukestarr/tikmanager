@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.12 - 2026-12-02
+
+- **Fleet firewall exposure audit.** A new **Firewall exposure** card on Security > Vulnerabilities checks every
+  router's management services and input firewall (every 30 minutes) and flags what looks open: a management service
+  (**Winbox, SSH, API, WebFig, Telnet, FTP**) left with no source restriction on `/ip service`, or an **input chain
+  with no catch-all drop** so traffic to the router is accepted by default. High-risk findings are called out and a new
+  **firewall** alert fires when one appears. SimRouter grows demo exposure. Manual updated.
+
 ## 4.20.0-beta.11 - 2026-12-01
 
 - **Container inventory.** TikManager now lists any **RouterOS 7 containers** running across the fleet, on a new

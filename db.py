@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS devices (
   certs TEXT, certs_at REAL,               -- certificates on the router with days-to-expiry (hourly); for the Certificates card + alert
   lte TEXT, lte_at REAL,                    -- LTE/cellular interfaces with signal (every ~10 min); for the Cellular page + weak-signal alert
   containers TEXT, containers_at REAL,      -- RouterOS 7 containers on the router (every ~15 min); for the Containers inventory card
+  fw_audit TEXT, fw_audit_at REAL,          -- firewall/service exposure findings (every ~30 min); for the Firewall exposure card + alert
   bgp_at REAL,                              -- when the BGP sessions were last read
   flows_on INTEGER NOT NULL DEFAULT 0, flows_prev TEXT,   -- Flows pilot: on, and the Traffic Flow settings to put back
   bgp_state TEXT,                           -- BGP peers (JSON {name: {up, remote, as, since, uptime, prefixes}}); NULL = no BGP
@@ -588,7 +589,7 @@ class DB:
                              ("last_reboot", "REAL"), ("last_reboot_why", "TEXT"), ("reboot_req", "REAL"), ("tags", "TEXT"), ("kind_override", "TEXT"), ("ping_target", "TEXT"),
                              ("cw_config_id", "INTEGER"), ("conn_mode", "TEXT NOT NULL DEFAULT 'wireguard'"),
                              ("certs", "TEXT"), ("certs_at", "REAL"), ("lte", "TEXT"), ("lte_at", "REAL"),
-                             ("containers", "TEXT"), ("containers_at", "REAL")):
+                             ("containers", "TEXT"), ("containers_at", "REAL"), ("fw_audit", "TEXT"), ("fw_audit_at", "REAL")):
                 if col not in info and "name_custom" in info:   # (older schemas are rebuilt below with every column)
                     c.execute(f"ALTER TABLE devices ADD COLUMN {col} {ddl}")
             if info["org_id"][3] == 1 or "name_custom" not in info:   # org_id NOT NULL (old schema)

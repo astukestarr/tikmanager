@@ -756,6 +756,12 @@ class RouterOS:
         out.sort(key=lambda x: (x["days"] is None, x["days"] if x["days"] is not None else 1e9))
         return out
 
+    def fw_exposure(self):
+        """Firewall / service exposure findings for this router (reads /ip service + /ip firewall filter)."""
+        services = self.optional(lambda: self.get("/ip/service"), []) or []
+        rules = self.optional(lambda: self.get("/ip/firewall/filter"), []) or []
+        return fw_findings(services, rules)
+
     def containers(self):
         """RouterOS 7 containers on the router (/container) - name, image, status. Empty when none or unsupported.
         Useful as a fleet inventory: a container nobody expected is worth a look (containers run real software on the router)."""
@@ -1968,6 +1974,36 @@ class RouterOS:
         return self.addressing()[0]
 
 
+MGMT_SVC = {"telnet": ("Telnet", "high"), "ftp": ("FTP", "high"), "ssh": ("SSH", "high"), "winbox": ("Winbox", "high"),
+            "api": ("API", "high"), "api-ssl": ("API-SSL", "high"), "www": ("WebFig (HTTP)", "medium"), "www-ssl": ("WebFig (HTTPS)", "medium")}
+
+
+def _is_catchall_drop(r):
+    """A firewall rule that drops/rejects everything else (no narrowing matchers) - the proper end of an input chain."""
+    return r.get("action") in ("drop", "reject") and not any(r.get(k) for k in
+        ("src-address", "dst-address", "dst-port", "port", "connection-state", "src-address-list", "in-interface",
+         "in-interface-list", "protocol", "src-port", "connection-nat-state"))
+
+
+def fw_findings(services, rules):
+    """Exposure findings from /ip/service + /ip/firewall/filter. Pure (testable). High = management reachable from anywhere."""
+    out = []
+    for s in services or []:
+        name = s.get("name")
+        if s.get("disabled") == "true" or name not in MGMT_SVC:
+            continue
+        if not (s.get("address") or "").strip():   # no source allow-list = reachable from any address (subject to the firewall)
+            label, sev = MGMT_SVC[name]
+            out.append({"severity": sev, "kind": "service", "item": name, "port": s.get("port") or "",
+                        "text": f"{label} has no source restriction on /ip service (reachable from any address)"})
+    inp = [r for r in (rules or []) if r.get("chain") == "input" and r.get("disabled") != "true"]
+    if not inp:
+        out.append({"severity": "medium", "kind": "input", "item": "input", "text": "No input firewall rules - the router accepts all traffic addressed to itself"})
+    elif not any(_is_catchall_drop(r) for r in inp):
+        out.append({"severity": "high", "kind": "input", "item": "input", "text": "The input chain has no catch-all drop - traffic to the router is accepted by default"})
+    return out
+
+
 def _days_until(s):
     """Days from now until a RouterOS date string ("2027-01-15 12:00:00" or "jan/15/2027 12:00:00"); None if unparsable."""
     s = str(s or "").strip()
@@ -2126,6 +2162,19 @@ class SimRouter:
             out.append(mk("hotspot", f"guest-{self.id}.example.com", -4))     # already expired
         out.append(mk("local-ca", "TikManager-Local-CA", 1200, ca=True))
         out.sort(key=lambda x: x["days"])
+        return out
+
+    def fw_exposure(self):
+        out = []
+        if self.id % 3 == 1:   # some demo routers left a management service open
+            out.append({"severity": "high", "kind": "service", "item": "winbox", "port": "8291",
+                        "text": "Winbox has no source restriction on /ip service (reachable from any address)"})
+        if self.id % 4 == 2:
+            out.append({"severity": "high", "kind": "input", "item": "input",
+                        "text": "The input chain has no catch-all drop - traffic to the router is accepted by default"})
+        if self.id % 5 == 0:
+            out.append({"severity": "medium", "kind": "service", "item": "www", "port": "80",
+                        "text": "WebFig (HTTP) has no source restriction on /ip service (reachable from any address)"})
         return out
 
     def containers(self):
