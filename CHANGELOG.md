@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.24 - 2026-12-02
+
+- **Fixed: "Upgrade now" (and the hand-run updater) failing on servers with many tags.** `deploy/self-update.sh`
+  built the list of available versions by concatenating the GitHub tags JSON through **environment variables**, which
+  overflowed the OS argument/environment limit once a repository had enough tags (`python3: Argument list too long` →
+  the version list came back empty → `JSONDecodeError`), so the Upgrade button did nothing. The updater now streams each
+  page of tags to Python over **stdin** and keeps only the small list of tag names, so it scales to any number of tags.
+  *(The fix ships in this version's `self-update.sh`; install beta.24 once — by hand or, if your button still works,
+  the button — and the button works normally from then on.)*
+
 ## 4.20.0-beta.23 - 2026-12-02
 
 - **Ubuntu Gateways: the TikManager Master is now shown.** The top of **Devices > Ubuntu Gateways** always shows the

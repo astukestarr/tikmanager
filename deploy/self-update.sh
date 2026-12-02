@@ -65,24 +65,27 @@ def k(v):
     return (int(m[1]), int(m[2]), int(m[3]), 0 if m[4] else 1, int(m[4] or 0)) if m else None'
 WITHDRAWN=$(curl -fsSL -H "User-Agent: TikManager-updater" "https://raw.githubusercontent.com/$REPO/HEAD/RELEASES.json" 2>/dev/null \
             | python3 -c 'import json,sys; print(" ".join(str(v).lstrip("v") for v in (json.load(sys.stdin).get("withdrawn") or [])))' 2>/dev/null || true)
-all_tags() {   # every tag, all pages - GitHub returns at most 100 per page (the newest first)
-  local page=1 all="[]" batch n
+all_tags() {   # every tag NAME, one per line, across all pages (GitHub returns at most 100 per page, newest first). Each
+  # page's JSON is streamed to python over STDIN - never an argument or env var - so a repo with many tags can't overflow
+  # ARG_MAX (the old version concatenated the JSON through env vars and died with "Argument list too long" once the repo
+  # had enough tags). Only the small tag-name list is kept.
+  local page=1 batch names
   while (( page <= 10 )); do
     batch=$(curl -fsSL -H "User-Agent: TikManager-updater" "https://api.github.com/repos/$REPO/tags?per_page=100&page=$page") || break
-    [[ "$batch" == \[* ]] || break   # empty / non-array (rate-limited or an error object): stop paging with what we have, don't crash on json.loads
-    all=$(A="$all" B="$batch" python3 -c 'import json,os; print(json.dumps(json.loads(os.environ["A"]) + json.loads(os.environ["B"])))')
-    n=$(B="$batch" python3 -c 'import json,os; print(len(json.loads(os.environ["B"])))')
-    (( n < 100 )) && break
+    [[ "$batch" == \[* ]] || break   # empty / non-array (rate-limited or an error object): stop paging with what we have
+    names=$(printf '%s' "$batch" | python3 -c 'import json,sys; print("\n".join(str(x.get("name") or "") for x in json.load(sys.stdin)))') || break
+    [[ -n "$names" ]] && printf '%s\n' "$names"
+    (( $(printf '%s\n' "$names" | grep -c .) < 100 )) && break
     page=$((page + 1))
   done
-  printf '%s' "$all"
+  return 0
 }
 if [[ -z "$VER" || "$VER" == "latest" || "$VER" == "beta" ]]; then   # the highest tag (betas only when asked for), skipping withdrawn ones
   VER=$(all_tags \
         | BETA=$([[ "$VER" == "beta" ]] && echo 1 || echo 0) PULLED="$WITHDRAWN" python3 -c "$VKEY"'
-import json, os
+import os, sys
 pulled = set(os.environ["PULLED"].split())
-names = [x["name"].lstrip("v") for x in json.load(sys.stdin) if k(x["name"])]
+names = [v.lstrip("v") for v in sys.stdin.read().split() if k(v)]
 betas = [v for v in names if "-beta." in v]
 t = [v for v in names if "-beta." not in v] + ([max(betas, key=k)] if os.environ["BETA"] == "1" and betas else [])   # newest beta only
 t = [v for v in t if v not in pulled]
@@ -95,9 +98,9 @@ if [[ " $WITHDRAWN " == *" $VER "* && "${TM_ALLOW_WITHDRAWN:-}" != 1 ]]; then
 fi
 # a beta from the web must be the newest beta - an older one was superseded (often because the newer one fixes it)
 if [[ "$FROM_WEB" == 1 && "$VER" == *-beta.* ]]; then
-  NEWEST=$(all_tags            | python3 -c "$VKEY"'
-import json
-b = [x["name"].lstrip("v") for x in json.load(sys.stdin) if k(x["name"]) and "-beta." in x["name"]]
+  NEWEST=$(all_tags | python3 -c "$VKEY"'
+import sys
+b = [v.lstrip("v") for v in sys.stdin.read().split() if k(v) and "-beta." in v]
 print(max(b, key=k) if b else "")')
   [[ -z "$NEWEST" || "$VER" == "$NEWEST" ]] || { status failed "$VER isn't the newest beta ($NEWEST) - not installed. Click Check for updates, then Upgrade now"; exit 1; }
 fi
