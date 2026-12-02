@@ -35,6 +35,7 @@ KINDS = {   # kind -> (label, on by default, threshold name, default threshold)
     "reboot": ("Router restarted unexpectedly (not during an upgrade) - clears after 15 minutes", True, None, None),
     "isp": ("Internet link down (an ISP / WAN / LTE link of a router that's still reachable)", True, "minutes", 3),
     "patch": ("Router needs a RouterOS security update (MikroTik security release, or a high / critical CVE)", True, None, None),
+    "cert": ("Router certificate expiring soon or expired (a cert the router presents, e.g. HTTPS / SSTP / hotspot)", True, "days", 14),
     "backup_failed": ("Configuration backup failed", True, None, None),
     "security": ("Security warnings (password guessing, a sign-in right after failures ...)", True, None, None),
     "server": ("Server security check finds a FAIL", True, None, None),
@@ -131,6 +132,21 @@ class Alerts:
                     out[f"offline:{d['id']}"] = ("offline", d["id"], d["org_id"], f"{label(d)} is offline",
                                                  f"Not reachable over its tunnel since {time.strftime('%Y-%m-%d %H:%M', time.localtime(d['last_seen'] or now))}. "
                                                  f"Last error: {d['last_error'] or 'none'}")
+        if k.get("cert", {}).get("on"):
+            thr = k["cert"]["days"]
+            for d in devs:
+                try:
+                    certs = json.loads(d.get("certs") or "[]") or []
+                except ValueError:
+                    certs = []
+                for c in certs:
+                    days = c.get("days")
+                    if not c.get("key") or days is None or days > thr:   # only certs the router presents, within the threshold
+                        continue
+                    when = "has expired" if days < 0 else f"expires in {days} day{'s' if days != 1 else ''}"
+                    out[f"cert:{d['id']}:{c.get('name')}"] = ("cert", d["id"], d["org_id"], short(f"{label(d)}: certificate '{c.get('name')}' {when}"),
+                        f"The certificate '{c.get('name')}' ({c.get('cn') or 'no common name'}) on {label(d)} {when} (valid until {c.get('invalid_after')}). "
+                        "Renew or replace it on the router before it breaks HTTPS / VPN / hotspot access.")
         remote = getattr(self, "remote", None)
         if k.get("remote_access", {}).get("on") and remote:
             for f in remote.flagged(now - 3600):

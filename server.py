@@ -2159,6 +2159,21 @@ class Handler(BaseHTTPRequestHandler):
             rows = db.q(f"""SELECT d.id, d.name, d.version, d.ros_latest, d.sec_target, d.cve_n, d.cve_max, d.sec_info, o.name AS org
                             FROM devices d LEFT JOIN orgs o ON o.id = d.org_id WHERE d.state='adopted' AND {where}""", args)
             return self.json(rossec.summary(rows))
+        if path == "/api/security/certificates":   # certificates across the fleet, soonest expiry first
+            s = self.require()
+            where, args = self.org_scope(s, None, "d.org_id")
+            rows = db.q(f"""SELECT d.id, d.name, d.certs, d.certs_at, o.name AS org FROM devices d LEFT JOIN orgs o ON o.id = d.org_id
+                            WHERE d.state='adopted' AND d.certs IS NOT NULL AND {where}""", args)
+            out = []
+            for d in rows:
+                try:
+                    certs = json.loads(d["certs"] or "[]")
+                except ValueError:
+                    certs = []
+                for c in certs:
+                    out.append({"device_id": d["id"], "device": d["name"], "org": d["org"], "certs_at": d["certs_at"], **c})
+            out.sort(key=lambda x: (x.get("days") is None, x.get("days") if x.get("days") is not None else 1e9))
+            return self.json({"certs": out, "warn_days": 14, "soon_days": 30})
         if path == "/api/security":   # sign-in attempts and other security events (TikManager, Ubuntu server, routers)
             self.require(tech=True)
             try:

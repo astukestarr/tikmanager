@@ -173,6 +173,8 @@ const MANUAL = [
     ] },
     { id: "vulns", title: "Vulnerabilities", body: [
       "The Vulnerabilities page flags routers running firmware with known issues, or settings that leave a router exposed, so you can prioritise what to patch — and tie straight into **Upgrades** to fix it.",
+      { h: "Certificates" },
+      "The **Certificates** card lists the certificates on your routers and when each one expires, read hourly. A certificate the router *presents* — HTTPS / WebFig, SSTP, hotspot, OpenVPN — that lapses will break that access, so expiring and expired ones are flagged in red (trust-only certificates are shown greyed). Turn on the **certificate** alert (Monitoring > Alerts) to be told a set number of days before one expires.",
     ] },
     { id: "compliance", title: "Compliance", body: [
       "Compliance checks your routers against a framework — CIS v8, NIST 800-171, PCI DSS 4.0, HIPAA — and shows pass / fail / manual per control, with a client-facing report. Where a finding is fine on a given router, accept it with a reason so it stops counting.",

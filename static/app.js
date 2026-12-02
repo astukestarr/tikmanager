@@ -5406,6 +5406,30 @@ const SEC_KIND = { login_failed: "Failed sign-in", mfa_failed: "Wrong MFA code",
   rate_limited: "Too many attempts", adoption_rejected: "Bad adoption command", login_ok: "Signed in", banned: "Blocked", unbanned: "Unblocked", config_change: "Config changed", remote_session: "Winbox session opened",
   remote_rejected: "Winbox: wrong address" };
 
+async function certCard() {
+  let x;
+  try { x = await api("/api/security/certificates"); } catch (e) { if ($("certCard")) $("certCard").innerHTML = `<h2>Certificates</h2><p class="status err">${esc(e.message)}</p>`; return; }
+  if (!$("certCard")) return;
+  const rows = x.certs || [];
+  const within = (c, n) => c.days !== null && c.days !== undefined && c.days <= n;
+  const bad = rows.filter((c) => c.key && within(c, x.warn_days)).length;
+  const soon = rows.filter((c) => c.key && !within(c, x.warn_days) && within(c, x.soon_days)).length;
+  const show = rows.filter((c) => c.key || c.days == null || within(c, x.soon_days)).slice(0, 200);
+  const badge = (c) => c.days == null ? `<span class="pill">no date</span>`
+    : c.days < 0 ? `<span class="pill cve-crit">expired ${-c.days}d ago</span>`
+    : within(c, x.warn_days) ? `<span class="pill cve-crit">${c.days}d left</span>`
+    : within(c, x.soon_days) ? `<span class="pill cve-med">${c.days}d left</span>`
+    : `<span class="pill">${c.days}d</span>`;
+  $("certCard").innerHTML = `<h2>Certificates</h2>
+    <p class="small muted">Certificates on your routers and when they expire (read hourly). A cert the router <i>presents</i> — HTTPS / WebFig, SSTP, hotspot, OpenVPN — that lapses breaks that access; trust-only certs are shown greyed.
+      ${bad ? `<b class="status err">${bad} expired or within ${x.warn_days} days.</b>` : soon ? `<b class="status warn">${soon} within ${x.soon_days} days.</b>` : rows.length ? "All current." : ""}</p>
+    ${show.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>Client</th><th>Certificate</th><th>Common name</th><th>Expires</th><th>Status</th></tr></thead><tbody>
+      ${show.map((c) => `<tr><td><a href="#router/${c.device_id}">${esc(c.device)}</a></td><td>${c.org ? esc(c.org) : `<span class="muted">—</span>`}</td>
+        <td${c.key ? "" : ' class="muted"'}>${esc(c.name)}${c.ca ? ` <span class="pill">CA</span>` : ""}${c.key ? "" : ` <span class="small">trust-only</span>`}</td>
+        <td class="muted">${esc(c.cn || "")}</td><td class="nowrap">${esc((c.invalid_after || "").slice(0, 10))}</td><td>${badge(c)}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No certificates collected yet — they're read hourly from each adopted router.</p>`}`;
+}
+
 async function rosSecCard() {
   let x;
   try { x = await api("/api/security/routeros"); } catch (e) { if ($("rosSec")) $("rosSec").innerHTML = `<h2>RouterOS vulnerabilities</h2><p class="status err">${esc(e.message)}</p>`; return; }
@@ -5665,8 +5689,10 @@ async function vulnsPage() {
   $("main").innerHTML = `<h1>Vulnerabilities</h1>
     <p class="muted">Routers whose RouterOS has a newer security fix on its channel (from MikroTik's changelogs) or known CVEs for its version
       (NIST's vulnerability database, checked daily). Upgrade them on Maintenance &gt; Upgrades.</p>
-    <div class="card" id="rosSec"><h2>RouterOS vulnerabilities</h2><p class="muted small">Loading…</p></div>`;
+    <div class="card" id="rosSec"><h2>RouterOS vulnerabilities</h2><p class="muted small">Loading…</p></div>
+    <div class="card" id="certCard"><h2>Certificates</h2><p class="muted small">Loading…</p></div>`;
   rosSecCard();
+  certCard();
 }
 
 // what "blocked" means for one address right now - each with its own Unblock (fail2ban here guards SSH to TikManager's

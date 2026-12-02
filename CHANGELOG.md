@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.8 - 2026-12-01
+
+- **Certificate expiry monitoring.** TikManager now reads the certificates on every router (hourly) and shows them on
+  **Security > Vulnerabilities** in a new **Certificates** card - soonest expiry first, with expired and
+  about-to-expire ones flagged in red. A certificate the router *presents* (HTTPS / WebFig, SSTP, hotspot, OpenVPN)
+  that lapses breaks that access, so there's a new **certificate** alert (Monitoring > Alerts) that warns a set number
+  of days before one expires (default 14). Trust-only certificates are shown greyed and don't alert. Manual updated.
+
 ## 4.20.0-beta.7 - 2026-12-01
 
 - **MikroTik's own documentation in the Help Center.** A new **MikroTik docs** tab brings help.mikrotik.com's

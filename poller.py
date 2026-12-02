@@ -273,6 +273,11 @@ class Poller:
                 self.db.run("INSERT INTO health_metrics (device_id, ts, name, value) VALUES (?,?,?,?)", (d["id"], now, x["name"], x["value"]))
             self.db.run("UPDATE devices SET health=?, health_at=? WHERE id=?",
                         (json.dumps({x["name"]: {"value": x["value"], "unit": x["unit"]} for x in sensors}), now, d["id"]))
+        if now - (d.get("certs_at") or 0) > 3600 and hasattr(cl, "certs"):   # certificates on the router, hourly (expiry)
+            try:
+                self.db.run("UPDATE devices SET certs=?, certs_at=? WHERE id=?", (json.dumps(cl.certs()), now, d["id"]))
+            except RouterError:
+                pass
         if now - (d.get("dm_checked") or 0) > 3600 and hasattr(cl, "device_mode"):   # hourly: has RouterOS flagged itself?
             try:
                 dm = cl.device_mode()

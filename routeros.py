@@ -739,6 +739,23 @@ class RouterOS:
             out.append({"name": r["name"], "value": v, "unit": unit})
         return out
 
+    def certs(self):
+        """Certificates on the router (/certificate) with days-to-expiry - for the Certificates card and the expiry alert.
+        Only certs that actually expire are returned; `key` marks ones with a private key (the router presents these)."""
+        rows = self.optional(lambda: self.get("/certificate"), []) or []
+        out = []
+        for c in rows:
+            ia = c.get("invalid-after")
+            if not ia:
+                continue
+            days = _days_until(ia)
+            out.append({"name": (c.get("name") or c.get("common-name") or "certificate")[:80],
+                        "cn": (c.get("common-name") or "")[:120], "invalid_after": ia,
+                        "days": days, "expired": c.get("expired") == "true" or (days is not None and days < 0),
+                        "ca": c.get("ca") == "true", "key": c.get("private-key") == "true"})
+        out.sort(key=lambda x: (x["days"] is None, x["days"] if x["days"] is not None else 1e9))
+        return out
+
     DM_FEATURES = ("scheduler", "socks", "fetch", "pptp", "l2tp", "bandwidth-test", "traffic-gen", "sniffer", "ipsec", "romon",
                    "proxy", "hotspot", "smb", "email", "zerotier", "container", "install-any-version", "partitions", "routerboard")
 
@@ -1912,6 +1929,21 @@ class RouterOS:
         return self.addressing()[0]
 
 
+def _days_until(s):
+    """Days from now until a RouterOS date string ("2027-01-15 12:00:00" or "jan/15/2027 12:00:00"); None if unparsable."""
+    s = str(s or "").strip()
+    if not s:
+        return None
+    import datetime
+    for raw in (s, s.title()):   # .title() handles the lowercase CLI month form (jan -> Jan)
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%b/%d/%Y %H:%M:%S", "%Y-%m-%d", "%b/%d/%Y"):
+            try:
+                return int((datetime.datetime.strptime(raw, fmt) - datetime.datetime.now()).total_seconds() // 86400)
+            except ValueError:
+                continue
+    return None
+
+
 def _dur_s(t):
     """RouterOS duration ("1m3s", "2h5m", "00:01:03") -> seconds; None when empty (never)."""
     t = str(t or "").strip()
@@ -2041,6 +2073,21 @@ class SimRouter:
         base = 8 + self.id % 30
         spike = 60 if r.random() < 0.04 else 0
         return round(base + r.gauss(0, 2) + spike, 1), (33.3 if r.random() < 0.03 else 0.0)
+
+    def certs(self):
+        import datetime
+        now = datetime.datetime.now()
+        mk = lambda name, cn, days, key=True, ca=False: {
+            "name": name, "cn": cn, "invalid_after": (now + datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S"),
+            "days": days, "expired": days < 0, "ca": ca, "key": key}
+        out = [mk("webfig", f"router-{self.id}.lan", 160 + (self.id * 37) % 420)]
+        if self.id % 4 == 1:
+            out.append(mk("sstp-server", f"vpn-{self.id}.example.com", 9))    # expiring soon
+        if self.id % 5 == 0:
+            out.append(mk("hotspot", f"guest-{self.id}.example.com", -4))     # already expired
+        out.append(mk("local-ca", "TikManager-Local-CA", 1200, ca=True))
+        out.sort(key=lambda x: x["days"])
+        return out
 
     def export(self, sensitive=False) -> str:
         """A plausible export that changes now and then (a new firewall rule or DHCP lease every few days)."""
