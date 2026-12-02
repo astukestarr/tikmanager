@@ -13,13 +13,14 @@ receives the public keys and the status report. The enrol token in config.json i
 import ipaddress
 import json
 import os
+import re
 import socket
 import ssl
 import subprocess
 import sys
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 CFG = "/etc/tikmanager-gateway/config.json"
 MGMT_KEY, OV_KEY = "/etc/tikmanager-gateway/mgmt.key", "/etc/tikmanager-gateway/overlay.key"
 MGMT_IF, OV_IF = "tmgw0", "tmov0"
@@ -42,8 +43,28 @@ def http(method, path, body=None):
         return json.loads(r.read() or b"null")
 
 
+def fetch_text(path):
+    """GET a plain-text resource from TikManager (e.g. the agent script) - no bearer, no JSON parse."""
+    c = cfg()
+    req = urllib.request.Request(c["server"].rstrip("/") + path, headers={"X-Agent-Version": VERSION})
+    with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as r:
+        return r.read().decode()
+
+
+class _Res:   # stand-in result when a command can't run at all, so callers can just check .returncode
+    def __init__(self, returncode=127, stdout="", stderr=""):
+        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
 def run(*args, inp=None, timeout=30):
-    return subprocess.run(args, input=inp, capture_output=True, text=True, timeout=timeout)
+    """Run a command, tolerating a missing binary (returncode 127) or a timeout (124) instead of raising - so e.g. a
+    firewall check on a box that doesn't have `nft` yet reports 'not installed' rather than crashing the agent."""
+    try:
+        return subprocess.run(args, input=inp, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        return _Res(127)
+    except subprocess.TimeoutExpired:
+        return _Res(124)
 
 
 def read_key(p):
@@ -275,6 +296,14 @@ def firewall_ruleset(fw, conf):
             "}\n")
 
 
+def firewall_status(fw):
+    """What the box's firewall actually looks like right now, so TikManager can confirm it's installed and active
+    (not just that a policy was pushed). Reported on every check-in."""
+    nft_ok = run("nft", "--version").returncode == 0
+    active = nft_ok and run("nft", "list", "table", "inet", "tikmanager").returncode == 0
+    return {"managed": bool(isinstance(fw, dict) and fw.get("enabled")), "installed": nft_ok, "active": bool(active)}
+
+
 def apply_firewall(fw, conf):
     """Apply the pushed nftables policy to our own table. Idempotent (only writes/reloads on change)."""
     if not isinstance(fw, dict):
@@ -292,6 +321,29 @@ def apply_firewall(fw, conf):
     run("systemctl", "enable", "--now", "nftables")   # and load it on every boot
 
 
+# --- self-update: replace this script in place when TikManager serves a newer agent ------------------------------
+def _vt(s):
+    return tuple(int(x) for x in re.findall(r"\d+", str(s or "")))
+
+
+def self_update(latest):
+    """If TikManager advertises a newer agent than we're running, download /gateway/agent.py and replace this script
+    atomically. The next timer run (2 min) executes the new code - so agent changes reach deployed gateways without a
+    reinstall. Only ever moves forward (strictly newer version), and sanity-checks the download before swapping."""
+    if not latest or _vt(latest) <= _vt(VERSION):
+        return
+    new = fetch_text("/gateway/agent.py")
+    if 'VERSION = "%s"' % latest not in new or "def sync(" not in new or len(new) < 1000:
+        return   # not the agent we expected - don't swap
+    me = os.path.realpath(__file__)
+    tmp = me + ".new"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(new)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, me)   # atomic on the same filesystem
+    print("tikmanager-gateway-agent: self-updated %s -> %s (next run uses it)" % (VERSION, latest), file=sys.stderr)
+
+
 def sync():
     conf = http("GET", "/api/gateway/config")
     for iface, path, text in ((MGMT_IF, MGMT_CONF, mgmt_conf(conf.get("mgmt") or {})),
@@ -307,7 +359,12 @@ def sync():
         apply_firewall(conf.get("firewall") or {}, conf)
     except Exception as e:  # noqa: BLE001 - a firewall hiccup must not stop the report; the next run retries
         print("tikmanager-gateway-agent: firewall: %s" % e, file=sys.stderr)
-    http("POST", "/api/gateway/report", {"os_info": os_info(), "wg_status": wg_status(OV_IF)})
+    http("POST", "/api/gateway/report", {"os_info": os_info(), "wg_status": wg_status(OV_IF),
+                                         "firewall": firewall_status(conf.get("firewall") or {})})
+    try:
+        self_update(conf.get("agent_version"))   # last: apply/report with current code, then roll forward for next run
+    except Exception as e:  # noqa: BLE001 - a self-update hiccup must not fail the run; the next run retries
+        print("tikmanager-gateway-agent: self-update: %s" % e, file=sys.stderr)
 
 
 def register(mgmt_pub, overlay_pub):

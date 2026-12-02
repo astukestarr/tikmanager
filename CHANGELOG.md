@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.41 - 2026-12-02
+
+- **Ubuntu Gateway: the agent updates itself, and reports its firewall state.** Each gateway's agent now checks its
+  version against TikManager on every check-in and, when it's behind, downloads and swaps in the new agent in place —
+  so agent changes (new firewall/update options, fixes) reach deployed gateways within a couple of minutes with **no
+  reinstall**. The gateway's **Overview** gained a **Firewall** panel that confirms the real state on the box — *Active*
+  once nftables is installed and TikManager's rules are loaded, *Installing…* while the agent is still adding nftables
+  on a minimal box, or *Not managed* — so you can see the firewall is actually in place, not just configured. The agent
+  version (and whether it's updating) shows in the Overview sidebar. Also hardened the agent's command runner to treat a
+  missing binary as a clean failure instead of crashing (e.g. a firewall check before nftables is installed).
+
 ## 4.20.0-beta.40 - 2026-12-02
 
 - **Ubuntu Gateway: managed host firewall (nftables).** A gateway's **Settings** now has a **Firewall** section: turn on

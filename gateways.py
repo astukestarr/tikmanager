@@ -17,6 +17,7 @@ import ipaddress
 import json
 import os
 import platform
+import re
 import secrets
 import socket
 import subprocess
@@ -103,6 +104,29 @@ def _jl(v, default=None):
         return default
 
 
+_AGENT_VER = {"v": None, "mtime": 0}
+
+
+def agent_latest_version():
+    """The VERSION the served Ubuntu-gateway agent declares - the single source of truth is the agent file itself, so it
+    can't drift from a hand-kept constant. config_for hands this to each agent, which self-updates when it's behind.
+    Cached by file mtime, so a redeploy of a newer agent is picked up without a server restart."""
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent", "gateway", "gateway-agent.py")
+    try:
+        mt = os.path.getmtime(p)
+    except OSError:
+        return ""
+    if _AGENT_VER["v"] is None or mt != _AGENT_VER["mtime"]:
+        try:
+            with open(p, encoding="utf-8") as f:
+                m = re.search(r'VERSION\s*=\s*["\']([\d.]+)["\']', f.read())
+            _AGENT_VER["v"] = m.group(1) if m else ""
+        except OSError:
+            _AGENT_VER["v"] = ""
+        _AGENT_VER["mtime"] = mt
+    return _AGENT_VER["v"] or ""
+
+
 class Gateways:
     def __init__(self, db, wg, vault, client_for=None, backups=None):
         self.db, self.wg, self.vault = db, wg, vault
@@ -123,7 +147,8 @@ class Gateways:
                 "notes": r.get("notes"), "tags": _jl(r.get("tags"), []), "prefix": r["prefix"], "enabled": bool(r["enabled"]),
                 "state": r.get("state"), "tunnel_ip": r.get("tunnel_ip"), "overlay_net": r.get("overlay_net"),
                 "endpoint": r.get("endpoint"), "lan_ip": r.get("lan_ip"), "wg_port": r.get("wg_port"),
-                "agent_version": r.get("agent_version"), "last_seen": r.get("last_seen"), "last_ip": r.get("last_ip"),
+                "agent_version": r.get("agent_version"), "agent_latest": agent_latest_version(),
+                "last_seen": r.get("last_seen"), "last_ip": r.get("last_ip"),
                 "os_info": _jl(r.get("os_info"), {}), "wg_status": _jl(r.get("wg_status"), {}),
                 "update_policy": clean_update_policy(_jl(r.get("update_policy"), {})),
                 "firewall_policy": clean_firewall_policy(_jl(r.get("firewall_policy"), {})),
@@ -358,9 +383,13 @@ class Gateways:
         return {"ok": True, "state": row["state"]}
 
     def ingest(self, row, body):
-        """The agent's periodic report: system facts + its overlay WireGuard status (peer handshakes)."""
+        """The agent's periodic report: system facts + its overlay WireGuard status (peer handshakes) + firewall state
+        (stored alongside the system facts so the Overview can confirm the firewall is installed and active)."""
+        oi = body.get("os_info") if isinstance(body.get("os_info"), dict) else {}
+        if isinstance(body.get("firewall"), dict):
+            oi["firewall"] = body["firewall"]
         self.db.run("UPDATE gateways SET os_info=?, wg_status=? WHERE id=?",
-                    (json.dumps(body.get("os_info") or {})[:20000], json.dumps(body.get("wg_status") or {})[:40000], row["id"]))
+                    (json.dumps(oi)[:20000], json.dumps(body.get("wg_status") or {})[:40000], row["id"]))
         return {"ok": True}
 
     def config_for(self, row):
@@ -386,7 +415,8 @@ class Gateways:
             overlay = {"address": f"{gw_ip}/{net.prefixlen}" if net else "", "port": row["wg_port"] or GW_PORT, "peers": peers}
         return {"name": row["name"], "mgmt": mgmt, "overlay": overlay, "overlay_net": row["overlay_net"] or "",
                 "updates": clean_update_policy(_jl(row["update_policy"], {})),
-                "firewall": clean_firewall_policy(_jl(row["firewall_policy"], {}))}
+                "firewall": clean_firewall_policy(_jl(row["firewall_policy"], {})),
+                "agent_version": agent_latest_version()}
 
     # --- gateway <-> remote-router tunnels ------------------------------------------------------------------------
     # The gateway is the hub; each tunnel adds the router as a peer on the gateway's overlay (pushed to the agent via

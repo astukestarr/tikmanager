@@ -8904,7 +8904,7 @@ async function gatewayPage(id) {
       ${kv("Client", g.org ? esc(g.org) : "—")}${kv("Site", esc(g.site || "—"))}
       ${kv("Management IP", `<span class="mono">${esc(g.tunnel_ip || "—")}</span>`)}${kv("Overlay subnet", `<span class="mono">${esc(g.overlay_net || "—")}</span>`)}
       ${kv("Public endpoint", `<span class="mono small">${esc(g.endpoint || "—")}</span>`)}${kv("LAN address", `<span class="mono small">${esc(g.lan_ip || "—")}</span>`)}
-      ${kv("Agent", esc(g.agent_version || "—"))}
+      ${kv("Agent", g.agent_version ? `${esc(g.agent_version)}${g.agent_latest && g.agent_latest !== g.agent_version ? ` <span class="pill warn" title="A newer agent is available; the gateway updates itself on its next check-in">updating → ${esc(g.agent_latest)}</span>` : g.agent_latest ? ` <span class="muted small">· up to date</span>` : ""}` : "—")}
     </aside>
     <section class="dev-main">
       <div class="tabs">${tabs.map(([k, l]) => `<button type="button" role="tab" class="${k === tab ? "on" : ""}" data-gwtab="${k}">${l}</button>`).join("")}</div>
@@ -8913,7 +8913,13 @@ async function gatewayPage(id) {
         ${kv("CPU", os.cpu_pct != null ? os.cpu_pct + "%" : "—")}${kv("Memory", os.mem_pct != null ? os.mem_pct + "%" : "—")}${kv("Disk", os.disk_pct != null ? os.disk_pct + "%" : "—")}${kv("Uptime", esc(os.uptime || "—"))}</div></div>
         <div class="card"><h2>Management tunnel</h2>${g.mgmt ? `<div class="grid2">
           ${kv("Last handshake", g.mgmt.handshake ? ago(g.mgmt.handshake) : "never")}${kv("Peer endpoint", `<span class="mono small">${esc(g.mgmt.endpoint || "—")}</span>`)}
-          ${kv("Received", bytes(g.mgmt.rx || 0))}${kv("Sent", bytes(g.mgmt.tx || 0))}</div>` : `<p class="muted small">No handshake yet — the gateway connects to TikManager once it's approved and its agent has run.</p>`}</div>` : ""}
+          ${kv("Received", bytes(g.mgmt.rx || 0))}${kv("Sent", bytes(g.mgmt.tx || 0))}</div>` : `<p class="muted small">No handshake yet — the gateway connects to TikManager once it's approved and its agent has run.</p>`}</div>
+        <div class="card"><h2>Firewall</h2>${(() => { const f = os.firewall;
+          if (!f) return `<p class="muted small">This gateway's agent doesn't report firewall status yet — it will once the agent updates itself (within a couple of minutes).</p>`;
+          if (!f.managed) return `<p class="small"><span class="pill">Not managed</span> TikManager isn't managing this box's firewall. Turn it on under <b>Settings → Firewall</b>.</p>`;
+          if (!f.installed) return `<p class="small"><span class="status warn">Installing…</span> nftables isn't on the box yet — the agent is installing it; this clears on the next check-in.</p>`;
+          if (!f.active) return `<p class="small"><span class="status warn">Pending</span> Managed, but the rules aren't loaded yet — they apply on the next check-in.</p>`;
+          return `<p class="small"><span class="status ok">Active</span> nftables is installed and TikManager's rules are loaded — default-deny inbound, with the WireGuard tunnels and management always kept open.</p>`; })()}</div>` : ""}
       ${tab === "tunnels" ? gwTunnelsCard(g) : ""}
       ${tab === "clients" ? gwClientsCard(g) : ""}
       ${tab === "setup" ? gwSetupCard(g) : ""}
