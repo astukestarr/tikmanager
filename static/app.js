@@ -8731,14 +8731,41 @@ async function gatewayPage(id) {
   document.querySelectorAll("[data-gwtab]").forEach((b) => b.addEventListener("click", () => { gwView.tab = b.dataset.gwtab; gatewayPage(id); }));
   gwBind(g);
 }
+const GW_TSTATE = { active: ["ok", "active"], applying: ["warn", "applying…"], failed: ["err", "failed"], disabled: ["muted", "disabled"], draft: ["muted", "not applied"] };
 function gwTunnelsCard(g) {
-  const t = g.tunnels || [];
-  return `<div class="card"><div class="row"><h2>Tunnels to routers</h2><span class="spacer"></span>${g.state === "adopted" ? `<button class="btn" type="button" id="gwAddTunnel">Build a tunnel</button>` : ""}</div>
-    <p class="small muted">WireGuard tunnels from this gateway's overlay to remote MikroTik routers.</p>
-    ${t.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>Overlay IP</th><th>Status</th><th>Handshake</th></tr></thead><tbody>
-      ${t.map((x) => `<tr><td>${x.router_device_id ? `<a href="#router/${x.router_device_id}">${esc(x.router || "router")}</a>` : esc(x.router || "—")}</td>
-        <td class="mono small">${esc(x.overlay_ip_router || "")}</td><td>${esc(x.status || "")}</td><td class="small">${x.router_hs ? ago(x.router_hs) : "—"}</td></tr>`).join("")}
-      </tbody></table></div>` : `<p class="muted">No tunnels yet. Use <b>Build a tunnel</b> (also in the WireGuard Wizard) to connect a remote router through this gateway.</p>`}</div>`;
+  const t = g.tunnels || [], ready = g.state === "adopted";
+  const hs = (s) => s == null ? "—" : (s < 1200 ? `<span class="status ok">${ago(Date.now() / 1000 - s)}</span>` : `<span class="muted">${ago(Date.now() / 1000 - s)}</span>`);
+  return `<div class="card"><div class="row"><h2>Tunnels to routers</h2><span class="spacer"></span>${ready ? `<button class="btn" type="button" id="gwAddTunnel">Build a tunnel</button>` : ""}</div>
+    <p class="small muted">WireGuard tunnels from this gateway's overlay (<span class="mono">${esc(g.overlay_net || "")}</span>) out to remote MikroTik routers. TikManager configures the router end; the gateway end is pushed to its agent.</p>
+    ${!ready ? `<p class="muted">Approve the gateway first.</p>` : t.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>Overlay IP</th><th>LAN behind it</th><th>Status</th><th>Handshake</th><th></th></tr></thead><tbody>
+      ${t.map((x) => { const [cls, lbl] = GW_TSTATE[x.status] || ["muted", x.status]; const busy = x.busy || x.status === "applying";
+        return `<tr><td>${x.router_device_id ? `<a href="#router/${x.router_device_id}">${esc(x.router || "router")}</a>` : esc(x.router || "—")}</td>
+        <td class="mono small">${esc(x.overlay_ip_router || "")}</td>
+        <td class="mono small">${(x.subnets_router || []).map(esc).join("<br>") || "<span class='muted'>—</span>"}</td>
+        <td><span class="status ${cls}">${esc(lbl)}</span>${x.last_error ? ` <span class="small muted" title="${esc(x.last_error)}">ⓘ</span>` : ""}</td>
+        <td class="small">${hs(x.router_hs)}</td>
+        <td class="nowrap">${busy ? `<span class="small muted">working…</span>` : `${["draft", "failed", "disabled"].includes(x.status) ? `<button class="btn small" type="button" data-gwtapply="${x.id}">${x.status === "draft" ? "Apply" : "Re-apply"}</button> ` : ""}${x.status === "active" ? `<button class="btn small" type="button" data-gwtremove="${x.id}">Remove</button> ` : ""}<button class="btn small" type="button" data-gwtdel="${x.id}">Delete</button>`}</td></tr>`; }).join("")}
+      </tbody></table></div>${t.some((x) => x.status === "applying") ? `<p class="small muted">Applying a tunnel runs in the background — this list refreshes.</p>` : ""}`
+      : `<p class="muted">No tunnels yet. Click <b>Build a tunnel</b> to connect a remote router through this gateway instead of attaching IPsec to the client's firewall.</p>`}</div>`;
+}
+async function gwTunnelDialog(g) {
+  let x;
+  try { x = await api(`/api/gateways/${g.id}/tunnel-candidates`); } catch (e) { alert(e.message); return; }
+  const routers = x.routers || [];
+  dialog(`<h2>Build a tunnel from ${esc(g.name)}</h2>
+    ${routers.length ? `<p class="small muted">TikManager builds the WireGuard interface, peer and routes on the router (over its API), and adds the router to this gateway's overlay. The router dials the gateway at <span class="mono">${esc(g.endpoint || "—")}</span>.</p>
+    <label class="field">Remote router <select id="gwtRouter">${routers.map((r) => `<option value="${r.id}"${r.online ? "" : " disabled"}>${esc(r.org ? r.org + " / " : "")}${esc(r.name)}${r.online ? "" : " (offline)"}</option>`).join("")}</select></label>
+    <label class="field">LAN subnets behind the router <span class="small muted">(optional, one per line — the gateway and other peers can then reach them)</span>
+      <textarea id="gwtSubs" rows="3" class="mono" placeholder="192.168.20.0/24"></textarea></label>
+    <label class="chk"><input type="checkbox" id="gwtApply" checked> Apply to the router now</label>
+    <div class="actions"><button class="btn primary" type="button" id="gwtCreate">Build tunnel</button><button class="btn" type="button" data-close>Close</button><span class="status" id="gwtMsg"></span></div>`
+    : `<p class="muted">No adopted RouterOS-7 routers are available to connect. Adopt a router first.</p><div class="actions"><button class="btn" type="button" data-close>Close</button></div>`}`);
+  $("gwtCreate")?.addEventListener("click", async () => {
+    const subs = ($("gwtSubs").value || "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    $("gwtCreate").disabled = true;
+    try { await post(`/api/gateways/${g.id}/tunnels`, { router_device_id: $("gwtRouter").value, subnets_router: subs, apply: $("gwtApply").checked }); $("dlg").close(); gwView.tab = "tunnels"; gatewayPage(g.id); }
+    catch (e) { $("gwtMsg").textContent = e.message; $("gwtMsg").className = "status err"; $("gwtCreate").disabled = false; }
+  });
 }
 function gwClientsCard(g) {
   const c = g.clients || [];
@@ -8764,8 +8791,15 @@ function gwSettingsCard(g) {
     <div class="actions"><button class="btn primary" type="button" id="gwsSave">Save</button><button class="btn" type="button" id="gwsDel">Remove gateway</button><span class="status" id="gwsMsg"></span></div></div>`;
 }
 function gwBind(g) {
-  $("gwAddTunnel")?.addEventListener("click", () => go("wizards"));
+  $("gwAddTunnel")?.addEventListener("click", () => gwTunnelDialog(g));
   $("gwAddClient")?.addEventListener("click", () => alert("Adding Windows clients arrives in the next update."));
+  const tunnelAct = (id, act, confirmMsg) => async () => { if (confirmMsg && !confirm(confirmMsg)) return; try { await post(`/api/gateway-tunnels/${id}/${act}`, {}); gwView.tab = "tunnels"; gatewayPage(g.id); } catch (e) { alert(e.message); } };
+  document.querySelectorAll("[data-gwtapply]").forEach((b) => b.addEventListener("click", tunnelAct(b.dataset.gwtapply, "apply")));
+  document.querySelectorAll("[data-gwtremove]").forEach((b) => b.addEventListener("click", tunnelAct(b.dataset.gwtremove, "remove", "Remove this tunnel from the router? The router's WireGuard interface for it is deleted.")));
+  document.querySelectorAll("[data-gwtdel]").forEach((b) => b.addEventListener("click", tunnelAct(b.dataset.gwtdel, "delete", "Delete this tunnel? It's removed from the router and the gateway.")));
+  if (gwView.tab === "tunnels" && (g.tunnels || []).some((x) => x.status === "applying" || x.busy)) {
+    clearTimeout(gwView._poll); gwView._poll = setTimeout(() => { if (location.hash === `#gateway/${g.id}` && gwView.tab === "tunnels") gatewayPage(g.id); }, 3000);
+  }
   $("gwsSave")?.addEventListener("click", async () => {
     const body = { name: $("gwsName").value, site: $("gwsSite").value, overlay_net: $("gwsOverlay").value, endpoint: $("gwsEndpoint").value, lan_ip: $("gwsLan").value, wg_port: $("gwsPort").value };
     try { await post(`/api/gateways/${g.id}`, body); $("gwsMsg").textContent = "Saved."; $("gwsMsg").className = "status ok"; gatewayPage(g.id); }
@@ -9061,7 +9095,7 @@ async function init() {
   });
   const route = () => {
     const [h, arg] = location.hash.slice(1).split("/");
-    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
+    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if (h === "gateway" && arg) go("gateway", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
   };
   window.addEventListener("hashchange", route);   // links, typed URLs and Back (go() uses replaceState, which doesn't fire this)
   startDecorateObserver();   // icon-chip metric tiles + card-header icons, app-wide, after every render

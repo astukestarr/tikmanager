@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.20 - 2026-12-02
+
+- **Ubuntu Gateways: build tunnels to remote routers.** A gateway's **Tunnels** tab now has **Build a tunnel** — pick an
+  adopted RouterOS-7 router (and optionally the LAN subnets behind it), and TikManager gives it a `/32` on the gateway's
+  overlay, configures the **router end live over its API** (WireGuard interface, peer dialing the gateway's public
+  endpoint, routes and firewall rules), and hands the **gateway end** to the gateway's agent. This is the way to reach a
+  remote site through the gateway instead of attaching IPsec to the client's firewall. Everything on the router is
+  tagged `TikManager GW #<id>`, so **Remove** / **Delete** take out exactly what was added (the router is backed up
+  first). Tunnel health is polled; the list refreshes while a tunnel is applying. Manual updated.
+
 ## 4.20.0-beta.19 - 2026-12-02
 
 - **Ubuntu Gateways (new, under Devices).** You can now stand up a small **Ubuntu box at a client site** that

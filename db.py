@@ -422,8 +422,9 @@ CREATE TABLE IF NOT EXISTS gateway_tunnels (          -- a WireGuard tunnel from
   overlay_ip_router TEXT,                             -- the router's /32 in the gateway overlay
   subnets_router TEXT,                               -- JSON: LAN subnets behind the router
   status TEXT NOT NULL DEFAULT 'draft',              -- draft | applying | active | failed | disabled
+  last_error TEXT, last_applied REAL,
   router_hs REAL, gateway_hs REAL, checked_at REAL,
-  created_by TEXT, created_at REAL NOT NULL
+  created_by TEXT, created_at REAL NOT NULL, updated_at REAL
 );
 CREATE TABLE IF NOT EXISTS gateway_clients (          -- a Windows/laptop WireGuard client peer on a gateway's overlay
   id INTEGER PRIMARY KEY,
@@ -581,6 +582,11 @@ class DB:
                              ("adopted", "INTEGER NOT NULL DEFAULT 0")):
                 if col not in wcols:
                     c.execute(f"ALTER TABLE wg_builds ADD COLUMN {col} {ddl}")
+        if "gateway_tunnels" in tables:
+            gcols = {r[1] for r in c.execute("PRAGMA table_info(gateway_tunnels)")}
+            for col, ddl in (("last_error", "TEXT"), ("last_applied", "REAL"), ("updated_at", "REAL")):
+                if col not in gcols:
+                    c.execute(f"ALTER TABLE gateway_tunnels ADD COLUMN {col} {ddl}")
         if "ipsec_builds" in tables:
             icols = {r[1] for r in c.execute("PRAGMA table_info(ipsec_builds)")}
             for col, ddl in (("p1_life", "TEXT"), ("p2_life", "TEXT"), ("local_nat", "TEXT NOT NULL DEFAULT '[]'"),

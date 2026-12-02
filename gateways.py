@@ -18,13 +18,33 @@ import json
 import secrets
 import threading
 import time
+import traceback
 
 GW_POOL = "10.10.0.0/16"   # per-gateway overlays are /24s carved from here (clear of the management net, default 10.77.0.0/16)
 GW_PORT = 51821            # default UDP port a gateway's overlay listens on
+GWT_TAG = "TikManager GW"  # a gateway-router tunnel's objects on the MikroTik carry "TikManager GW #<id>" so they remove exactly
+ROUTER_WG_PORT = 13232     # the WireGuard listen-port used on the router end of a gateway tunnel (the router dials out to the gateway)
 
 
 def _hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _gwt_tag(tid):
+    return f"{GWT_TAG} #{tid}"
+
+
+def _split_endpoint(endpoint, default_port):
+    """A gateway endpoint written as host:port (or just host) -> (host, port). IPv6 in [..]:port is handled."""
+    e = str(endpoint or "").strip()
+    if e.startswith("["):   # [2001:db8::1]:51821
+        host, _, rest = e[1:].partition("]")
+        port = rest.lstrip(":")
+        return host, (int(port) if port.isdigit() else int(default_port))
+    if e.count(":") == 1:
+        host, _, port = e.partition(":")
+        return host, (int(port) if port.isdigit() else int(default_port))
+    return e, int(default_port)
 
 
 def _jl(v, default=None):
@@ -35,9 +55,11 @@ def _jl(v, default=None):
 
 
 class Gateways:
-    def __init__(self, db, wg, vault):
+    def __init__(self, db, wg, vault, client_for=None, backups=None):
         self.db, self.wg, self.vault = db, wg, vault
+        self.client_for, self.backups = client_for, backups   # RouterOS client factory + backups, for gateway-router tunnels
         self.lock = threading.Lock()
+        self.busy = set()   # tunnel ids currently being applied / removed
 
     # --- management (administrators, through the normal session API) ----------------------------------------------
     def list(self):
@@ -216,3 +238,185 @@ class Gateways:
                     peers.append({"pubkey": c["pubkey"], "allowed": [f"{c['overlay_ip']}/32"]})
             overlay = {"address": f"{gw_ip}/{net.prefixlen}" if net else "", "port": row["wg_port"] or GW_PORT, "peers": peers}
         return {"name": row["name"], "mgmt": mgmt, "overlay": overlay, "overlay_net": row["overlay_net"] or ""}
+
+    # --- gateway <-> remote-router tunnels ------------------------------------------------------------------------
+    # The gateway is the hub; each tunnel adds the router as a peer on the gateway's overlay (pushed to the agent via
+    # config_for) and configures the router end live over RouterOS (reusing the WireGuard Builder's wgb_apply/wgb_clear).
+    def router_candidates(self):
+        """Adopted RouterOS-7 routers a gateway tunnel can terminate on (any client - a gateway may serve remote sites)."""
+        out = []
+        for d in self.db.q("""SELECT d.id, d.name, d.site, d.online, d.version, o.name AS org FROM devices d
+                              LEFT JOIN orgs o ON o.id=d.org_id WHERE d.state='adopted' ORDER BY o.name, d.name"""):
+            major = str(d["version"] or "7").split(".")[0]
+            if major.isdigit() and int(major) < 7:
+                continue
+            out.append({"id": d["id"], "name": d["name"], "site": d["site"], "online": bool(d["online"]), "org": d["org"]})
+        return out
+
+    def tunnels(self, gid):
+        rows = self.db.q("""SELECT t.*, d.name AS router, d.org_id AS router_org_id FROM gateway_tunnels t
+                            LEFT JOIN devices d ON d.id=t.router_device_id WHERE t.gateway_id=? ORDER BY t.created_at DESC""", (int(gid),))
+        return [dict(r) | {"subnets_router": _jl(r["subnets_router"], []), "busy": r["id"] in self.busy} for r in rows]
+
+    def _tun_subnets(self, raw):
+        out = []
+        for x in (raw or []):
+            x = str(x).strip()
+            if not x:
+                continue
+            try:
+                n = ipaddress.ip_network(x, strict=False)
+            except ValueError:
+                raise ValueError(f"{x!r} isn't a valid subnet (example: 192.168.20.0/24).") from None
+            if n.overlaps(ipaddress.ip_network(self.wg.s.wg_network)):
+                raise ValueError(f"{n} overlaps TikManager's management network ({self.wg.s.wg_network}).")
+            out.append(str(n))
+        return out
+
+    def _next_overlay_ip(self, row, exclude_tid=None):
+        net = ipaddress.ip_network(row["overlay_net"])
+        hosts = list(net.hosts())
+        used = {str(hosts[0])}   # the first host is the gateway (hub) itself
+        for t in self.db.q("SELECT id, overlay_ip_router FROM gateway_tunnels WHERE gateway_id=? AND overlay_ip_router IS NOT NULL", (row["id"],)):
+            if t["id"] != exclude_tid:
+                used.add(t["overlay_ip_router"])
+        for c in self.db.q("SELECT overlay_ip FROM gateway_clients WHERE gateway_id=? AND overlay_ip IS NOT NULL", (row["id"],)):
+            used.add(c["overlay_ip"])
+        for h in hosts[1:]:
+            if str(h) not in used:
+                return str(h)
+        raise ValueError("The gateway's overlay subnet is full - give it a larger subnet first.")
+
+    def create_tunnel(self, gid, router_device_id, subnets_router, user):
+        row = self.row(gid)
+        if not row or row["state"] != "adopted":
+            raise ValueError("Approve the gateway before building tunnels from it.")
+        if not row["overlay_net"] or not row["overlay_pubkey"]:
+            raise ValueError("The gateway hasn't finished setting up its overlay yet - wait for its agent to report in.")
+        if not row["endpoint"]:
+            raise ValueError("Set the gateway's public endpoint (its Settings tab) first - the router needs a host:port to reach it.")
+        d = self.db.one("SELECT * FROM devices WHERE id=?", (int(router_device_id or 0),))
+        if not d or d["state"] != "adopted":
+            raise ValueError("Pick an approved router for the far end.")
+        major = str(d["version"] or "7").split(".")[0]
+        if major.isdigit() and int(major) < 7:
+            raise ValueError(f"{d['name']} runs RouterOS {d['version']} - WireGuard needs RouterOS 7 (upgrade it first).")
+        subs = self._tun_subnets(subnets_router)
+        ip = self._next_overlay_ip(row)
+        iface = f"tmgw{int(gid)}"   # the WireGuard interface this tunnel creates on the router
+        now = time.time()
+        return self.db.run("""INSERT INTO gateway_tunnels (gateway_id, router_device_id, router_iface, overlay_ip_router,
+                              subnets_router, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,'draft',?,?,?)""",
+                           (int(gid), d["id"], iface, ip, json.dumps(subs), user, now, now))
+
+    def apply_tunnel(self, tid, user):
+        with self.lock:
+            if tid in self.busy:
+                return False
+            self.busy.add(tid)
+        self.db.run("UPDATE gateway_tunnels SET status='applying', last_error=NULL WHERE id=?", (int(tid),))
+        threading.Thread(target=self._apply_tunnel, args=(int(tid), user), daemon=True, name=f"gwt-{tid}").start()
+        return True
+
+    def _apply_tunnel(self, tid, user):
+        t = self.db.one("SELECT * FROM gateway_tunnels WHERE id=?", (tid,))
+        tag = _gwt_tag(tid)
+        try:
+            if not t:
+                raise ValueError("That tunnel no longer exists.")
+            row = self.row(t["gateway_id"])
+            if not row or row["state"] != "adopted" or not row["overlay_net"] or not row["overlay_pubkey"]:
+                raise ValueError("The gateway isn't ready.")
+            d = self.db.one("SELECT * FROM devices WHERE id=?", (t["router_device_id"],)) if t["router_device_id"] else None
+            if not d:
+                raise ValueError("The router for this tunnel no longer exists.")
+            if not d["online"]:
+                raise ValueError(f"{d['name']} is offline, so nothing was changed.")
+            if self.backups:   # a restore point on the router before touching it
+                r = self.backups.run(d["id"], "pre-gw", user or "gateway")
+                if not r.get("ok"):
+                    raise ValueError(f"Stopped before changing anything: backup of {d['name']} failed ({r.get('detail')}).")
+            net = ipaddress.ip_network(row["overlay_net"])
+            ep_host, ep_port = _split_endpoint(row["endpoint"], row["wg_port"] or GW_PORT)
+            subs = _jl(t["subnets_router"], []) or []
+            cl = self.client_for(d)
+            router_pub = cl.wg_ensure(t["router_iface"], ROUTER_WG_PORT, tag=tag)
+            # once the router's public key is known, the gateway side (config_for -> agent) can add this peer immediately
+            self.db.run("UPDATE gateway_tunnels SET router_pubkey=? WHERE id=?", (router_pub, tid))
+            cl.wgb_apply(t["router_iface"], {
+                "address": f"{t['overlay_ip_router']}/{net.prefixlen}", "port": ROUTER_WG_PORT,
+                "peer": {"public-key": row["overlay_pubkey"], "name": row["name"][:40],
+                         "allowed": [row["overlay_net"]], "endpoint": ep_host, "port": ep_port},
+                "routes": [row["overlay_net"]], "open_port": False, "bgp": None}, tag, create_iface=True)
+            self.db.run("UPDATE gateway_tunnels SET status='active', gateway_peer_pubkey=?, last_error=NULL, last_applied=?, updated_at=? WHERE id=?",
+                        (row["overlay_pubkey"], time.time(), time.time(), tid))
+            self.db.audit(user, "gateway tunnel applied", f"{row['name']} <-> {d['name']}", org_id=row["org_id"])
+        except Exception as e:  # noqa: BLE001 - any failure leaves the tunnel 'failed' with the reason, never crashes the thread
+            traceback.print_exc()
+            self.db.run("UPDATE gateway_tunnels SET status='failed', last_error=? WHERE id=?", (str(e)[:500], tid))
+        finally:
+            with self.lock:
+                self.busy.discard(tid)
+
+    def remove_tunnel(self, tid, user, delete=False):
+        with self.lock:
+            if tid in self.busy:
+                return False
+            self.busy.add(tid)
+        self.db.run("UPDATE gateway_tunnels SET status='applying' WHERE id=?", (int(tid),))
+        threading.Thread(target=self._remove_tunnel, args=(int(tid), user, delete), daemon=True, name=f"gwt-off-{tid}").start()
+        return True
+
+    def _remove_tunnel(self, tid, user, delete):
+        t = self.db.one("SELECT * FROM gateway_tunnels WHERE id=?", (tid,))
+        tag = _gwt_tag(tid)
+        err = None
+        try:
+            if t and t["router_device_id"]:
+                d = self.db.one("SELECT * FROM devices WHERE id=?", (t["router_device_id"],))
+                if d:
+                    try:
+                        self.client_for(d).wgb_clear(tag, t["router_iface"], remove_interface=True)
+                    except Exception as e:  # noqa: BLE001
+                        err = f"{d['name']}: {e}"
+            if delete and not err:
+                self.db.run("DELETE FROM gateway_tunnels WHERE id=?", (tid,))
+            else:
+                self.db.run("UPDATE gateway_tunnels SET status=?, last_error=?, router_hs=NULL, gateway_hs=NULL WHERE id=?",
+                            ("failed" if err else "disabled", err, tid))
+            if t:
+                self.db.audit(user, "gateway tunnel deleted" if delete and not err else "gateway tunnel removed",
+                              f"gateway #{t['gateway_id']} / router #{t['router_device_id']}", detail=err)
+        finally:
+            with self.lock:
+                self.busy.discard(tid)
+
+    def check_tunnels(self):
+        """Read each active tunnel's handshake from the router end (the gateway end comes from the agent's wg_status)."""
+        if not self.client_for:
+            return
+        for t in self.db.q("SELECT * FROM gateway_tunnels WHERE status IN ('active','failed')"):
+            if t["id"] in self.busy or not t["router_device_id"] or not t["gateway_peer_pubkey"]:
+                continue
+            d = self.db.one("SELECT * FROM devices WHERE id=?", (t["router_device_id"],))
+            if not d or not d["online"]:
+                continue
+            try:
+                p = next((x for x in self.client_for(d).wg_peers(t["router_iface"]) if x["public_key"] == t["gateway_peer_pubkey"]), None)
+                self.db.run("UPDATE gateway_tunnels SET router_hs=?, checked_at=? WHERE id=?",
+                            (p["handshake_age"] if p else None, time.time(), t["id"]))
+            except Exception:  # noqa: BLE001
+                pass
+
+    def loop(self):
+        while True:
+            time.sleep(60)
+            try:
+                self.check_tunnels()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+
+    def start(self):
+        # tunnels caught mid-apply by a restart: flag them so the tech re-applies (re-applying is safe - it replaces everything)
+        self.db.run("UPDATE gateway_tunnels SET status='failed', last_error='TikManager restarted while applying - apply again.' WHERE status='applying'")
+        threading.Thread(target=self.loop, daemon=True, name="gateway-tunnels").start()

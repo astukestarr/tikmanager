@@ -206,7 +206,7 @@ isps = ISPs(db, settings, geo, wg, lambda: integ.config("cloudflare").get("token
 alerts.isps = isps   # technician roles and their permissions (Admin > Technicians > Roles)   # the bell: release notes and notices, acknowledged per person   # Flows pilot: Traffic Flow (IPFIX) over the tunnel
 apikeys = ApiKeys(db)                  # Admin > API access: tokens that let other systems pull data over /api/v1
 collectors = Collectors(db)            # Admin > Collectors: on-site agents that scan a client's LAN and report to IPAM
-gateways = Gateways(db, wg, backups.vault)   # Devices > Ubuntu Gateways: onsite Linux boxes managed over WireGuard
+gateways = Gateways(db, wg, backups.vault, poller.client, backups)   # Devices > Ubuntu Gateways: onsite Linux boxes managed over WireGuard
 kb = Kb(db)                            # Help Center > Knowledge Base: how-to articles technicians write
 api_limit = RateLimiter(300, 60)       # per key: 300 requests a minute
 login_limit = RateLimiter(10, 300)     # per IP
@@ -1357,11 +1357,13 @@ class Handler(BaseHTTPRequestHandler):
             row = gateways.row(m.group(1))
             xfer = wg.transfers().get(row["wg_pubkey"]) if row.get("wg_pubkey") else None
             g["mgmt"] = {"rx": xfer[0], "tx": xfer[1], "handshake": xfer[2], "endpoint": xfer[3]} if xfer else None
-            g["tunnels"] = [dict(t) for t in db.q("""SELECT t.*, d.name AS router FROM gateway_tunnels t LEFT JOIN devices d ON d.id=t.router_device_id
-                                                     WHERE t.gateway_id=? ORDER BY t.created_at DESC""", (int(m.group(1)),))]
+            g["tunnels"] = gateways.tunnels(m.group(1))
             g["clients"] = [{"id": c["id"], "name": c["name"], "overlay_ip": c["overlay_ip"], "created_at": c["created_at"]}
                             for c in db.q("SELECT * FROM gateway_clients WHERE gateway_id=? ORDER BY name", (int(m.group(1)),))]
             return self.json(g)
+        if m := re.fullmatch(r"/api/gateways/(\d+)/tunnel-candidates", path):   # adopted RouterOS-7 routers a gateway tunnel can terminate on
+            self.require(tech=True)
+            return self.json({"routers": gateways.router_candidates()})
         if path == "/api/kb":   # Knowledge Base articles (technicians read; administrators write)
             s = self.require(tech=True)   # internal team notes - never exposed to client-portal users
             return self.json({"articles": kb.list(), "can_edit": self.can(s, "settings")})   # same gate as the write routes (admin=True -> 'settings')
@@ -4427,6 +4429,25 @@ class Handler(BaseHTTPRequestHandler):
             if g:
                 db.audit(s["email"], "gateway deleted", g["name"], self.client_ip())
             return self.json({"ok": True})
+        if m := re.fullmatch(r"/api/gateways/(\d+)/tunnels", path):   # build a WireGuard tunnel from this gateway to a remote router
+            s = self.require(tech=True, admin=True)
+            b = self.body()
+            try:
+                tid = gateways.create_tunnel(int(m.group(1)), b.get("router_device_id"), b.get("subnets_router") or [], s["email"])
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "gateway tunnel created", f"gateway #{m.group(1)} -> router #{b.get('router_device_id')}", self.client_ip())
+            if b.get("apply"):
+                gateways.apply_tunnel(tid, s["email"])
+            return self.json({"ok": True, "id": tid})
+        if m := re.fullmatch(r"/api/gateway-tunnels/(\d+)/(apply|remove|delete)", path):
+            s = self.require(tech=True, admin=True)
+            act = m.group(2)
+            started = (gateways.apply_tunnel(int(m.group(1)), s["email"]) if act == "apply"
+                       else gateways.remove_tunnel(int(m.group(1)), s["email"], delete=act == "delete"))
+            if not started:
+                raise HttpError(409, "That tunnel is being applied right now - try again in a moment.")
+            return self.json({"ok": True})
         if path == "/api/dev/gateway":   # dev only: create + register a simulated gateway so the whole UI/flows are demoable
             if not settings.dev:
                 raise HttpError(404, "Not found.")
@@ -5212,6 +5233,7 @@ def main():
     if settings.managed_vpn:   # off: no background checks of managed VPNs either (nothing touches those routers)
         vpns.start()
     wgbuilds.start()   # WireGuard Builder tunnels are tech-built regardless of the managed-VPN switch
+    gateways.start()   # Ubuntu Gateway <-> router tunnel health loop
     ipsecbuilds.start()   # IPsec Tunnel wizard
     mplsbuilds.start()   # MPLS (VPLS) wizard (experimental)
     mplscores.start()   # MPLS Core wizard (experimental)
