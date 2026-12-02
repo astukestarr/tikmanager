@@ -68,8 +68,11 @@ const MANUAL = [
 
   { group: "Devices", items: [
     { id: "dashboard", title: "Dashboard", body: [
-      "The Dashboard is the fleet at a glance, with tabs for **Overview**, **Network**, **Security** and **Maintenance**. Each tile is a count that matters — routers offline, alerts open, backups overdue, updates waiting — and clicking a tile jumps to the list or page behind it.",
+      "The Dashboard is the fleet at a glance. The tabs sit under the title: **My dashboard** (your own), then the ready-made **Overview**, **Network**, **Security** and **Maintenance** boards. Each tile is a count that matters — routers offline, alerts open, backups overdue, updates waiting — and clicking a tile jumps to the list or page behind it. The Overview board also shows a **fleet-health bar** (the online / offline split at a glance), an **Internet links down** alert card when any site has lost its uplink, and a **hardware lifecycle** summary.",
       "With a customer selected, the Dashboard shows only that client's numbers.",
+      { h: "My dashboard — arrange your own" },
+      "**My dashboard** is the first tab and it's yours to lay out. Click **Edit layout** and you can **drag** widgets to reorder them, **resize** each one (a third, a half or full width) and **remove** the ones you don't want; **+ Add widget** opens a catalog of everything the ready-made boards show — fleet counts, the fleet-health bar, links-down, lifecycle, offline routers, recent events, plus the network, security and maintenance cards. Click **Done** to save.",
+      "Your layout is saved to **your account**, so it follows you to any device you sign in on, and it's yours alone — it doesn't change what anyone else sees. Technician-only widgets only appear for technicians.",
     ] },
     { id: "wizards", title: "Router Wizard", body: [
       "Wizards build a piece of configuration for you and push it, instead of hand-typing it on each router.",
@@ -185,6 +188,9 @@ const MANUAL = [
     ] },
     { id: "tasks", title: "Tasks & scripts", body: [
       "Keep a library of RouterOS scripts and run them against one router or a group, now or on a schedule. **Tasks** is the record of those scheduled runs and firmware jobs, with the result from each router.",
+      { h: "Community library" },
+      "On the **Scripts** tab, **Community library** browses ready-made RouterOS scripts shared by other TikManager users (reviewed by the library's owner before they're added). Importing one copies it into your own list — nothing runs until you run it, and anything worth a second look is flagged first.",
+      "Tick **Also include eworm-de/routeros-scripts** at the top of the library to fold in that large external community framework as well. Those come straight from the eworm-de project (GPL-3.0) and aren't TikManager-reviewed, so they're marked with an **eworm** tag — read each one before importing.",
     ] },
   ] },
 

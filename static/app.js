@@ -3646,35 +3646,46 @@ function taskEditor(t, ref, scripts, preset = {}) {
 }
 
 // --- community script library on GitHub (scriptlib.py): browse + import, share as a pull request -------------------
+let libEworm = false;   // include eworm-de/routeros-scripts (the external community framework) in the listing
 async function libraryDialog() {
   dialog(`<h2>Community script library</h2><p class="muted small">Loading…</p>`);
   $("dlg").classList.add("wide");
+  const url = (refresh) => `/api/library${libEworm || refresh ? "?" : ""}${[libEworm ? "eworm=1" : "", refresh ? "refresh=1" : ""].filter(Boolean).join("&")}`;
   let lib;
-  try { lib = await api("/api/library"); } catch (e) { $("dlgBody").innerHTML = `<h2>Community script library</h2><p class="status err">${esc(e.message)}</p><div class="actions"><button class="btn" type="button" data-close>Close</button></div>`; $("dlgBody").querySelector("[data-close]").onclick = () => $("dlg").close(); return; }
+  try { lib = await api(url()); } catch (e) { $("dlgBody").innerHTML = `<h2>Community script library</h2><p class="status err">${esc(e.message)}</p><div class="actions"><button class="btn" type="button" data-close>Close</button></div>`; $("dlgBody").querySelector("[data-close]").onclick = () => $("dlg").close(); return; }
+  const EW = "eworm-de/routeros-scripts";
   const draw = (q = "") => {
     const ql = q.toLowerCase();
-    const rows = lib.items.filter((i) => !ql || `${i.name} ${i.description} ${i.tags.join(" ")} ${i.author}`.toLowerCase().includes(ql));
-    $("libList").innerHTML = rows.length ? rows.map((i) => `<button type="button" class="lib-item" data-path="${esc(i.path)}"><b>${esc(i.name)}</b>
-        <span class="small muted">${esc(i.description || "")}</span>
+    const rows = lib.items.filter((i) => !ql || `${i.name} ${i.description} ${i.tags.join(" ")} ${i.author} ${i.repo === EW ? "eworm" : ""}`.toLowerCase().includes(ql));
+    $("libList").innerHTML = rows.length ? rows.map((i) => `<button type="button" class="lib-item" data-path="${esc(i.path)}" data-repo="${esc(i.repo || "")}"><b>${esc(i.name)}${i.repo === EW ? ` <span class="pill">eworm</span>` : ""}</b>
+        <span class="small muted">${esc(i.description || (i.repo === EW ? "From the eworm-de framework — open to read it before importing." : ""))}</span>
         <span class="small">${i.tags.map((t) => `<span class="pill">${esc(t)}</span>`).join(" ")}${i.author ? ` <span class="muted">by ${esc(i.author)}</span>` : ""}${i.routeros ? ` <span class="muted">· RouterOS ${esc(i.routeros)}</span>` : ""}</span></button>`).join("")
       : `<p class="muted">${lib.items.length ? "Nothing matches." : "The library is empty so far - be the first to share a script."}</p>`;
-    $("libList").querySelectorAll("[data-path]").forEach((b) => b.addEventListener("click", () => libraryScript(b.dataset.path)));
+    $("libList").querySelectorAll("[data-path]").forEach((b) => b.addEventListener("click", () => libraryScript(b.dataset.path, b.dataset.repo)));
   };
   $("dlgBody").innerHTML = `<h2>Community script library</h2>
     <p class="small muted">Scripts shared by other TikManager users in <a href="${esc(safeUrl(lib.url))}" target="_blank" rel="noopener noreferrer">${esc(lib.repo)}</a>, reviewed by its owner before
       they're added. Importing copies a script into your own list - nothing runs until you run it.</p>
+    <label class="chk"><input type="checkbox" id="libEworm" ${libEworm ? "checked" : ""}> Also include <a href="https://github.com/eworm-de/routeros-scripts" target="_blank" rel="noopener noreferrer">eworm-de/routeros-scripts</a>
+      <span class="muted">— a large external RouterOS script framework (GPL-3.0). These come straight from that project and aren't TikManager-reviewed; read each one before importing.</span></label>
     <div class="row"><input id="libQ" type="search" placeholder="Search name, description, tag, author" aria-label="Search the library">
       <span class="spacer"></span><button class="btn" type="button" id="libRefresh">Refresh</button><button class="btn" type="button" data-close>Close</button></div>
     <div id="libList" class="lib-list"></div>`;
   $("dlgBody").querySelector("[data-close]").onclick = () => $("dlg").close();
   $("libQ").addEventListener("input", () => draw($("libQ").value.trim()));
-  $("libRefresh").addEventListener("click", async () => { lib = await api("/api/library?refresh=1"); draw($("libQ").value.trim()); });
+  $("libEworm").addEventListener("change", async (e) => {
+    libEworm = e.target.checked;
+    $("libList").innerHTML = `<p class="muted small">Loading…</p>`;
+    try { lib = await api(url()); draw($("libQ").value.trim()); }
+    catch (err) { libEworm = false; e.target.checked = false; $("libList").innerHTML = `<p class="status err">${esc(err.message)}</p>`; }
+  });
+  $("libRefresh").addEventListener("click", async () => { lib = await api(url(true)); draw($("libQ").value.trim()); });
   draw();
 }
 
-async function libraryScript(path) {
+async function libraryScript(path, repo) {
   let s;
-  try { s = await api(`/api/library/script?path=${encodeURIComponent(path)}`); } catch (e) { alert(e.message); return; }
+  try { s = await api(`/api/library/script?path=${encodeURIComponent(path)}${repo ? `&repo=${encodeURIComponent(repo)}` : ""}`); } catch (e) { alert(e.message); return; }
   dialog(`<h2>${esc(s.name)}</h2>
     <p class="small muted">${esc(s.description || "")}${s.author ? ` · by ${esc(s.author)}` : ""}${s.routeros ? ` · RouterOS ${esc(s.routeros)}` : ""} ·
       <a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer">view on GitHub</a></p>
@@ -3686,7 +3697,7 @@ async function libraryScript(path) {
   $("dlg").classList.add("wide");
   $("libBack").addEventListener("click", libraryDialog);
   $("libImport")?.addEventListener("click", async () => {
-    try { await post("/api/library/import", { path }); $("dlg").close(); taskTab = "scripts"; tasksView(); }
+    try { await post("/api/library/import", { path, repo: s.repo || repo || "" }); $("dlg").close(); taskTab = "scripts"; tasksView(); }
     catch (e) { $("libStatus").textContent = e.message; $("libStatus").className = "status err"; }
   });
 }

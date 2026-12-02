@@ -29,6 +29,7 @@ import urllib.request
 from version import __version__
 
 DEFAULT_LIBRARY = "astukestarr/routeros-scripts"
+EWORM = "eworm-de/routeros-scripts"   # optional: the well-known community framework (GPL-3.0), browsed on request
 MAX_FILES = 300
 CACHE = 3600
 HEADER = re.compile(r"^#\s*(name|description|author|tags|routeros)\s*:\s*(.*?)\s*$", re.I)
@@ -123,8 +124,11 @@ def slug(name):
 class ScriptLibrary:
     def __init__(self, db, integ):
         self.db, self.integ = db, integ
-        self._cache = None
+        self._caches = {}   # repo -> {at, repo, branch, items, url}; one per source repository
         self.lock = threading.Lock()
+
+    def invalidate(self):
+        self._caches = {}
 
     @property
     def repo(self):
@@ -161,8 +165,8 @@ class ScriptLibrary:
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise LibraryError(f"Couldn't reach GitHub: {getattr(e, 'reason', e)}") from None
 
-    def _raw(self, branch, path):
-        url = f"https://raw.githubusercontent.com/{self.repo}/{urllib.parse.quote(branch)}/{urllib.parse.quote(path)}"
+    def _raw(self, repo, branch, path):
+        url = f"https://raw.githubusercontent.com/{repo}/{urllib.parse.quote(branch)}/{urllib.parse.quote(path)}"
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": f"TikManager/{__version__}"}), timeout=30) as r:
                 return r.read(256 * 1024).decode("utf-8", "replace")
@@ -170,36 +174,60 @@ class ScriptLibrary:
             raise LibraryError(f"Couldn't download {path}: {getattr(e, 'reason', e)}") from None
 
     # --- browsing ------------------------------------------------------------------------------------------
-    def listing(self, refresh=False):
+    def _repo_listing(self, repo, refresh=False, parse_headers=True):
+        """Cached file list for one repository. Each item carries its own `repo`, so items from different
+        repositories can be merged and `get()` still knows where to fetch the body from. With parse_headers off
+        the per-file raw download is skipped (names come from the file name) - used for sources like the eworm
+        framework whose scripts don't carry TikManager's `# name:` header, keeping the listing instant."""
         with self.lock:
-            if self._cache and not refresh and time.time() - self._cache["at"] < CACHE and self._cache["repo"] == self.repo:
-                return self._cache
-            info = self._gh("GET", f"/repos/{self.repo}")
+            c = self._caches.get(repo)
+            if c and not refresh and time.time() - c["at"] < CACHE:
+                return c
+            info = self._gh("GET", f"/repos/{repo}")
             branch = info.get("default_branch") or "main"
             if not info.get("size"):   # a brand-new repository has no files (GitHub answers 409 for its tree)
                 tree = {}
             else:
-                tree = self._gh("GET", f"/repos/{self.repo}/git/trees/{urllib.parse.quote(branch)}?recursive=1") or {}
+                tree = self._gh("GET", f"/repos/{repo}/git/trees/{urllib.parse.quote(branch)}?recursive=1") or {}
             paths = [t["path"] for t in tree.get("tree") or [] if t.get("type") == "blob" and t["path"].lower().endswith(".rsc")
                      and not any(p.startswith(".") for p in t["path"].split("/"))][:MAX_FILES]
             items = []
             for p in paths:
-                try:
-                    text = self._raw(branch, p)
-                except LibraryError:
-                    continue
-                items.append({"path": p, **parse(text, p), "lines": text.count("\n") + 1})
-            self._cache = {"at": time.time(), "repo": self.repo, "branch": branch, "items": sorted(items, key=lambda x: x["name"].lower()),
-                           "url": f"https://github.com/{self.repo}"}
-            return self._cache
+                if parse_headers:
+                    try:
+                        text = self._raw(repo, branch, p)
+                    except LibraryError:
+                        continue
+                    items.append({"path": p, "repo": repo, **parse(text, p), "lines": text.count("\n") + 1})
+                else:
+                    items.append({"path": p, "repo": repo, **parse("", p), "lines": 0})
+            c = {"at": time.time(), "repo": repo, "branch": branch, "items": sorted(items, key=lambda x: x["name"].lower()),
+                 "url": f"https://github.com/{repo}"}
+            self._caches[repo] = c
+            return c
 
-    def get(self, path):
-        lst = self.listing()
+    def listing(self, refresh=False, include_eworm=False):
+        base = self._repo_listing(self.repo, refresh)
+        out = {"repo": base["repo"], "branch": base["branch"], "url": base["url"], "at": base["at"]}
+        items = list(base["items"])
+        if include_eworm and self.repo != EWORM:
+            ew = self._repo_listing(EWORM, refresh, parse_headers=False)   # no TikManager headers - name from the file name
+            items += ew["items"]
+            out["eworm"] = {"repo": EWORM, "url": ew["url"], "count": len(ew["items"])}
+        out["eworm_included"] = bool(include_eworm and self.repo != EWORM)
+        out["items"] = sorted(items, key=lambda x: x["name"].lower())
+        return out
+
+    def get(self, path, repo=None):
+        repo = (repo or self.repo).strip().strip("/")
+        if repo not in (self.repo, EWORM):
+            raise LibraryError("That script isn't in a known library.")
+        lst = self._repo_listing(repo)
         if path not in {i["path"] for i in lst["items"]}:
             raise LibraryError("That script isn't in the library (refresh the list).")
-        text = self._raw(lst["branch"], path)
-        return {"path": path, **parse(text, path), "body": body_without_header(text), "warnings": danger(text),
-                "url": f"https://github.com/{self.repo}/blob/{lst['branch']}/{path}"}
+        text = self._raw(repo, lst["branch"], path)
+        return {"path": path, "repo": repo, **parse(text, path), "body": body_without_header(text), "warnings": danger(text),
+                "url": f"https://github.com/{repo}/blob/{lst['branch']}/{path}"}
 
     # --- sharing (pull request) ----------------------------------------------------------------------------
     def share(self, name, description, tags, routeros, body):

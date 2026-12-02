@@ -1945,17 +1945,17 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 utc = {}
             return self.json({"cw_configured": integ.configured("cw"), "settings": utc})
-        if path == "/api/library":   # the community script library (cached for an hour; ?refresh=1)
+        if path == "/api/library":   # the community script library (cached for an hour; ?refresh=1; ?eworm=1 adds eworm-de)
             self.require(tech=True)
             try:
-                lst = library.listing(refresh=q.get("refresh") == "1")
+                lst = library.listing(refresh=q.get("refresh") == "1", include_eworm=q.get("eworm") == "1")
             except LibraryError as e:
                 raise HttpError(502, str(e)) from None
             return self.json({**lst, "can_share": integ.configured("github")})
         if path == "/api/library/script":
             self.require(tech=True)
             try:
-                return self.json(library.get(q.get("path", "")[:300]))
+                return self.json(library.get(q.get("path", "")[:300], repo=q.get("repo", "")[:80] or None))
             except LibraryError as e:
                 raise HttpError(400, str(e)) from None
         if path == "/api/alerts":   # open and recent alerts; the settings (admins change them)
@@ -2816,7 +2816,7 @@ class Handler(BaseHTTPRequestHandler):
                 integ.save("github", self.body())
             except ValueError as e:
                 raise HttpError(400, str(e)) from None
-            library._cache = None
+            library.invalidate()
             db.audit(s["email"], "integration settings changed", "GitHub script library", self.client_ip())
             return self.json({"ok": True, **integ.public("github")})
         if path == "/api/integrations/github/test":
@@ -2832,11 +2832,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/library/import":   # copy a community script into this TikManager's library (never runs it)
             s = self.require(tech=True, write=True)
             try:
-                sc = library.get(str(self.body().get("path") or ""))
+                sc = library.get(str(self.body().get("path") or ""), repo=str(self.body().get("repo") or "") or None)
             except LibraryError as e:
                 raise HttpError(400, str(e)) from None
             name = sc["name"][:100]
-            desc = (sc["description"] + (f" (community library, by {sc['author']})" if sc["author"] else " (community library)"))[:300]
+            src = "eworm-de/routeros-scripts" if sc.get("repo") == "eworm-de/routeros-scripts" else "community library"
+            desc = (sc["description"] + (f" ({src}, by {sc['author']})" if sc["author"] else f" ({src})"))[:300]
             sid = db.run("INSERT INTO scripts (name, description, body, created_by, created_at, updated_by, updated_at) VALUES (?,?,?,?,?,?,?)",
                          (name, desc, sc["body"][:100000], s["email"], now(), s["email"], now()))
             db.audit(s["email"], "community script imported", name, self.client_ip(), detail=sc["url"])

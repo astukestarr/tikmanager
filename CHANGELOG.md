@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.6 - 2026-12-01
+
+- **Community script library: optionally include `eworm-de/routeros-scripts`.** A checkbox at the top of the
+  Community library folds in the well-known external eworm-de RouterOS script framework (GPL-3.0) alongside the scripts
+  shared by other TikManager users. Its entries are marked with an **eworm** tag and labelled on import, and because
+  they come straight from that project (not TikManager-reviewed), the full script and its "read these lines" warnings
+  are shown before you import - importing still only copies a script into your own list, it never runs anything. The
+  listing stays snappy (eworm's file names fill the browse list; each script's body is fetched only when you open it),
+  and the source is cached for an hour like the main library.
+- **Manual:** brought the in-app Manual up to date - the Dashboard page now documents **My dashboard** and the Overview
+  fleet-health / links-down / lifecycle widgets, and **Tasks & scripts** documents the Community library and the eworm
+  option.
+
 ## 4.20.0-beta.5 - 2026-12-01
 
 - **My dashboard: a per-user, drag-and-drop widget grid.** A new first Dashboard tab, "My dashboard", that each
