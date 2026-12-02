@@ -5632,7 +5632,7 @@ const SEC_KIND = { login_failed: "Failed sign-in", mfa_failed: "Wrong MFA code",
 
 async function certCard() {
   let x;
-  try { x = await api("/api/security/certificates"); } catch (e) { if ($("certCard")) $("certCard").innerHTML = `<h2>Certificates</h2><p class="status err">${esc(e.message)}</p>`; return; }
+  try { x = await api("/api/security/certificates"); } catch (e) { if ($("certCard")) $("certCard").innerHTML = `<summary><h2>Certificates</h2></summary><p class="status err">${esc(e.message)}</p>`; return; }
   if (!$("certCard")) return;
   const rows = x.certs || [];
   const within = (c, n) => c.days !== null && c.days !== undefined && c.days <= n;
@@ -5644,7 +5644,7 @@ async function certCard() {
     : within(c, x.warn_days) ? `<span class="pill cve-crit">${c.days}d left</span>`
     : within(c, x.soon_days) ? `<span class="pill cve-med">${c.days}d left</span>`
     : `<span class="pill">${c.days}d</span>`;
-  $("certCard").innerHTML = `<h2>Certificates</h2>
+  $("certCard").innerHTML = `<summary><h2>Certificates</h2></summary>
     <p class="small muted">Certificates on your routers and when they expire (read hourly). A cert the router <i>presents</i> — HTTPS / WebFig, SSTP, hotspot, OpenVPN — that lapses breaks that access; trust-only certs are shown greyed.
       ${bad ? `<b class="status err">${bad} expired or within ${x.warn_days} days.</b>` : soon ? `<b class="status warn">${soon} within ${x.soon_days} days.</b>` : rows.length ? "All current." : ""}</p>
     ${show.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>Client</th><th>Certificate</th><th>Common name</th><th>Expires</th><th>Status</th></tr></thead><tbody>
@@ -5656,11 +5656,11 @@ async function certCard() {
 
 async function fwAuditCard() {
   let x;
-  try { x = await api("/api/security/firewall"); } catch (e) { if ($("fwaCard")) $("fwaCard").innerHTML = `<h2>Firewall exposure</h2><p class="status err">${esc(e.message)}</p>`; return; }
+  try { x = await api("/api/security/firewall"); } catch (e) { if ($("fwaCard")) $("fwaCard").innerHTML = `<summary><h2>Firewall exposure</h2></summary><p class="status err">${esc(e.message)}</p>`; return; }
   if (!$("fwaCard")) return;
   const f = x.findings || [];
   const sev = (s) => s === "high" ? `<span class="pill cve-crit">high</span>` : s === "medium" ? `<span class="pill cve-med">medium</span>` : `<span class="pill">${esc(s || "low")}</span>`;
-  $("fwaCard").innerHTML = `<h2>Firewall exposure <span class="small muted">(${f.length})</span></h2>
+  $("fwaCard").innerHTML = `<summary><h2>Firewall exposure <span class="small muted">(${f.length})</span></h2></summary>
     <p class="small muted">Routers whose management services or input firewall look exposed, checked every 30 minutes — a management service (Winbox, SSH, API, WebFig) with no source restriction, or an input chain with no catch-all drop.
       ${x.high ? `<b class="status err">${x.high} high-risk.</b>` : f.length ? "" : "Nothing exposed."}</p>
     ${f.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>Client</th><th>Risk</th><th>Finding</th></tr></thead><tbody>
@@ -5671,10 +5671,10 @@ async function fwAuditCard() {
 
 async function containersCard() {
   let x;
-  try { x = await api("/api/security/containers"); } catch (e) { if ($("ctrCard")) $("ctrCard").innerHTML = `<h2>Containers</h2><p class="status err">${esc(e.message)}</p>`; return; }
+  try { x = await api("/api/security/containers"); } catch (e) { if ($("ctrCard")) $("ctrCard").innerHTML = `<summary><h2>Containers</h2></summary><p class="status err">${esc(e.message)}</p>`; return; }
   if (!$("ctrCard")) return;
   const rows = x.containers || [];
-  $("ctrCard").innerHTML = `<h2>Containers <span class="small muted">(${rows.length})</span></h2>
+  $("ctrCard").innerHTML = `<summary><h2>Containers <span class="small muted">(${rows.length})</span></h2></summary>
     <p class="small muted">RouterOS 7 containers running on your routers (read every 15 minutes). Containers run real software on the router — a container you don't recognise is worth a look.</p>
     ${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>Client</th><th>Container</th><th>Image</th><th>Interface</th><th>Status</th></tr></thead><tbody>
       ${rows.map((c) => `<tr><td><a href="#router/${c.device_id}">${esc(c.device)}</a></td><td>${c.org ? esc(c.org) : `<span class="muted">—</span>`}</td>
@@ -5685,9 +5685,9 @@ async function containersCard() {
 
 async function rosSecCard() {
   let x;
-  try { x = await api("/api/security/routeros"); } catch (e) { if ($("rosSec")) $("rosSec").innerHTML = `<h2>RouterOS vulnerabilities</h2><p class="status err">${esc(e.message)}</p>`; return; }
+  try { x = await api("/api/security/routeros"); } catch (e) { if ($("rosSec")) $("rosSec").innerHTML = `<summary><h2>RouterOS vulnerabilities</h2></summary><p class="status err">${esc(e.message)}</p>`; return; }
   if (!$("rosSec")) return;
-  $("rosSec").innerHTML = `<h2>RouterOS vulnerabilities</h2>
+  $("rosSec").innerHTML = `<summary><h2>RouterOS vulnerabilities</h2></summary>
     <p class="small muted">Routers below a MikroTik security release on their channel, and known CVEs for the RouterOS version they run
       (NIST NVD${x.nvd_at ? `, checked ${ago(x.nvd_at)}` : ""}).</p>
     ${x.routers.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>Client</th><th>RouterOS</th><th>Security update</th><th>CVEs</th></tr></thead><tbody>
@@ -5942,10 +5942,10 @@ async function vulnsPage() {
   $("main").innerHTML = `<h1>Vulnerabilities</h1>
     <p class="muted">Routers whose RouterOS has a newer security fix on its channel (from MikroTik's changelogs) or known CVEs for its version
       (NIST's vulnerability database, checked daily). Upgrade them on Maintenance &gt; Upgrades.</p>
-    <div class="card" id="rosSec"><h2>RouterOS vulnerabilities</h2><p class="muted small">Loading…</p></div>
-    <div class="card" id="certCard"><h2>Certificates</h2><p class="muted small">Loading…</p></div>
-    <div class="card" id="fwaCard"><h2>Firewall exposure</h2><p class="muted small">Loading…</p></div>
-    <div class="card" id="ctrCard"><h2>Containers</h2><p class="muted small">Loading…</p></div>`;
+    <details class="card" id="rosSec" open><summary><h2>RouterOS vulnerabilities</h2></summary><p class="muted small">Loading…</p></details>
+    <details class="card" id="certCard" open><summary><h2>Certificates</h2></summary><p class="muted small">Loading…</p></details>
+    <details class="card" id="fwaCard" open><summary><h2>Firewall exposure</h2></summary><p class="muted small">Loading…</p></details>
+    <details class="card" id="ctrCard" open><summary><h2>Containers</h2></summary><p class="muted small">Loading…</p></details>`;
   rosSecCard();
   certCard();
   fwAuditCard();

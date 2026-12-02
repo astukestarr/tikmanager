@@ -3,6 +3,12 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.38 - 2026-12-02
+
+- **Security → Vulnerabilities: the cards fold.** Each section — RouterOS vulnerabilities, Certificates, Firewall
+  exposure, Containers — is now collapsible; click its heading to fold the table away and keep the page short, while
+  the count in the heading (e.g. *Firewall exposure (4)*) stays visible. Groundwork for collapsible cards elsewhere.
+
 ## 4.20.0-beta.37 - 2026-12-02
 
 - **Router Ports tab: the VLAN tagging list is collapsible.** Click a VLAN to fold its port grid away, or use the
