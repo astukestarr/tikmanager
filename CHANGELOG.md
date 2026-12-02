@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.21 - 2026-12-02
+
+- **Ubuntu Gateways: Windows / laptop clients.** A gateway's **Clients** tab can now hand individual people a WireGuard
+  VPN straight into the gateway. **Add client** generates the key pair on the server (TikManager keeps only the public
+  key), builds the config, and lets you download it **once** (install it in the WireGuard app). By default the client
+  reaches the gateway's overlay; you can add more subnets or choose a **full tunnel**. The gateway's agent adds the peer
+  on its next check-in; **Remove** drops it. The private key is destroyed as soon as the config is downloaded (or after
+  7 days). Manual updated.
+
 ## 4.20.0-beta.20 - 2026-12-02
 
 - **Ubuntu Gateways: build tunnels to remote routers.** A gateway's **Tunnels** tab now has **Build a tunnel** — pick an

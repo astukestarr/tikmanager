@@ -8768,12 +8768,35 @@ async function gwTunnelDialog(g) {
   });
 }
 function gwClientsCard(g) {
-  const c = g.clients || [];
-  return `<div class="card"><div class="row"><h2>Windows / laptop clients</h2><span class="spacer"></span>${g.state === "adopted" ? `<button class="btn" type="button" id="gwAddClient">Add client</button>` : ""}</div>
-    <p class="small muted">WireGuard clients that connect straight to this gateway (hand each person their own config, once).</p>
-    ${c.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Overlay IP</th><th>Added</th></tr></thead><tbody>
-      ${c.map((x) => `<tr><td>${esc(x.name)}</td><td class="mono small">${esc(x.overlay_ip || "")}</td><td class="small">${x.created_at ? ago(x.created_at) : ""}</td></tr>`).join("")}
-      </tbody></table></div>` : `<p class="muted">No clients yet.</p>`}</div>`;
+  const c = g.clients || [], ready = g.state === "adopted";
+  return `<div class="card"><div class="row"><h2>Windows / laptop clients</h2><span class="spacer"></span>${ready ? `<button class="btn" type="button" id="gwAddClient">Add client</button>` : ""}</div>
+    <p class="small muted">WireGuard clients that connect straight to this gateway. The key is generated here and the config is handed over <b>once</b> — install it in the WireGuard app.</p>
+    ${!ready ? `<p class="muted">Approve the gateway first.</p>` : c.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Overlay IP</th><th>Added</th><th></th></tr></thead><tbody>
+      ${c.map((x) => `<tr><td>${esc(x.name)}</td><td class="mono small">${esc(x.overlay_ip || "")}</td><td class="small">${x.created_at ? ago(x.created_at) : ""}</td>
+        <td class="nowrap">${x.download ? `<button class="btn small" type="button" data-gwclink="${x.id}">Get config</button> ` : ""}<button class="btn small" type="button" data-gwcdel="${x.id}">Remove</button></td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No clients yet. Click <b>Add client</b> to generate a config for a laptop or PC.</p>`}</div>`;
+}
+async function gwClientDialog(g) {
+  dialog(`<h2>Add a client to ${esc(g.name)}</h2>
+    <p class="small muted">A WireGuard key pair is generated here; TikManager keeps only the public key and hands the config over once. The client reaches the gateway at <span class="mono">${esc(g.endpoint || "—")}</span>.</p>
+    <label class="field">Name <input id="gwcName" maxlength="60" placeholder="Jane Smith - Laptop"></label>
+    <label class="field">Extra subnets to reach <span class="small muted">(optional, one per line — the gateway overlay ${esc(g.overlay_net || "")} is always included)</span>
+      <textarea id="gwcSubs" rows="2" class="mono" placeholder="192.168.1.0/24"></textarea></label>
+    <label class="chk"><input type="checkbox" id="gwcFull"> Send <b>all</b> the client's traffic through the gateway (full tunnel)</label>
+    <div class="actions"><button class="btn primary" type="button" id="gwcCreate">Create config</button><button class="btn" type="button" data-close>Close</button><span class="status" id="gwcMsg"></span></div>`);
+  $("gwcCreate").addEventListener("click", async () => {
+    const subs = ($("gwcSubs").value || "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    $("gwcCreate").disabled = true;
+    try { const r = await post(`/api/gateways/${g.id}/clients`, { name: $("gwcName").value, routes: subs, full: $("gwcFull").checked }); gwClientConfig(g, r.id, r.token); }
+    catch (e) { $("gwcMsg").textContent = e.message; $("gwcMsg").className = "status err"; $("gwcCreate").disabled = false; }
+  });
+}
+function gwClientConfig(g, cid, token) {
+  const url = `/api/gateways/${g.id}/clients/${cid}/config?t=${encodeURIComponent(token)}`;
+  dialog(`<h2>Client config ready</h2>
+    <p class="small muted">Download it now and give it to the person — it can be downloaded <b>once</b>. Install it in the WireGuard app (Add Tunnel → Import from file).</p>
+    <div class="actions"><a class="btn primary" href="${url}" download>Download .conf</a><button class="btn" type="button" id="gwcDone">Done</button></div>`);
+  $("gwcDone").addEventListener("click", () => { $("dlg").close(); gwView.tab = "clients"; gatewayPage(g.id); });
 }
 function gwSetupCard(g) {
   return `<div class="card"><h2>Setup guide</h2><p class="muted">The visual setup guide (diagrams + firewall-route and VLAN examples for this gateway) is coming in the next update.</p></div>`;
@@ -8792,7 +8815,9 @@ function gwSettingsCard(g) {
 }
 function gwBind(g) {
   $("gwAddTunnel")?.addEventListener("click", () => gwTunnelDialog(g));
-  $("gwAddClient")?.addEventListener("click", () => alert("Adding Windows clients arrives in the next update."));
+  $("gwAddClient")?.addEventListener("click", () => gwClientDialog(g));
+  document.querySelectorAll("[data-gwclink]").forEach((b) => b.addEventListener("click", async () => { try { const r = await post(`/api/gateways/${g.id}/clients/${b.dataset.gwclink}/link`, {}); gwClientConfig(g, Number(b.dataset.gwclink), r.token); } catch (e) { alert(e.message); } }));
+  document.querySelectorAll("[data-gwcdel]").forEach((b) => b.addEventListener("click", async () => { if (!confirm("Remove this client? Its config stops working once the gateway's agent next checks in.")) return; try { await post(`/api/gateways/${g.id}/clients/${b.dataset.gwcdel}/delete`, {}); gwView.tab = "clients"; gatewayPage(g.id); } catch (e) { alert(e.message); } }));
   const tunnelAct = (id, act, confirmMsg) => async () => { if (confirmMsg && !confirm(confirmMsg)) return; try { await post(`/api/gateway-tunnels/${id}/${act}`, {}); gwView.tab = "tunnels"; gatewayPage(g.id); } catch (e) { alert(e.message); } };
   document.querySelectorAll("[data-gwtapply]").forEach((b) => b.addEventListener("click", tunnelAct(b.dataset.gwtapply, "apply")));
   document.querySelectorAll("[data-gwtremove]").forEach((b) => b.addEventListener("click", tunnelAct(b.dataset.gwtremove, "remove", "Remove this tunnel from the router? The router's WireGuard interface for it is deleted.")));

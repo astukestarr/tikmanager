@@ -20,8 +20,11 @@ import threading
 import time
 import traceback
 
+from remoteaccess import keypair   # X25519 keypair generator (python3-cryptography, with a pure-Python dev fallback)
+
 GW_POOL = "10.10.0.0/16"   # per-gateway overlays are /24s carved from here (clear of the management net, default 10.77.0.0/16)
 GW_PORT = 51821            # default UDP port a gateway's overlay listens on
+CLIENT_KEEP = 7 * 86400    # a Windows/laptop client's config can be downloaded once, within this long
 GWT_TAG = "TikManager GW"  # a gateway-router tunnel's objects on the MikroTik carry "TikManager GW #<id>" so they remove exactly
 ROUTER_WG_PORT = 13232     # the WireGuard listen-port used on the router end of a gateway tunnel (the router dials out to the gateway)
 
@@ -409,10 +412,14 @@ class Gateways:
                 pass
 
     def loop(self):
+        n = 0
         while True:
             time.sleep(60)
+            n += 1
             try:
                 self.check_tunnels()
+                if n % 10 == 0:   # every ~10 minutes
+                    self.prune_clients()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
 
@@ -420,3 +427,81 @@ class Gateways:
         # tunnels caught mid-apply by a restart: flag them so the tech re-applies (re-applying is safe - it replaces everything)
         self.db.run("UPDATE gateway_tunnels SET status='failed', last_error='TikManager restarted while applying - apply again.' WHERE status='applying'")
         threading.Thread(target=self.loop, daemon=True, name="gateway-tunnels").start()
+
+    # --- Windows / laptop clients on the gateway overlay ----------------------------------------------------------
+    # A key pair is generated here; only the public key + a vault-sealed config are stored. The config downloads ONCE
+    # (or within 7 days), then its private key is destroyed. The gateway's agent adds the peer on its next config pull.
+    def clients(self, gid):
+        out = []
+        for c in self.db.q("SELECT * FROM gateway_clients WHERE gateway_id=? ORDER BY name COLLATE NOCASE", (int(gid),)):
+            out.append({"id": c["id"], "name": c["name"], "overlay_ip": c["overlay_ip"], "created_by": c["created_by"],
+                        "created_at": c["created_at"], "download": bool(c["cfg_blob"] and (c["dl_expires"] or 0) > time.time())})
+        return out
+
+    def _client_config(self, row, priv, ip, routes, full):
+        """The WireGuard config the laptop uses. AllowedIPs = the gateway overlay (+ any LAN subnets it fronts), or
+        everything for a full tunnel. The gateway decides what actually gets forwarded."""
+        ep_host, ep_port = _split_endpoint(row["endpoint"], row["wg_port"] or GW_PORT)
+        allowed = "0.0.0.0/0" if full else ", ".join(dict.fromkeys([row["overlay_net"]] + list(routes or [])))
+        lines = ["[Interface]", f"PrivateKey = {priv}", f"Address = {ip}/32", "",
+                 "[Peer]", f"PublicKey = {row['overlay_pubkey']}", f"AllowedIPs = {allowed}",
+                 f"Endpoint = {ep_host}:{ep_port}", "PersistentKeepalive = 25", ""]
+        return "\n".join(lines)
+
+    def add_client(self, gid, name, routes, full, user):
+        row = self.row(gid)
+        if not row or row["state"] != "adopted":
+            raise ValueError("Approve the gateway before adding clients.")
+        if not row["overlay_net"] or not row["overlay_pubkey"]:
+            raise ValueError("The gateway hasn't finished setting up its overlay yet.")
+        if not row["endpoint"]:
+            raise ValueError("Set the gateway's public endpoint (its Settings tab) first - clients need a host:port to reach it.")
+        name = " ".join(str(name or "").split())[:60]
+        if not name:
+            raise ValueError("Give the person / device a name (e.g. Jane Smith - Laptop).")
+        if self.db.one("SELECT 1 FROM gateway_clients WHERE gateway_id=? AND name=? COLLATE NOCASE", (int(gid), name)):
+            raise ValueError("There's already a client with that name on this gateway.")
+        subs = self._tun_subnets(routes)
+        ip = self._next_overlay_ip(row)
+        priv, pub = keypair()
+        conf = self._client_config(row, priv, ip, subs, bool(full))
+        token = secrets.token_urlsafe(24)
+        now = time.time()
+        cid = self.db.run("""INSERT INTO gateway_clients (gateway_id, name, overlay_ip, pubkey, dl_token_hash, dl_expires, created_by, created_at)
+                             VALUES (?,?,?,?,?,?,?,?)""", (int(gid), name, ip, pub, _hash(token), now + CLIENT_KEEP, user, now))
+        blob, alg = self.vault.seal(conf.encode(), f"gwclient:{cid}")
+        self.db.run("UPDATE gateway_clients SET cfg_blob=?, cfg_alg=? WHERE id=?", (blob, alg, cid))
+        self.db.audit(user, "gateway client added", f"{row['name']} / {name} ({ip})", org_id=row["org_id"])
+        return {"id": cid, "token": token}
+
+    def client_link(self, gid, cid):
+        c = self.db.one("SELECT * FROM gateway_clients WHERE id=? AND gateway_id=?", (int(cid), int(gid)))
+        if not c or not c["cfg_blob"] or (c["dl_expires"] or 0) < time.time():
+            raise ValueError("That config isn't available any more - it downloads once, within 7 days. Remove the client and add them again.")
+        token = secrets.token_urlsafe(24)
+        self.db.run("UPDATE gateway_clients SET dl_token_hash=? WHERE id=?", (_hash(token), int(cid)))
+        return {"id": int(cid), "token": token}
+
+    def client_download(self, gid, cid, token, user):
+        c = self.db.one("SELECT * FROM gateway_clients WHERE id=? AND gateway_id=?", (int(cid), int(gid)))
+        if not c or not c["cfg_blob"] or (c["dl_expires"] or 0) < time.time():
+            raise ValueError("That config isn't available any more - it downloads once, within 7 days. Remove the client and add them again.")
+        if not token or not secrets.compare_digest(_hash(token), c["dl_token_hash"] or ""):
+            raise ValueError("That download link isn't valid.")
+        conf = self.vault.open(c["cfg_blob"], c["cfg_alg"], f"gwclient:{int(cid)}").decode()
+        self.db.run("UPDATE gateway_clients SET cfg_blob=NULL, dl_token_hash=NULL WHERE id=?", (int(cid),))
+        row = self.row(gid)
+        self.db.audit(user, "gateway client config downloaded", f"{row['name'] if row else gid} / {c['name']}", org_id=row["org_id"] if row else None)
+        return c["name"], conf
+
+    def remove_client(self, gid, cid, user):
+        c = self.db.one("SELECT * FROM gateway_clients WHERE id=? AND gateway_id=?", (int(cid), int(gid)))
+        if not c:
+            raise ValueError("No such client.")
+        self.db.run("DELETE FROM gateway_clients WHERE id=?", (int(cid),))   # the gateway's agent drops the peer on its next pull
+        row = self.row(gid)
+        self.db.audit(user, "gateway client removed", f"{row['name'] if row else gid} / {c['name']}", org_id=row["org_id"] if row else None)
+
+    def prune_clients(self):
+        """Configs nobody downloaded within the window: destroy the sealed private key."""
+        self.db.run("UPDATE gateway_clients SET cfg_blob=NULL, dl_token_hash=NULL WHERE cfg_blob IS NOT NULL AND dl_expires < ?", (time.time(),))

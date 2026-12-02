@@ -1358,12 +1358,20 @@ class Handler(BaseHTTPRequestHandler):
             xfer = wg.transfers().get(row["wg_pubkey"]) if row.get("wg_pubkey") else None
             g["mgmt"] = {"rx": xfer[0], "tx": xfer[1], "handshake": xfer[2], "endpoint": xfer[3]} if xfer else None
             g["tunnels"] = gateways.tunnels(m.group(1))
-            g["clients"] = [{"id": c["id"], "name": c["name"], "overlay_ip": c["overlay_ip"], "created_at": c["created_at"]}
-                            for c in db.q("SELECT * FROM gateway_clients WHERE gateway_id=? ORDER BY name", (int(m.group(1)),))]
+            g["clients"] = gateways.clients(m.group(1))
             return self.json(g)
         if m := re.fullmatch(r"/api/gateways/(\d+)/tunnel-candidates", path):   # adopted RouterOS-7 routers a gateway tunnel can terminate on
             self.require(tech=True)
             return self.json({"routers": gateways.router_candidates()})
+        if m := re.fullmatch(r"/api/gateways/(\d+)/clients/(\d+)/config", path):   # one client's WireGuard config - once
+            s = self.require(tech=True, admin=True)
+            try:
+                name, conf = gateways.client_download(int(m.group(1)), int(m.group(2)), q.get("t") or "", s["email"])
+            except ValueError as e:
+                return self.send(410, str(e).encode(), "text/plain; charset=utf-8")
+            fname = re.sub(r"-{2,}", "-", re.sub(r"[^A-Za-z0-9._-]+", "-", name)).strip("-")[:60] or "gateway-client"
+            return self.send(200, conf.encode(), "text/plain; charset=utf-8",
+                             headers=[("Content-Disposition", f'attachment; filename="{fname}.conf"'), ("Cache-Control", "no-store")])
         if path == "/api/kb":   # Knowledge Base articles (technicians read; administrators write)
             s = self.require(tech=True)   # internal team notes - never exposed to client-portal users
             return self.json({"articles": kb.list(), "can_edit": self.can(s, "settings")})   # same gate as the write routes (admin=True -> 'settings')
@@ -4448,6 +4456,23 @@ class Handler(BaseHTTPRequestHandler):
             if not started:
                 raise HttpError(409, "That tunnel is being applied right now - try again in a moment.")
             return self.json({"ok": True})
+        if m := re.fullmatch(r"/api/gateways/(\d+)/clients", path):   # add a Windows/laptop client to the gateway's overlay
+            s = self.require(tech=True, admin=True)
+            b = self.body()
+            try:
+                r = gateways.add_client(int(m.group(1)), b.get("name"), b.get("routes") or [], b.get("full"), s["email"])
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
+            return self.json({"ok": True, **r})
+        if m := re.fullmatch(r"/api/gateways/(\d+)/clients/(\d+)/(link|delete)", path):
+            s = self.require(tech=True, admin=True)
+            try:
+                if m.group(3) == "link":
+                    return self.json({"ok": True, **gateways.client_link(int(m.group(1)), int(m.group(2)))})
+                gateways.remove_client(int(m.group(1)), int(m.group(2)), s["email"])
+                return self.json({"ok": True})
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
         if path == "/api/dev/gateway":   # dev only: create + register a simulated gateway so the whole UI/flows are demoable
             if not settings.dev:
                 raise HttpError(404, "Not found.")
