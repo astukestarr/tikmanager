@@ -94,3 +94,6 @@ mark { background: #ffe9a8; color: inherit; border-radius: 3px; }
 .md-doc th, .md-doc td { border: 1px solid var(--border, #d9dde3); padding: 6px 9px; text-align: left; vertical-align: top; }
 .md-doc h1, .md-doc h2, .md-doc h3 { margin: 18px 0 8px; }
 .md-doc a { word-break: break-word; }
+
+/* MikroTik docs: full-width Refresh button at the top of the left nav */
+.toc .btn.block { width: 100%; box-sizing: border-box; justify-content: center; text-align: center; }

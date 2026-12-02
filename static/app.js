@@ -6428,6 +6428,7 @@ function closeBell() { $("bellPop")?.classList.add("hidden"); $("bellBtn")?.setA
 const HELP_ITEMS = [
   { href: "/help#manual", ic: "📘", main: "Manual", sub: "How TikManager works, page by page" },
   { href: "/help#kb", ic: "💡", main: "Knowledge Base", sub: "How-to articles your team writes" },
+  { href: "/help#mikrotik", ic: "📡", main: "Official MikroTik docs", sub: "MikroTik's own RouterOS documentation" },
 ];
 function setupHelpMenu() {
   const btn = $("helpBtn"), pop = $("helpPop");

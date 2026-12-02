@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.25 - 2026-12-02
+
+- **Help Center: "Official MikroTik docs" is now a proper two-pane reader.** Renamed from "MikroTik docs"; the list of
+  pages now sits in the **left** sidebar (grouped, searchable, with the admin Refresh button at the top), and clicking a
+  page opens it on the **right without losing the list** — so you can jump between topics. Added **Official MikroTik
+  docs** to the **?** Help menu (app and IPAM) alongside Manual and Knowledge Base.
+
 ## 4.20.0-beta.24 - 2026-12-02
 
 - **Fixed: "Upgrade now" (and the hand-run updater) failing on servers with many tags.** `deploy/self-update.sh`

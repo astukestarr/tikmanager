@@ -355,7 +355,7 @@ const MANUAL = [
     { id: "help", title: "This Help Center", body: [
       "You're in it. The **Manual** (this tab) explains the app page by page and ships with TikManager. The **Knowledge Base** is your team's own growing set of how-to articles — a client quirk, a workaround, a step list — that administrators add and edit right here. Reach both from the **?** menu in the top bar anywhere in the app, including IPAM.",
       { h: "MikroTik docs" },
-      "The **MikroTik docs** tab brings MikroTik's own documentation (help.mikrotik.com) inside TikManager — search every RouterOS topic and read it in place, without leaving for a browser. An administrator keeps it current with **Refresh from MikroTik** (it also refreshes itself daily), and every page has a **View on MikroTik** link for the original. It's a reference for technicians; client users don't see it.",
+      "The **Official MikroTik docs** tab brings MikroTik's own documentation (help.mikrotik.com) inside TikManager — pick a topic from the list on the **left** and it opens on the right, with the list still there to jump around; the search box filters every RouterOS topic. An administrator keeps it current with **Refresh from MikroTik** (it also refreshes itself daily), and every page has a **View on MikroTik** link for the original. It's a reference for technicians; client users don't see it.",
     ] },
   ] },
 ];
@@ -373,6 +373,7 @@ function manualMatch(sec) {
 
 function renderToc() {
   const toc = $("toc");
+  if (tab === "mikrotik") { renderMdToc(); return; }
   if (tab !== "manual") { toc.innerHTML = ""; return; }
   toc.innerHTML = MANUAL.map((g) => {
     const items = g.items.filter(manualMatch);
@@ -380,6 +381,21 @@ function renderToc() {
     return `<div class="toc-group"><div class="toc-label">${esc(g.group)}</div>
       ${items.map((it) => `<button class="toc-item" type="button" data-goto="${it.id}">${esc(it.title)}</button>`).join("")}</div>`;
   }).join("") || `<p class="muted pad">No manual topics match “${esc(query)}”.</p>`;
+}
+
+// The MikroTik docs navigation, in the left sidebar (grouped by space). Clicking an item opens it on the right, keeping
+// this list in place. An administrator's Refresh button sits at the top.
+function renderMdToc() {
+  const toc = $("toc");
+  const items = mdocs.items.filter(mdMatch);
+  const bySpace = {};
+  for (const it of items) (bySpace[it.spaceName] = bySpace[it.spaceName] || []).push(it);
+  const groups = Object.keys(bySpace).sort((a, b) => a.localeCompare(b));
+  const refresh = mdocs.can_refresh ? `<div class="toc-group"><button class="btn block" type="button" id="mdRefresh" ${mdocs.running ? "disabled" : ""}>${mdocs.running ? "Refreshing…" : "Refresh from MikroTik"}</button></div>` : "";
+  if (!mdocs.items.length) { toc.innerHTML = refresh + `<p class="muted pad">${mdocs.running ? "Pulling the index…" : "Nothing pulled yet."}</p>`; return; }
+  toc.innerHTML = refresh + (groups.length ? groups.map((g) => `<div class="toc-group"><div class="toc-label">${esc(g)}</div>
+      ${bySpace[g].map((it) => `<button class="toc-item${it.id === mdPage ? " active" : ""}" type="button" data-mdpage="${esc(it.id)}">${esc(it.title)}</button>`).join("")}</div>`).join("")
+    : `<p class="muted pad">Nothing matches “${esc(query)}”.</p>`);
 }
 
 function renderManual() {
@@ -465,51 +481,42 @@ function mdMatch(it) { return !query || (it.title + " " + it.spaceName).toLowerC
 function mdWhen(ts) { return ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "never"; }
 async function loadMdocs() { mdocs = { ...(await api("/api/mikrotik-docs")), loaded: true }; }
 
+// The right pane when no document is open: the heading + a prompt to pick one from the left nav. The list itself lives
+// in the left sidebar (renderMdToc), so this never clears #toc.
 function renderMikrotik() {
-  $("toc").innerHTML = "";
   const main = $("main");
-  const items = mdocs.items.filter(mdMatch);
-  const bySpace = {};
-  for (const it of items) (bySpace[it.spaceName] = bySpace[it.spaceName] || []).push(it);
-  const groups = Object.keys(bySpace).sort((a, b) => a.localeCompare(b));
-  const head = `<div class="kb-head"><h2>MikroTik documentation</h2><span class="spacer"></span>
-      ${mdocs.can_refresh ? `<button class="btn" type="button" id="mdRefresh" ${mdocs.running ? "disabled" : ""}>${mdocs.running ? "Refreshing…" : "Refresh from MikroTik"}</button>` : ""}</div>
-    <p class="small muted">MikroTik's own documentation from <a href="${esc(mdocs.home || "https://help.mikrotik.com/docs")}" target="_blank" rel="noopener noreferrer">help.mikrotik.com</a>, searchable here and kept in step on a daily refresh.
+  const head = `<div class="kb-head"><h2>Official MikroTik docs</h2><span class="spacer"></span>
+      <a class="btn" href="${esc(mdocs.home || "https://help.mikrotik.com/docs")}" target="_blank" rel="noopener noreferrer">help.mikrotik.com ↗</a></div>
+    <p class="small muted">MikroTik's <b>own, official</b> documentation from <a href="${esc(mdocs.home || "https://help.mikrotik.com/docs")}" target="_blank" rel="noopener noreferrer">help.mikrotik.com</a>, mirrored here and kept in step on a daily refresh.
       ${mdocs.fetched_at ? ` Last updated ${esc(mdWhen(mdocs.fetched_at))}.` : " Not pulled yet."} <span id="mdStatus" class="status"></span></p>`;
   if (!mdocs.items.length) {
     main.innerHTML = head + `<div class="kb-empty card"><p class="muted">${mdocs.running
       ? "Pulling the documentation index from MikroTik…"
-      : "No documentation pulled yet." + (mdocs.can_refresh ? " Click <b>Refresh from MikroTik</b>." : " An administrator can pull it with Refresh.")}</p></div>`;
+      : "No documentation pulled yet." + (mdocs.can_refresh ? " Use <b>Refresh from MikroTik</b> on the left." : " An administrator can pull it with Refresh.")}</p></div>`;
     if (mdocs.running) setTimeout(refreshMdPoll, 2500);
     return;
   }
-  main.innerHTML = head + (items.length ? groups.map((g) => `<section class="manual-sec"><div class="sec-group">${esc(g)}</div>
-      <div class="kb-list">${bySpace[g].map((it) => `<button type="button" class="lib-item" data-mdpage="${esc(it.id)}"><b>${esc(it.title)}</b></button>`).join("")}</div></section>`).join("")
-    : `<p class="muted">Nothing in the MikroTik docs matches “${esc(query)}”.</p>`);
-  if (query) highlight(main);
+  main.innerHTML = head + `<div class="kb-empty card"><p class="muted">Pick a document from the list on the left to read it here. Use the search box above to find a topic across every page.</p></div>`;
 }
 
 async function openMdPage(id) {
   const main = $("main");
-  $("toc").innerHTML = "";
+  mdPage = id;
+  renderMdToc();   // keep the left nav, mark this page active
   main.innerHTML = `<p class="muted pad">Loading…</p>`;
   let p;
   try { p = await api(`/api/mikrotik-docs/page?id=${encodeURIComponent(id)}`); }
-  catch (e) {
-    main.innerHTML = `<div class="kb-head"><button class="btn" type="button" id="mdBack">← All docs</button></div><p class="status err">${esc(e.message)}</p>`;
-    $("mdBack").onclick = () => { mdPage = null; renderMikrotik(); }; return;
-  }
-  mdPage = id;
-  main.innerHTML = `<div class="kb-head"><button class="btn" type="button" id="mdBack">← All docs</button><span class="spacer"></span>
+  catch (e) { main.innerHTML = `<p class="status err">${esc(e.message)}</p>`; return; }
+  if (mdPage !== id) return;   // a different doc was clicked while this loaded
+  main.innerHTML = `<div class="kb-head"><div class="sec-group">${esc(p.space || "MikroTik")}</div><span class="spacer"></span>
       <a class="btn" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">View on MikroTik ↗</a></div>
-    <div class="sec-group">${esc(p.space || "MikroTik")}</div><h2>${esc(p.title)}</h2>
+    <h2>${esc(p.title)}</h2>
     <div class="md-doc">${p.html || `<p class="muted">This page has no printable content — open it on MikroTik.</p>`}</div>`;
-  $("mdBack").onclick = () => { mdPage = null; renderMikrotik(); };
 }
 
 async function refreshMdPoll() {
   try { await loadMdocs(); } catch {}
-  if (tab === "mikrotik" && !mdPage) renderMikrotik();
+  if (tab === "mikrotik") { renderMdToc(); if (!mdPage) renderMikrotik(); }
   if (mdocs.running && tab === "mikrotik") setTimeout(refreshMdPoll, 2500);
 }
 async function doMdRefresh() {
@@ -572,6 +579,13 @@ async function init() {
   });
 
   $("toc").addEventListener("click", (e) => {
+    const md = e.target.closest("[data-mdpage], #mdRefresh");
+    if (md) {
+      if (md.id === "mdRefresh") return doMdRefresh();
+      document.querySelectorAll("#toc .toc-item").forEach((i) => i.classList.toggle("active", i === md));
+      body.classList.remove("side-open");
+      return openMdPage(md.dataset.mdpage);
+    }
     const b = e.target.closest("[data-goto]"); if (!b) return;
     const sec = $("sec-" + b.dataset.goto);
     if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
