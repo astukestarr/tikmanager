@@ -1096,3 +1096,12 @@ button, input, select, textarea, .btn { font-family: inherit; }
 .w-pal-item { all: unset; cursor: pointer; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--panel); font-size: 13px; font-weight: 600; }
 .w-pal-item:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+/* Signal bars + semantic pills (Cellular, and reusable) */
+.pill.ok { background: color-mix(in srgb, var(--good, #1a9c5a) 16%, transparent); color: var(--good, #1a9c5a); }
+.pill.warn { background: color-mix(in srgb, var(--warn, #c7851a) 18%, transparent); color: var(--warn, #c7851a); }
+.pill.bad { background: color-mix(in srgb, var(--bad, #c23b3b) 16%, transparent); color: var(--bad, #c23b3b); }
+.sig { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; vertical-align: middle; }
+.sig i { width: 3px; background: var(--border, #ccd); border-radius: 1px; }
+.sig i:nth-child(1) { height: 5px; } .sig i:nth-child(2) { height: 8px; } .sig i:nth-child(3) { height: 11px; } .sig i:nth-child(4) { height: 14px; }
+.sig i.on { background: var(--good, #1a9c5a); }

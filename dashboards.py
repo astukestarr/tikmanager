@@ -44,6 +44,7 @@ def network(db, rows, isps=None, now=None):
     m = {x["device_id"]: x for x in db.q(f"""SELECT device_id, AVG(latency) AS lat, MAX(loss) AS loss, AVG(cpu) AS cpu, AVG(mem_pct) AS mem
                                               FROM metrics WHERE device_id IN ({ph}) AND ts > ? GROUP BY device_id""", (*ids, now - 3600))} if ids else {}
     links_down, bgp_down, links_total, bgp_total = [], [], 0, 0
+    lte_weak, lte_total = [], 0
     for r in rows:
         if not r["online"]:
             continue
@@ -55,6 +56,13 @@ def network(db, rows, isps=None, now=None):
             bgp_total += 1
             if not p.get("up"):
                 bgp_down.append({**_brief(r), "peer": n, "remote": p.get("remote") or "", "since": p.get("since")})
+        for ln in (json.loads(r.get("lte") or "[]") or []):
+            if ln.get("disabled"):
+                continue
+            lte_total += 1
+            rsrp = ln.get("rsrp")
+            if (rsrp is not None and rsrp <= -110) or (not ln.get("running") and (ln.get("registration") or "").lower() not in ("registered", "")):
+                lte_weak.append({**_brief(r), "link": ln.get("name"), "rsrp": rsrp})
     stat = lambda key, n=10: sorted(({**_brief(r), "value": round(m[r["id"]][key], 1)} for r in rows if r["online"] and r["id"] in m and m[r["id"]][key] is not None),
                                     key=lambda x: -x["value"])[:n]
     lats = [m[i]["lat"] for i in m if m[i]["lat"] is not None]
@@ -67,7 +75,8 @@ def network(db, rows, isps=None, now=None):
                               "radar": any(r.get("ongoing") for r in g["radar"])} for g in groups if g["affected"] or any(r.get("ongoing") for r in g["radar"])],
             "online": sum(1 for r in rows if r["online"]), "total": len(rows), "links_total": links_total, "links_down": links_down,
             "bgp_total": bgp_total, "bgp_down": bgp_down, "avg_latency": round(sum(lats) / len(lats), 1) if lats else None,
-            "lossy": [x for x in stat("loss") if x["value"] > 0], "latency": stat("lat"), "cpu": stat("cpu"), "mem": stat("mem"), "flaps": flaps}
+            "lossy": [x for x in stat("loss") if x["value"] > 0], "latency": stat("lat"), "cpu": stat("cpu"), "mem": stat("mem"), "flaps": flaps,
+            "lte_total": lte_total, "lte_weak": lte_weak}
 
 
 def security(db, rows, geo, autoblock=None, region=None, now=None):

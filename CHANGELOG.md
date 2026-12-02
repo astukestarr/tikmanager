@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.9 - 2026-12-01
+
+- **LTE / cellular monitoring.** A new **Monitoring > Cellular** page lists every LTE link across the fleet, weakest
+  signal first, read every ten minutes from each router that has a cellular interface - operator, radio technology and
+  band, the signal numbers (RSRP / RSRQ / SINR) with a strength meter, and whether the link is up and registered. Weak
+  or unregistered links are flagged, the Network dashboard gains a **Weak cellular** tile, and a new **cellular** alert
+  (Monitoring > Alerts) fires when a link's signal goes bad or it drops off the network - important where LTE is a
+  site's primary or failover internet. SimRouter grows a cellular interface for the demo. Manual updated.
+
 ## 4.20.0-beta.8 - 2026-12-01
 
 - **Certificate expiry monitoring.** TikManager now reads the certificates on every router (hourly) and shows them on

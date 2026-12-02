@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS devices (
   sec_target TEXT, cve_n INTEGER, cve_max REAL, sec_info TEXT, sec_version TEXT, sec_checked REAL,   -- rossec.py: security releases / CVEs
   health TEXT, health_at REAL,             -- latest sensor readings {name: {value, unit}} (health_metrics has the history)
   certs TEXT, certs_at REAL,               -- certificates on the router with days-to-expiry (hourly); for the Certificates card + alert
+  lte TEXT, lte_at REAL,                    -- LTE/cellular interfaces with signal (every ~10 min); for the Cellular page + weak-signal alert
   bgp_at REAL,                              -- when the BGP sessions were last read
   flows_on INTEGER NOT NULL DEFAULT 0, flows_prev TEXT,   -- Flows pilot: on, and the Traffic Flow settings to put back
   bgp_state TEXT,                           -- BGP peers (JSON {name: {up, remote, as, since, uptime, prefixes}}); NULL = no BGP
@@ -585,7 +586,7 @@ class DB:
                              ("sec_checked", "REAL"), ("health", "TEXT"), ("health_at", "REAL"), ("isp_ifaces", "TEXT"), ("isp_state", "TEXT"), ("bgp_state", "TEXT"), ("bgp_at", "REAL"), ("flows_on", "INTEGER NOT NULL DEFAULT 0"), ("flows_prev", "TEXT"), ("flows_sample", "INTEGER NOT NULL DEFAULT 1"), ("isp_info", "TEXT"),
                              ("last_reboot", "REAL"), ("last_reboot_why", "TEXT"), ("reboot_req", "REAL"), ("tags", "TEXT"), ("kind_override", "TEXT"), ("ping_target", "TEXT"),
                              ("cw_config_id", "INTEGER"), ("conn_mode", "TEXT NOT NULL DEFAULT 'wireguard'"),
-                             ("certs", "TEXT"), ("certs_at", "REAL")):
+                             ("certs", "TEXT"), ("certs_at", "REAL"), ("lte", "TEXT"), ("lte_at", "REAL")):
                 if col not in info and "name_custom" in info:   # (older schemas are rebuilt below with every column)
                     c.execute(f"ALTER TABLE devices ADD COLUMN {col} {ddl}")
             if info["org_id"][3] == 1 or "name_custom" not in info:   # org_id NOT NULL (old schema)

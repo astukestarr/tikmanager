@@ -150,6 +150,10 @@ const MANUAL = [
     { id: "checks", title: "Critical checks", body: [
       "A critical check makes sure a client's routers can always reach an address that matters — a server, a phone system, the far end of a VPN. Every router pings it each minute (you can exclude routers, or target by tag), and an alert fires the moment one can't.",
     ] },
+    { id: "cellular", title: "Cellular", body: [
+      "**Monitoring > Cellular** lists every LTE / cellular link across your fleet, weakest signal first, read every ten minutes from each router that has a cellular interface. For each link it shows the operator, radio technology and band, the signal numbers (**RSRP** is the key one — closer to zero is stronger — plus RSRQ and SINR), a signal-strength meter, and whether the link is up and registered.",
+      "A weak or unregistered link is flagged, and the **cellular** alert (on the Alerts page) tells you when one goes bad — useful when LTE is a site's primary or failover internet. The Network dashboard also shows a **Weak cellular** tile when any link is struggling.",
+    ] },
     { id: "alerts", title: "Alerts & webhooks", body: [
       "**Alerts** is the running list of what's wrong — offline routers, failed checks, possible ISP outages, overdue backups, health thresholds. Acknowledge one to quiet it.",
       "Under Admin you can send alerts out by **webhook** (to Teams, Slack or anything that takes a POST), choosing the format and which kinds of alert go where.",

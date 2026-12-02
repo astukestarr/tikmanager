@@ -278,6 +278,11 @@ class Poller:
                 self.db.run("UPDATE devices SET certs=?, certs_at=? WHERE id=?", (json.dumps(cl.certs()), now, d["id"]))
             except RouterError:
                 pass
+        if now - (d.get("lte_at") or 0) > 600 and hasattr(cl, "lte"):   # LTE/cellular signal, every 10 minutes
+            try:
+                self.db.run("UPDATE devices SET lte=?, lte_at=? WHERE id=?", (json.dumps(cl.lte()), now, d["id"]))
+            except RouterError:
+                pass
         if now - (d.get("dm_checked") or 0) > 3600 and hasattr(cl, "device_mode"):   # hourly: has RouterOS flagged itself?
             try:
                 dm = cl.device_mode()

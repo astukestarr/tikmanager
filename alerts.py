@@ -36,6 +36,7 @@ KINDS = {   # kind -> (label, on by default, threshold name, default threshold)
     "isp": ("Internet link down (an ISP / WAN / LTE link of a router that's still reachable)", True, "minutes", 3),
     "patch": ("Router needs a RouterOS security update (MikroTik security release, or a high / critical CVE)", True, None, None),
     "cert": ("Router certificate expiring soon or expired (a cert the router presents, e.g. HTTPS / SSTP / hotspot)", True, "days", 14),
+    "lte": ("Cellular link weak or not registered (an LTE interface with poor signal or no network - Monitoring > Cellular)", True, None, None),
     "backup_failed": ("Configuration backup failed", True, None, None),
     "security": ("Security warnings (password guessing, a sign-in right after failures ...)", True, None, None),
     "server": ("Server security check finds a FAIL", True, None, None),
@@ -147,6 +148,24 @@ class Alerts:
                     out[f"cert:{d['id']}:{c.get('name')}"] = ("cert", d["id"], d["org_id"], short(f"{label(d)}: certificate '{c.get('name')}' {when}"),
                         f"The certificate '{c.get('name')}' ({c.get('cn') or 'no common name'}) on {label(d)} {when} (valid until {c.get('invalid_after')}). "
                         "Renew or replace it on the router before it breaks HTTPS / VPN / hotspot access.")
+        if k.get("lte", {}).get("on"):
+            for d in devs:
+                try:
+                    links = json.loads(d.get("lte") or "[]") or []
+                except ValueError:
+                    links = []
+                for ln in links:
+                    if ln.get("disabled"):
+                        continue
+                    rsrp = ln.get("rsrp")
+                    weak = rsrp is not None and rsrp <= -110
+                    unreg = not ln.get("running") and (ln.get("registration") or "").lower() not in ("registered", "")
+                    if not (weak or unreg):
+                        continue
+                    issue = "is not registered on the network" if unreg else f"has weak signal (RSRP {rsrp} dBm)"
+                    extra = f" (operator {ln.get('operator')}, {ln.get('tech') or 'cellular'})." if ln.get("operator") else "."
+                    out[f"lte:{d['id']}:{ln.get('name')}"] = ("lte", d["id"], d["org_id"], short(f"{label(d)}: cellular link '{ln.get('name')}' {issue}"),
+                        f"The cellular link '{ln.get('name')}' on {label(d)} {issue}{extra} If it's a primary or failover WAN, the site may be slow or offline.")
         remote = getattr(self, "remote", None)
         if k.get("remote_access", {}).get("on") and remote:
             for f in remote.flagged(now - 3600):

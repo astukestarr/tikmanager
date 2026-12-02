@@ -756,6 +756,27 @@ class RouterOS:
         out.sort(key=lambda x: (x["days"] is None, x["days"] if x["days"] is not None else 1e9))
         return out
 
+    def lte(self):
+        """LTE / cellular interfaces with signal, for the Cellular page and the weak-signal alert. Empty list when the
+        router has no LTE interface - so it's cheap on routers that aren't cellular."""
+        ifaces = self.optional(lambda: self.get("/interface/lte"), []) or []
+        out = []
+        for i in ifaces:
+            name = i.get("name")
+            mon = {}
+            try:
+                m = self.post("/interface/lte/monitor", {"numbers": name, "once": "true"})
+                mon = (m[0] if isinstance(m, list) and m else m) if isinstance(m, (list, dict)) else {}
+            except RouterError:
+                mon = {}
+            out.append({"name": name, "running": i.get("running") == "true", "disabled": i.get("disabled") == "true",
+                        "operator": (mon.get("current-operator") or mon.get("operator") or "")[:40],
+                        "tech": (mon.get("access-technology") or "")[:20], "band": (mon.get("primary-band") or mon.get("band") or "")[:40],
+                        "rsrp": _num(mon.get("rsrp")), "rsrq": _num(mon.get("rsrq")), "sinr": _num(mon.get("sinr")),
+                        "rssi": _num(mon.get("rssi")), "registration": (mon.get("registration-status") or "")[:30],
+                        "session_uptime": mon.get("session-uptime") or "", "pin": (mon.get("pin-status") or "")[:20]})
+        return out
+
     DM_FEATURES = ("scheduler", "socks", "fetch", "pptp", "l2tp", "bandwidth-test", "traffic-gen", "sniffer", "ipsec", "romon",
                    "proxy", "hotspot", "smb", "email", "zerotier", "container", "install-any-version", "partitions", "routerboard")
 
@@ -2088,6 +2109,19 @@ class SimRouter:
         out.append(mk("local-ca", "TikManager-Local-CA", 1200, ca=True))
         out.sort(key=lambda x: x["days"])
         return out
+
+    def lte(self):
+        which = self.id % 4   # 0: not cellular, 1: strong, 2: fair, 3: weak - so a demo fleet has a mix (and a weak one to alert on)
+        if which == 0:
+            return []
+        r = random.Random(self.id * 13 + int(time.time() // 300))
+        rsrp = {1: -74, 2: -96, 3: -116}[which] + r.randint(-3, 3)
+        reg = "registered" if rsrp > -114 else "searching"
+        return [{"name": "lte1", "running": reg == "registered", "disabled": False,
+                 "operator": ["Verizon", "AT&T", "T-Mobile"][self.id % 3], "tech": "LTE" if rsrp > -115 else "3G (fallback)",
+                 "band": ["B13 (700)", "B2 (1900)", "B66 (AWS-3)"][self.id % 3],
+                 "rsrp": rsrp, "rsrq": round(-8 - (rsrp + 90) / -9, 1), "sinr": round(max(-6, 20 + (rsrp + 90) / 3), 1),
+                 "rssi": rsrp + 20, "registration": reg, "session_uptime": f"{2 + self.id}h{r.randint(0, 59)}m", "pin": "ok"}]
 
     def export(self, sensitive=False) -> str:
         """A plausible export that changes now and then (a new firewall rule or DHCP lease every few days)."""

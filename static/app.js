@@ -436,7 +436,8 @@ const netKpis = (x) => `<div class="tiles">
     ${dTile(x.links_down.length, "Internet links down", x.links_down.length ? "bad" : "good", `of ${x.links_total}`, "@dnLinks")}
     ${x.bgp_total ? dTile(x.bgp_down.length, "BGP peers down", x.bgp_down.length ? "bad" : "good", `of ${x.bgp_total}`, "@dnBgp") : ""}
     ${dTile(x.avg_latency != null ? `${x.avg_latency} ms` : "—", "Average latency", "", "last hour", "@dnLat")}
-    ${dTile(x.lossy.length, "Routers with packet loss", x.lossy.length ? "warn" : "good", "last hour", "@dnLoss")}</div>`;
+    ${dTile(x.lossy.length, "Routers with packet loss", x.lossy.length ? "warn" : "good", "last hour", "@dnLoss")}
+    ${x.lte_total ? dTile(x.lte_weak.length, "Weak cellular", x.lte_weak.length ? "bad" : "good", `of ${x.lte_total} LTE`, "cellular") : ""}</div>`;
 const secKpis = (x) => `<div class="tiles">
     ${dTile(x.failed_24h.toLocaleString(), "Failed router sign-ins", x.failed_24h ? "warn" : "good", "last 24 hours", "@dsTop")}
     ${dTile(x.blocked_now, "Addresses auto-blocked", "", "now", "blocking")}
@@ -5695,6 +5696,31 @@ async function vulnsPage() {
   certCard();
 }
 
+async function cellularPage() {
+  $("main").innerHTML = `<h1>Cellular</h1>
+    <p class="muted">LTE / cellular links across your fleet, weakest signal first — read every 10 minutes from each router that has a cellular interface.
+      <b>RSRP</b> is the key number (closer to 0 is stronger): roughly −80 and up is excellent, −90 good, −100 fair, −110 poor, below −110 bad.</p>
+    <div class="card" id="lteCard"><h2>Cellular links</h2><p class="muted small">Loading…</p></div>`;
+  lteCard();
+}
+async function lteCard() {
+  let x;
+  try { x = await api("/api/lte"); } catch (e) { if ($("lteCard")) $("lteCard").innerHTML = `<h2>Cellular links</h2><p class="status err">${esc(e.message)}</p>`; return; }
+  if (!$("lteCard")) return;
+  const links = x.links || [];
+  const QC = { excellent: "ok", good: "ok", fair: "warn", poor: "warn", bad: "bad", unknown: "" };
+  const bars = (n) => `<span class="sig" title="${n}/4">${[0, 1, 2, 3].map((i) => `<i class="${i < n ? "on" : ""}"></i>`).join("")}</span>`;
+  $("lteCard").innerHTML = `<h2>Cellular links <span class="small muted">(${links.length})</span></h2>
+    ${x.weak ? `<p class="small status err">${x.weak} link${x.weak > 1 ? "s" : ""} with weak signal or not registered.</p>` : links.length ? `<p class="small status ok">All cellular links have usable signal.</p>` : ""}
+    ${links.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>Client</th><th>Operator</th><th>Tech</th><th>Band</th><th>RSRP</th><th>SINR</th><th>Signal</th><th>Status</th></tr></thead><tbody>
+      ${links.map((l) => `<tr><td><a href="#router/${l.device_id}">${esc(l.device)}</a> <span class="muted small">${esc(l.name)}</span></td><td>${l.org ? esc(l.org) : `<span class="muted">—</span>`}</td>
+        <td>${esc(l.operator || "")}</td><td>${esc(l.tech || "")}</td><td class="muted">${esc(l.band || "")}</td>
+        <td class="nowrap">${l.rsrp == null ? "" : `${l.rsrp} dBm`}</td><td class="nowrap">${l.sinr == null ? "" : `${l.sinr} dB`}</td>
+        <td class="nowrap">${bars(l.bars)} <span class="pill ${QC[l.quality] || ""}">${esc(l.quality)}</span></td>
+        <td>${l.running ? `<span class="pill ok">up${l.session_uptime ? ` · ${esc(l.session_uptime)}` : ""}</span>` : `<span class="pill bad">${esc(l.registration || "down")}</span>`}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No cellular links found yet — routers with an LTE interface report signal every 10 minutes.</p>`}`;
+}
+
 // what "blocked" means for one address right now - each with its own Unblock (fail2ban here guards SSH to TikManager's
 // server only; the routers' block list only drops on routers that have the drop rule)
 function secBlocks(s, a) {
@@ -8475,7 +8501,7 @@ const NAV = [
     { link: "/ipam", label: "Subnets (IPAM)", who: "ipam" }, { view: "vpns", label: "Site-to-site VPN", who: "vpn" }] },
   { group: "Monitoring", icon: "monitor", count: "alerts", items: [
     { view: "health", label: "Router health", who: "tech" }, { view: "tunnels", label: "Tunnels", who: "troubleshoot" }, { view: "checks", label: "Critical checks", who: "tech" },
-    { view: "alerts", label: "Alerts", who: "tech", count: "alerts" },
+    { view: "cellular", label: "Cellular", who: "tech" }, { view: "alerts", label: "Alerts", who: "tech", count: "alerts" },
     { view: "logs", label: "Logs", who: "tech" }] },
   { group: "Security", icon: "security", items: [
     { view: "security", label: "Sign-ins & events", who: "tech" }, { view: "blocking", label: "Blocking", who: "tech" },
@@ -8647,7 +8673,7 @@ async function refreshNavCounts() {
   } catch (e) { return; }
   renderNav();
 }
-const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
+const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
 async function go(v, arg) {
   view = v;
   rView.hold = false;

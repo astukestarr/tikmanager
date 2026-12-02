@@ -2174,6 +2174,27 @@ class Handler(BaseHTTPRequestHandler):
                     out.append({"device_id": d["id"], "device": d["name"], "org": d["org"], "certs_at": d["certs_at"], **c})
             out.sort(key=lambda x: (x.get("days") is None, x.get("days") if x.get("days") is not None else 1e9))
             return self.json({"certs": out, "warn_days": 14, "soon_days": 30})
+        if path == "/api/lte":   # LTE/cellular links across the fleet, weakest signal first
+            s = self.require()
+            where, args = self.org_scope(s, None, "d.org_id")
+            rows = db.q(f"""SELECT d.id, d.name, d.lte, d.lte_at, o.name AS org FROM devices d LEFT JOIN orgs o ON o.id = d.org_id
+                            WHERE d.state='adopted' AND d.lte IS NOT NULL AND d.lte NOT IN ('', '[]') AND {where}""", args)
+            def quality(rsrp):
+                if rsrp is None:
+                    return ("unknown", 0)
+                return ("excellent", 4) if rsrp >= -80 else ("good", 3) if rsrp >= -90 else ("fair", 2) if rsrp >= -100 else ("poor", 1) if rsrp >= -110 else ("bad", 0)
+            out = []
+            for d in rows:
+                try:
+                    links = json.loads(d["lte"] or "[]")
+                except ValueError:
+                    links = []
+                for ln in links:
+                    q, bars = quality(ln.get("rsrp"))
+                    out.append({"device_id": d["id"], "device": d["name"], "org": d["org"], "lte_at": d["lte_at"], "quality": q, "bars": bars, **ln})
+            out.sort(key=lambda x: (x["bars"], x.get("rsrp") if x.get("rsrp") is not None else 0))
+            weak = sum(1 for x in out if not x.get("disabled") and (x["bars"] <= 1 or not x.get("running")))
+            return self.json({"links": out, "weak": weak})
         if path == "/api/security":   # sign-in attempts and other security events (TikManager, Ubuntu server, routers)
             self.require(tech=True)
             try:
