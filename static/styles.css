@@ -1137,3 +1137,7 @@ button, input, select, textarea, .btn { font-family: inherit; }
 .gw-setup .snip-row pre { flex: 1; min-width: 0; margin: 0; }
 .gwd-fig { margin: 14px 0; }
 .gwd-fig figcaption { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.gw-master { cursor: pointer; border-left: 3px solid var(--accent); }
+.gw-master:hover { background: var(--accent-soft); }
+.gw-master-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 13px; margin-top: 6px; }
+.gw-master-kv > span:nth-child(odd) { color: var(--muted); }

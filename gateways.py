@@ -15,7 +15,11 @@ overlay subnet (`overlay_net`) for the remote routers and Windows clients it ser
 import hashlib
 import ipaddress
 import json
+import os
+import platform
 import secrets
+import socket
+import subprocess
 import threading
 import time
 import traceback
@@ -86,6 +90,50 @@ class Gateways:
 
     def row(self, gid):
         return self.db.one("SELECT * FROM gateways WHERE id=?", (int(gid),))
+
+    # --- the TikManager Master (this host): always present in the Ubuntu Gateways section, like a router page ---------
+    def master_info(self):
+        """Facts about the Ubuntu server TikManager itself runs on. Real data on Linux; best-effort on a dev box."""
+        info = {"hostname": socket.gethostname(), "cores": os.cpu_count() or 1, "kernel": platform.release()}
+        try:
+            rel = dict(l.strip().split("=", 1) for l in open("/etc/os-release", encoding="utf-8") if "=" in l)
+            info["distro"] = rel.get("PRETTY_NAME", "").strip('"') or platform.platform()
+        except OSError:
+            info["distro"] = platform.platform()
+        try:
+            with open("/proc/uptime", encoding="utf-8") as f:
+                up = int(float(f.read().split()[0]))
+            info["uptime"] = f"{up // 86400}d {up % 86400 // 3600}h"
+        except OSError:
+            info["uptime"] = ""
+        try:
+            mem = dict((p[0].rstrip(":"), int(p[1])) for p in (l.split() for l in open("/proc/meminfo", encoding="utf-8")) if len(p) >= 2)
+            total, avail = mem.get("MemTotal", 0), mem.get("MemAvailable", 0)
+            info["mem_pct"] = round((total - avail) / total * 100) if total else None
+        except OSError:
+            info["mem_pct"] = None
+        try:
+            st = os.statvfs("/")
+            info["disk_pct"] = round((st.f_blocks - st.f_bfree) / st.f_blocks * 100) if st.f_blocks else None
+        except (OSError, AttributeError):
+            info["disk_pct"] = None
+        try:
+            r = subprocess.run(["wg", "--version"], capture_output=True, text=True, timeout=5)
+            info["wireguard"] = r.stdout.split()[1] if r.returncode == 0 and len(r.stdout.split()) > 1 else ""
+        except Exception:  # noqa: BLE001 - wg may be absent (dev)
+            info["wireguard"] = ""
+        return info
+
+    def master(self, version=""):
+        """The TikManager Master card/page: this host's own data + the management WireGuard network it's the hub of."""
+        s = self.wg.s
+        routers = self.db.q("SELECT COUNT(*) AS n FROM devices WHERE state='adopted' AND tunnel_ip IS NOT NULL")
+        gws = self.db.q("SELECT COUNT(*) AS n FROM gateways WHERE state='adopted' AND tunnel_ip IS NOT NULL")
+        online = self.db.q("SELECT COUNT(*) AS n FROM devices WHERE state='adopted' AND online=1 AND tunnel_ip IS NOT NULL")
+        return {"name": "TikManager Master", "master": True, "version": version, "os_info": self.master_info(),
+                "mgmt_net": s.wg_network, "server_ip": s.wg_server_ip, "endpoint": s.wg_endpoint or "",
+                "wg_port": getattr(s, "wg_port", None), "pubkey_set": bool(s.wg_server_pubkey),
+                "routers": routers[0]["n"], "routers_online": online[0]["n"], "gateways": gws[0]["n"]}
 
     def create(self, org_id, name, user):
         """Make a new gateway for a client. Returns (public row, full token) - the token is shown only this once."""

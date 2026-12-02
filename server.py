@@ -1360,6 +1360,9 @@ class Handler(BaseHTTPRequestHandler):
             g["tunnels"] = gateways.tunnels(m.group(1))
             g["clients"] = gateways.clients(m.group(1))
             return self.json(g)
+        if path == "/api/gateway-master":   # the TikManager Master (this host): always present in the Ubuntu Gateways section
+            self.require(tech=True)
+            return self.json(gateways.master(__version__))
         if m := re.fullmatch(r"/api/gateways/(\d+)/tunnel-candidates", path):   # adopted RouterOS-7 routers a gateway tunnel can terminate on
             self.require(tech=True)
             return self.json({"routers": gateways.router_candidates()})

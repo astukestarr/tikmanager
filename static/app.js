@@ -7040,6 +7040,8 @@ const WIZARDS = [
     desc: "Connect two routers with a point-to-point WireGuard tunnel - static routes or BGP, step by step." },
   { view: "ipsec", title: "IPsec Tunnel", icon: "security",
     desc: "Connect a MikroTik to an any-brand firewall (Fortinet, Cisco, pfSense...) with a policy-based IPsec tunnel." },
+  { view: "gwtunnel", title: "Gateway → router", icon: "vpns",
+    desc: "Build a WireGuard tunnel from an Ubuntu Gateway's overlay out to a remote MikroTik — instead of IPsec on the client's firewall." },
   { view: "mplscore", title: "MPLS Core", icon: "wizards", experimental: true,
     desc: "Build an OSPF + LDP backbone across several routers, so loopbacks are reachable and VPLS can span more than a directly-linked pair." },
   { view: "mpls", title: "MPLS (VPLS)", icon: "wizards", experimental: true,
@@ -8655,12 +8657,22 @@ const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="
 // --- Ubuntu Gateways (gateways.py): onsite Linux boxes managed over WireGuard -------------------------------------
 let gwView = { tab: "overview" };
 async function gatewaysPage() {
-  let x;
-  try { x = await api("/api/gateways"); } catch (e) { $("main").innerHTML = `<div class="card"><p class="status err">${esc(e.message)}</p></div>`; return; }
+  let x, m = null;
+  try { [x, m] = await Promise.all([api("/api/gateways"), api("/api/gateway-master").catch(() => null)]); }
+  catch (e) { $("main").innerHTML = `<div class="card"><p class="status err">${esc(e.message)}</p></div>`; return; }
   const gws = x.gateways || [], pending = gws.filter((g) => g.state !== "adopted"), live = gws.filter((g) => g.state === "adopted");
   const online = (g) => g.last_seen && Date.now() / 1000 - g.last_seen < 600;
+  const mos = (m && m.os_info) || {};
   $("main").innerHTML = `<div class="row"><h1>Ubuntu Gateways</h1><span class="spacer"></span>${x.can_edit ? `<button class="btn primary" type="button" id="gwNew">Build a gateway</button>` : ""}</div>
     <p class="muted">Onsite Linux boxes TikManager manages over WireGuard — build the "good" WireGuard tunnels from a gateway to remote routers and Windows clients, instead of attaching IPsec to a client's firewall.</p>
+    ${m ? `<div class="card click gw-master" id="gwMaster"><div class="row"><h2>TikManager Master <span class="pill">this server</span></h2><span class="spacer"></span><span class="small muted">${esc(mos.distro || "")}</span></div>
+      <p class="small muted">The Ubuntu server running TikManager — the hub of the management WireGuard network. Always here; onsite gateways connect back to it.</p>
+      <div class="gw-master-kv">
+        <span>Management network</span><span class="mono">${esc(m.mgmt_net || "")}</span>
+        <span>This server</span><span class="mono">${esc(m.server_ip || "")}</span>
+        <span>Routers connected</span><span>${m.routers_online}/${m.routers}</span>
+        <span>Gateways</span><span>${m.gateways}</span>
+      </div></div>` : ""}
     ${pending.length ? `<div class="card"><h2>Waiting for approval</h2>
       <div class="table-wrap"><table><thead><tr><th>Name</th><th>Client</th><th>Registered</th><th>Last seen</th><th></th></tr></thead><tbody>
       ${pending.map((g) => `<tr><td>${esc(g.name)}</td><td>${g.org ? esc(g.org) : `<span class="muted">—</span>`}</td>
@@ -8675,6 +8687,7 @@ async function gatewaysPage() {
         <td>${online(g) ? `<span class="dot on"></span>online` : `<span class="dot off"></span>offline`}</td><td class="small">${g.last_seen ? ago(g.last_seen) : "never"}</td></tr>`).join("")}
       </tbody></table></div>` : `<p class="muted">No gateways yet.${x.can_edit ? " Click <b>Build a gateway</b> to set one up at a client site." : ""}</p>`}</div>`;
   $("gwNew")?.addEventListener("click", () => gwBuildDialog(x.orgs));
+  $("gwMaster")?.addEventListener("click", () => go("gwmaster"));
   document.querySelectorAll("[data-gw]").forEach((tr) => tr.addEventListener("click", () => go("gateway", tr.dataset.gw)));
   document.querySelectorAll("[data-gwapprove]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; try { await post(`/api/gateways/${b.dataset.gwapprove}/approve`, {}); gatewaysPage(); } catch (e) { b.disabled = false; alert(e.message); } }));
   document.querySelectorAll("[data-gwdel]").forEach((b) => b.addEventListener("click", async () => { if (!confirm("Remove this gateway? Its management tunnel is torn down.")) return; try { await post(`/api/gateways/${b.dataset.gwdel}/delete`, {}); gatewaysPage(); } catch (e) { alert(e.message); } }));
@@ -8697,6 +8710,32 @@ function gwShowInstall(install, token) {
     <div class="actions"><button class="btn" type="button" id="gwCopy">Copy command</button><button class="btn primary" type="button" id="gwDone">Done</button><span class="status" id="gwCopied"></span></div>`);
   $("gwCopy").addEventListener("click", () => { navigator.clipboard?.writeText(install).then(() => { $("gwCopied").textContent = "Copied."; }).catch(() => {}); });
   $("gwDone").addEventListener("click", () => { $("dlg").close(); gatewaysPage(); });
+}
+async function gatewayMasterPage() {
+  let m;
+  try { m = await api("/api/gateway-master"); } catch (e) { $("main").innerHTML = `<div class="card"><p class="status err">${esc(e.message)}</p><p><a href="#gateways">← Ubuntu Gateways</a></p></div>`; return; }
+  const os = m.os_info || {};
+  const kv = (k, v) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`;
+  $("main").innerHTML = `<div class="dev-layout">
+    <aside class="card dev-side">
+      <a class="small" href="#gateways" id="gwmBack">← Ubuntu Gateways</a>
+      <h2>TikManager Master</h2>
+      <p><span class="dot on"></span>this server${m.version ? ` <span class="small muted">· v${esc(m.version)}</span>` : ""}</p>
+      ${kv("Hostname", esc(os.hostname || "—"))}${kv("Role", "Management hub (WireGuard)")}
+      ${kv("Management network", `<span class="mono">${esc(m.mgmt_net || "—")}</span>`)}${kv("This server", `<span class="mono">${esc(m.server_ip || "—")}</span>`)}
+      ${kv("Public endpoint", `<span class="mono small">${esc(m.endpoint || "—")}</span>`)}
+    </aside>
+    <section class="dev-main">
+      <div class="card"><h2>System</h2><div class="grid2">
+        ${kv("Distribution", esc(os.distro || "—"))}${kv("Kernel", `<span class="mono small">${esc(os.kernel || "—")}</span>`)}${kv("Cores", os.cores ?? "—")}${kv("WireGuard", esc(os.wireguard || "—"))}
+        ${kv("Memory", os.mem_pct != null ? os.mem_pct + "%" : "—")}${kv("Disk", os.disk_pct != null ? os.disk_pct + "%" : "—")}${kv("Uptime", esc(os.uptime || "—"))}</div></div>
+      <div class="card"><h2>Management WireGuard network</h2>
+        <p class="small muted">Every adopted router and onsite gateway connects back to this server over this network. It's the always-on hub — it isn't approved or removed like an onsite gateway.</p>
+        <div class="grid2">
+          ${kv("Network", `<span class="mono">${esc(m.mgmt_net || "—")}</span>`)}${kv("This server's address", `<span class="mono">${esc(m.server_ip || "—")}</span>`)}
+          ${kv("Routers connected", `${m.routers_online} online / ${m.routers} total`)}${kv("Gateways connected", m.gateways)}</div></div>
+    </section></div>`;
+  $("gwmBack").addEventListener("click", (e) => { e.preventDefault(); go("gateways"); });
 }
 async function gatewayPage(id) {
   let g;
@@ -8748,7 +8787,8 @@ function gwTunnelsCard(g) {
       </tbody></table></div>${t.some((x) => x.status === "applying") ? `<p class="small muted">Applying a tunnel runs in the background — this list refreshes.</p>` : ""}`
       : `<p class="muted">No tunnels yet. Click <b>Build a tunnel</b> to connect a remote router through this gateway instead of attaching IPsec to the client's firewall.</p>`}</div>`;
 }
-async function gwTunnelDialog(g) {
+async function gwTunnelDialog(g, onDone) {
+  const done = onDone || (() => { gwView.tab = "tunnels"; gatewayPage(g.id); });
   let x;
   try { x = await api(`/api/gateways/${g.id}/tunnel-candidates`); } catch (e) { alert(e.message); return; }
   const routers = x.routers || [];
@@ -8763,7 +8803,7 @@ async function gwTunnelDialog(g) {
   $("gwtCreate")?.addEventListener("click", async () => {
     const subs = ($("gwtSubs").value || "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
     $("gwtCreate").disabled = true;
-    try { await post(`/api/gateways/${g.id}/tunnels`, { router_device_id: $("gwtRouter").value, subnets_router: subs, apply: $("gwtApply").checked }); $("dlg").close(); gwView.tab = "tunnels"; gatewayPage(g.id); }
+    try { await post(`/api/gateways/${g.id}/tunnels`, { router_device_id: $("gwtRouter").value, subnets_router: subs, apply: $("gwtApply").checked }); $("dlg").close(); done(); }
     catch (e) { $("gwtMsg").textContent = e.message; $("gwtMsg").className = "status err"; $("gwtCreate").disabled = false; }
   });
 }
@@ -8854,27 +8894,59 @@ function gwSettingsCard(g) {
     </div>
     <div class="actions"><button class="btn primary" type="button" id="gwsSave">Save</button><button class="btn" type="button" id="gwsDel">Remove gateway</button><span class="status" id="gwsMsg"></span></div></div>`;
 }
+// Wire the Tunnels card's buttons (shared by the gateway page and the WireGuard Wizard). `rerender` redraws whichever
+// view is showing the card; `pollOk` says whether an auto-refresh should still fire (the right view is still open).
+function gwBindTunnels(g, rerender, pollOk) {
+  $("gwAddTunnel")?.addEventListener("click", () => gwTunnelDialog(g, rerender));
+  const act = (id, a, confirmMsg) => async () => { if (confirmMsg && !confirm(confirmMsg)) return; try { await post(`/api/gateway-tunnels/${id}/${a}`, {}); rerender(); } catch (e) { alert(e.message); } };
+  document.querySelectorAll("[data-gwtapply]").forEach((b) => b.addEventListener("click", act(b.dataset.gwtapply, "apply")));
+  document.querySelectorAll("[data-gwtremove]").forEach((b) => b.addEventListener("click", act(b.dataset.gwtremove, "remove", "Remove this tunnel from the router? The router's WireGuard interface for it is deleted.")));
+  document.querySelectorAll("[data-gwtdel]").forEach((b) => b.addEventListener("click", act(b.dataset.gwtdel, "delete", "Delete this tunnel? It's removed from the router and the gateway.")));
+  if ((g.tunnels || []).some((x) => x.status === "applying" || x.busy)) {
+    clearTimeout(gwView._poll); gwView._poll = setTimeout(() => { if (!pollOk || pollOk()) rerender(); }, 3000);
+  }
+}
 function gwBind(g) {
-  $("gwAddTunnel")?.addEventListener("click", () => gwTunnelDialog(g));
   $("gwAddClient")?.addEventListener("click", () => gwClientDialog(g));
   document.querySelectorAll("[data-gwclink]").forEach((b) => b.addEventListener("click", async () => { try { const r = await post(`/api/gateways/${g.id}/clients/${b.dataset.gwclink}/link`, {}); gwClientConfig(g, Number(b.dataset.gwclink), r.token); } catch (e) { alert(e.message); } }));
   document.querySelectorAll("[data-gwcdel]").forEach((b) => b.addEventListener("click", async () => { if (!confirm("Remove this client? Its config stops working once the gateway's agent next checks in.")) return; try { await post(`/api/gateways/${g.id}/clients/${b.dataset.gwcdel}/delete`, {}); gwView.tab = "clients"; gatewayPage(g.id); } catch (e) { alert(e.message); } }));
-  const tunnelAct = (id, act, confirmMsg) => async () => { if (confirmMsg && !confirm(confirmMsg)) return; try { await post(`/api/gateway-tunnels/${id}/${act}`, {}); gwView.tab = "tunnels"; gatewayPage(g.id); } catch (e) { alert(e.message); } };
-  document.querySelectorAll("[data-gwtapply]").forEach((b) => b.addEventListener("click", tunnelAct(b.dataset.gwtapply, "apply")));
-  document.querySelectorAll("[data-gwtremove]").forEach((b) => b.addEventListener("click", tunnelAct(b.dataset.gwtremove, "remove", "Remove this tunnel from the router? The router's WireGuard interface for it is deleted.")));
-  document.querySelectorAll("[data-gwtdel]").forEach((b) => b.addEventListener("click", tunnelAct(b.dataset.gwtdel, "delete", "Delete this tunnel? It's removed from the router and the gateway.")));
+  if (gwView.tab === "tunnels") gwBindTunnels(g, () => { gwView.tab = "tunnels"; gatewayPage(g.id); }, () => location.hash === `#gateway/${g.id}` && gwView.tab === "tunnels");
   document.querySelectorAll(".gw-setup [data-copy]").forEach((b) => b.addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); const o = b.textContent; b.textContent = "Copied"; setTimeout(() => { b.textContent = o; }, 1200); } catch { /* clipboard blocked */ }
   }));
-  if (gwView.tab === "tunnels" && (g.tunnels || []).some((x) => x.status === "applying" || x.busy)) {
-    clearTimeout(gwView._poll); gwView._poll = setTimeout(() => { if (location.hash === `#gateway/${g.id}` && gwView.tab === "tunnels") gatewayPage(g.id); }, 3000);
-  }
   $("gwsSave")?.addEventListener("click", async () => {
     const body = { name: $("gwsName").value, site: $("gwsSite").value, overlay_net: $("gwsOverlay").value, endpoint: $("gwsEndpoint").value, lan_ip: $("gwsLan").value, wg_port: $("gwsPort").value };
     try { await post(`/api/gateways/${g.id}`, body); $("gwsMsg").textContent = "Saved."; $("gwsMsg").className = "status ok"; gatewayPage(g.id); }
     catch (e) { $("gwsMsg").textContent = e.message; $("gwsMsg").className = "status err"; }
   });
   $("gwsDel")?.addEventListener("click", async () => { if (!confirm(`Remove ${g.name}? Its management tunnel is torn down.`)) return; try { await post(`/api/gateways/${g.id}/delete`, {}); go("gateways"); } catch (e) { alert(e.message); } });
+}
+
+// Router Wizard > Gateway → router: the same gateway→router tunnel builder, reached from the WireGuard wizards.
+let gwWizSel = 0;
+async function gwTunnelWizard() {
+  const back = `<p><a href="#wizards">← Router Wizard</a></p>`;
+  let list;
+  try { list = await api("/api/gateways"); } catch (e) { $("main").innerHTML = `${back}<div class="card"><p class="status err">${esc(e.message)}</p></div>`; return; }
+  const gws = (list.gateways || []).filter((g) => g.state === "adopted");
+  if (!gws.length) {
+    $("main").innerHTML = `${back}<div class="row"><h1>Gateway → router</h1></div>
+      <div class="card"><p class="muted">No approved Ubuntu Gateways yet. Set one up under <a href="#gateways">Devices → Ubuntu Gateways</a> first, then come back to build a tunnel from it.</p></div>`;
+    return;
+  }
+  if (!gws.some((g) => g.id === gwWizSel)) gwWizSel = gws[0].id;
+  const render = async () => {
+    let g = null;
+    try { g = await api(`/api/gateways/${gwWizSel}`); } catch { /* fall through */ }
+    $("main").innerHTML = `${back}
+      <div class="row"><h1>Gateway → router tunnel</h1></div>
+      <p class="muted">Build a WireGuard tunnel from an Ubuntu Gateway's overlay out to a remote MikroTik — the "good" tunnel in place of IPsec on the client's firewall. TikManager configures the router end live and hands the gateway end to its agent. (Also available on each gateway's <b>Tunnels</b> tab.)</p>
+      <div class="card"><label class="field">Gateway <select id="gwwSel">${gws.map((x) => `<option value="${x.id}"${x.id === gwWizSel ? " selected" : ""}>${esc(x.org ? x.org + " / " : "")}${esc(x.name)}${x.site ? " · " + esc(x.site) : ""}</option>`).join("")}</select></label></div>
+      ${g ? gwTunnelsCard(g) : `<div class="card"><p class="status err">Couldn't load that gateway.</p></div>`}`;
+    $("gwwSel").addEventListener("change", () => { gwWizSel = Number($("gwwSel").value); render(); });
+    if (g) gwBindTunnels(g, render, () => location.hash === "#gwtunnel");
+  };
+  await render();
 }
 
 const NAV = [
@@ -9063,7 +9135,7 @@ async function refreshNavCounts() {
   } catch (e) { return; }
   renderNav();
 }
-const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
+const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, gwmaster: gatewayMasterPage, gwtunnel: gwTunnelWizard, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
 async function go(v, arg) {
   view = v;
   rView.hold = false;

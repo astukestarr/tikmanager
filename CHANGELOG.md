@@ -3,6 +3,18 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.23 - 2026-12-02
+
+- **Ubuntu Gateways: the TikManager Master is now shown.** The top of **Devices > Ubuntu Gateways** always shows the
+  **TikManager Master** — the Ubuntu server TikManager itself runs on, the hub of the management WireGuard network.
+  Open it for that server's own health (distribution, kernel, memory, disk, uptime, WireGuard) and the management
+  network (subnet, this server's address, how many routers and gateways are connected). Always present; not approved or
+  removed like an onsite gateway.
+- **Gateway → router tunnels are now in the Router Wizard too.** Alongside the shortcut on each gateway's **Tunnels**
+  tab, the **Router Wizard** has a new **Gateway → router** wizard: pick a gateway, pick the remote router, build the
+  tunnel — same backend. (An on-site Ubuntu box that already runs another WireGuard tunnel can be used; the agent only
+  manages its own interfaces.) Manual updated.
+
 ## 4.20.0-beta.22 - 2026-12-02
 
 - **Ubuntu Gateways: diagrams + per-gateway Setup guide.** The Help Center manual now shows a **topology diagram** of
