@@ -2182,6 +2182,9 @@ class Handler(BaseHTTPRequestHandler):
             if not t:
                 raise HttpError(404, "That template isn't available.")
             return self.json(t)
+        if path == "/api/dashboard/config":   # how the standard boards are configured (on/off, rename, default template)
+            s = self.require()
+            return self.json({"boards": dashboards.boards_config(db), "can_admin": s["kind"] == "tech" and roles.is_admin(s)})
         if path == "/api/region":   # Security > Region blocking: the country data, one client's policy and its routers
             self.require(tech=True)
             orgs = db.q("SELECT id, name FROM orgs ORDER BY name")
@@ -2746,6 +2749,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(400, str(e)) from None
             db.audit(s["email"], f"dashboard template {act}", str(tid), self.client_ip())
             return self.json({"ok": True})
+        if path == "/api/dashboard/config":   # admin: configure a standard board (enable/label/default template)
+            if not (s["kind"] == "tech" and roles.is_admin(s)):
+                raise HttpError(403, "Only an administrator can change the dashboards.")
+            b = self.body()
+            try:
+                out = dashboards.set_board(db, b.get("board"), enabled=b.get("enabled"), label=b.get("label"),
+                                           template_id=b.get("template_id"), user=s["email"])
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "dashboard board configured", b.get("board"), self.client_ip())
+            return self.json({"ok": True, "board": out})
         if path == "/api/logout":
             sessions.end(read_cookie(self.headers.get("Cookie"), SESSION_COOKIE))
             db.audit(s["email"], "sign-out", ip=self.client_ip())

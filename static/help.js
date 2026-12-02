@@ -104,6 +104,8 @@ const MANUAL = [
       "Your layout is saved to **your account**, so it follows you to any device you sign in on, and it's yours alone — it doesn't change what anyone else sees. Technician-only widgets only appear for technicians.",
       { h: "Templates" },
       "The **Templates** button lets you **save your current layout as a template** and **load a template** into My dashboard (it opens in edit mode so you can review and Save, or Cancel to keep what you had). You can keep as many of your own as you like. An **administrator** can **publish** up to ten templates so they're available to everyone — handy for a standard \"NOC view\" or a client-friendly layout. Templates work for staff and client-portal users alike.",
+      { h: "Admin: the standard boards" },
+      "From the same **Templates** dialog an administrator can configure the standard boards for everyone: **turn a board on or off** (hides its tab), **rename** a tab, and set a **published template as a board's default** for **Overview**, **Network**, **Security** or **Maintenance** — the template's widgets then replace that board's built-in content (the built-in board is the fallback when no template is set). My dashboard always stays each person's own.",
     ] },
     { id: "wizards", title: "Router Wizard", body: [
       "Wizards build a piece of configuration for you and push it, instead of hand-typing it on each router.",

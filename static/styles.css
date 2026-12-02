@@ -1155,3 +1155,6 @@ td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: t
 /* Dashboard templates dialog */
 .tpl-list { max-height: 320px; overflow-y: auto; margin: 6px 0; }
 .tpl-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }
+.board-cfg { margin: 6px 0 2px; }
+.board-row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); }
+.board-row .board-label { flex: 1; min-width: 60px; }

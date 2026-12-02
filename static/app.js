@@ -161,25 +161,31 @@ const phoneScreen = () => matchMedia("(max-width: 700px)").matches;
 const mobilePref = () => { try { return localStorage.getItem("tmMobile") || "auto"; } catch (e) { return "auto"; } };
 const setMobilePref = (v) => { try { localStorage.setItem("tmMobile", v); } catch (e) { /* private window */ } };
 const mobileView = () => phoneScreen() && mobilePref() !== "off";
+let boardCfg = null;   // admin board configuration (on/off, custom label, default template), fetched once
 async function dashboard(board) {
   if (board === "mobile" || (mobileView() && !board)) return dashMobile();
-  const boards = DASH_BOARDS.filter(([, , who]) => !who || isTech());
+  if (!boardCfg) { try { boardCfg = (await api("/api/dashboard/config")).boards || {}; } catch { boardCfg = {}; } }
+  const lab = (b, l) => (boardCfg[b] && boardCfg[b].label) || l;   // admin's custom tab name, else the built-in
+  const boards = DASH_BOARDS.filter(([b, , who]) => (!who || isTech()) && !(boardCfg[b] && boardCfg[b].enabled === false));
+  if (!boards.length) { $("main").innerHTML = `<div class="card"><p class="muted">No dashboards are enabled.</p></div>`; return; }
   let saved = null;
   try { saved = localStorage.getItem("tmBoard"); } catch (e) { /* private window */ }
-  board = boards.some(([b]) => b === board) ? board : boards.some(([b]) => b === saved) ? saved : "overview";
+  board = boards.some(([b]) => b === board) ? board : boards.some(([b]) => b === saved) ? saved : boards[0][0];
   try { localStorage.setItem("tmBoard", board); } catch (e) { /* private window */ }
-  const name = boards.find(([b]) => b === board)[1];
+  const name = lab(board, boards.find(([b]) => b === board)[1]);
   if (!$("dashBody") || $("main").dataset.board !== board) {
     $("main").dataset.board = board;
     $("main").innerHTML = `<div class="dash-head"><div><div class="eyebrow">${esc(/dashboard$/i.test(name) ? name : name + " dashboard")}</div><h1>${esc(new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }))}</h1>
         <p class="muted">${me.org ? esc(me.org) : "All clients"}</p></div>
-      <div class="dash-tabs" role="tablist" aria-label="Dashboards">${boards.map(([b, l]) => `<a role="tab" href="#dashboard/${b}" class="${b === board ? "on" : ""}" aria-selected="${b === board}">${esc(l)}</a>`).join("")}
+      <div class="dash-tabs" role="tablist" aria-label="Dashboards">${boards.map(([b, l]) => `<a role="tab" href="#dashboard/${b}" class="${b === board ? "on" : ""}" aria-selected="${b === board}">${esc(lab(b, l))}</a>`).join("")}
         ${phoneScreen() ? `<a href="#dashboard/mobile" id="toMobile">Phone view</a>` : ""}</div></div>
       <div id="dashBody"><p class="muted">Loading…</p></div>`;
   }
   history.replaceState(null, "", `#dashboard/${board}`);
   $("toMobile")?.addEventListener("click", () => setMobilePref("auto"));
   if (board === "mine") return dashMine();
+  const tplId = boardCfg[board] && boardCfg[board].template_id;   // an admin template overriding this standard board
+  if (tplId) return dashBoardTemplate(tplId);
   if (board === "overview") return dashOverview();
   const x = await api(`/api/dashboard/${board}`);
   if (!$("dashBody")) return;
@@ -504,18 +510,37 @@ function mineLayout() {
   return list;   // may be empty (all removed) - the board shows an add hint
 }
 let mineEdit = false, mineWork = null, mineCtx = null;
+const DASH_FETCH = {   // the data each widget needs, by widget.need (shared by My dashboard and template-backed boards)
+  dev: () => Promise.all([api("/api/devices"), api("/api/events")]).then(([devices, events]) => { const adopted = devices.filter((d) => d.state === "adopted"); return { devices, events, adopted, offline: adopted.filter((d) => !d.online) }; }),
+  net: () => api("/api/dashboard/network"), sec: () => api("/api/dashboard/security"), maint: () => api("/api/dashboard/maintenance"),
+};
 async function dashMine() {
   const layout = mineEdit ? mineWork : mineLayout();
   const needs = new Set(layout.map((it) => WIDGETS.find((w) => w.id === it.id)).filter(Boolean).map((w) => w.need));
   if (mineEdit) WIDGETS.filter(canUseWidget).forEach((w) => needs.add(w.need));   // editing: the palette can add any widget
   mineCtx = mineCtx || {};
   mineRender();   // show the layout at once with whatever's already loaded - entering edit mode is instant
-  const FETCH = {
-    dev: () => Promise.all([api("/api/devices"), api("/api/events")]).then(([devices, events]) => { const adopted = devices.filter((d) => d.state === "adopted"); return { devices, events, adopted, offline: adopted.filter((d) => !d.online) }; }),
-    net: () => api("/api/dashboard/network"), sec: () => api("/api/dashboard/security"), maint: () => api("/api/dashboard/maintenance"),
-  };
   await Promise.all([...needs].filter((k) => mineCtx[k] == null).map((k) =>   // only the boards we don't have yet, in the background
-    FETCH[k]().then((v) => { mineCtx[k] = v; if ($("dashBody")) mineRender(); }).catch(() => {})));
+    DASH_FETCH[k]().then((v) => { mineCtx[k] = v; if ($("dashBody")) mineRender(); }).catch(() => {})));
+}
+// A standard board overridden by an admin-assigned template: render the template's widgets read-only (no edit controls).
+async function dashBoardTemplate(tid) {
+  mineEdit = false; mineWork = null;
+  let t;
+  try { t = await api(`/api/dashboard/templates/${tid}`); } catch { $("dashBody").innerHTML = `<div class="card"><p class="muted">This dashboard's template isn't available.</p></div>`; return; }
+  const layout = t.widgets || [];
+  mineCtx = mineCtx || {};
+  const needs = new Set(layout.map((it) => WIDGETS.find((w) => w.id === it.id)).filter(Boolean).map((w) => w.need));
+  const paint = () => {
+    if (!$("dashBody")) return;
+    $("dashBody").innerHTML = layout.length ? `<div class="w-grid">${layout.map((it) => mineCell(it)).join("")}</div>` : `<div class="card"><p class="muted">This dashboard has no widgets.</p></div>`;
+    const grid = $("dashBody").querySelector(".w-grid");
+    if (grid) layout.forEach((it) => { const el = grid.querySelector(`.w-item[data-id="${it.id}"]`); if (el) { el.style.gridColumn = `${it.x + 1} / span ${it.w}`; el.style.gridRow = `${it.y + 1} / span ${it.h}`; } });
+    bindRows(); bindTiles(); setBars($("main"));
+  };
+  paint();
+  await Promise.all([...needs].filter((k) => mineCtx[k] == null).map((k) =>
+    DASH_FETCH[k]().then((v) => { mineCtx[k] = v; paint(); }).catch(() => {})));
 }
 function mineRender() {
   if (!$("dashBody")) return;
@@ -603,11 +628,20 @@ function mineOpenPalette() {
   $("dlg").querySelectorAll("[data-add]").forEach((b) => b.addEventListener("click", () => { const w = WIDGETS.find((x) => x.id === b.dataset.add); if (w) { const y = mineWork.reduce((m, it) => Math.max(m, it.y + it.h), 0); mineWork.push({ id: w.id, x: 0, y, w: Math.min(12, w.w || 6), h: 3 }); } $("dlg").close(); mineRender(); }));
 }
 async function mineTemplatesDialog() {
-  let x;
-  try { x = await api("/api/dashboard/templates"); } catch (e) { alert(e.message); return; }
-  const tpls = x.templates || [];
+  let x, cfg;
+  try { [x, cfg] = await Promise.all([api("/api/dashboard/templates"), api("/api/dashboard/config")]); } catch (e) { alert(e.message); return; }
+  const tpls = x.templates || [], admin = !!cfg.can_admin, pub = tpls.filter((t) => t.published);
   const reload = () => { $("dlg").close(); mineTemplatesDialog(); };
   const err = (e) => { const m = $("tplMsg"); if (m) { m.textContent = e.message; m.className = "status err"; } };
+  const BORDER = ["mine", "overview", "network", "security", "maintenance"];
+  const boardsHtml = !admin ? "" : `<h3>Standard boards <span class="small muted">(admin)</span></h3>
+    <p class="small muted">Turn a board on or off for everyone, rename its tab, or set a <b>published</b> template as a board's default (overrides the built-in board; My dashboard stays per-user).</p>
+    <div class="board-cfg">${BORDER.map((k) => { const bc = cfg.boards[k]; return `<div class="board-row" data-board="${k}">
+        <label class="chk"><input type="checkbox" data-ben ${bc.enabled ? "checked" : ""}> on</label>
+        <input class="board-label" data-blabel maxlength="40" value="${esc(bc.custom_label || "")}" placeholder="${esc(bc.name)}">
+        ${k === "mine" ? `<span class="small muted" title="My dashboard is each user's own layout">per-user</span>`
+          : `<select data-btpl><option value="">Built-in</option>${pub.map((t) => `<option value="${t.id}"${bc.template_id === t.id ? " selected" : ""}>${esc(t.name)}</option>`).join("")}</select>`}
+        <button class="btn small" type="button" data-bsave="${k}">Save</button></div>`; }).join("")}</div>`;
   dialog(`<h2>Dashboard templates</h2>
     <p class="small muted">Save your current layout as a template, or load one into My dashboard (you review it before saving).</p>
     <label class="field">Save current dashboard as a template
@@ -621,7 +655,14 @@ async function mineTemplatesDialog() {
         ${(t.mine || x.can_publish) ? `<button class="btn small ghost" type="button" data-tpldel="${t.id}">Delete</button>` : ""}</div>`).join("")}</div>`
       : `<p class="muted">No templates yet. Save your current dashboard above to create the first one.</p>`}
     ${x.can_publish ? `<p class="small muted">Published templates are available to every user — ${x.published}/${x.max} published.</p>` : ""}
+    ${boardsHtml}
     <div class="actions"><button class="btn" type="button" data-close>Close</button><span class="status" id="tplMsg"></span></div>`);
+  document.querySelectorAll("[data-bsave]").forEach((b) => b.addEventListener("click", async () => {
+    const row = b.closest(".board-row"), key = b.dataset.bsave;
+    const body = { board: key, enabled: row.querySelector("[data-ben]").checked, label: row.querySelector("[data-blabel]").value };
+    const sel = row.querySelector("[data-btpl]"); if (sel) body.template_id = Number(sel.value) || 0;
+    try { await post("/api/dashboard/config", body); boardCfg = null; b.textContent = "Saved"; setTimeout(() => { b.textContent = "Save"; }, 1200); } catch (e) { err(e); }
+  }));
   $("tplSave").addEventListener("click", async () => {
     const layout = mineEdit ? mineWork : mineLayout();
     if (!layout.length) { err({ message: "Add some widgets first." }); return; }

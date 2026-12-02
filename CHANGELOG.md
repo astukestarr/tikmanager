@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.31 - 2026-12-02
+
+- **Dashboard templates, part 2: admin board controls.** From the **Templates** dialog an administrator can now
+  configure the standard boards for everyone: **turn a board on/off** (hides its tab), **rename** a tab, and set a
+  **published template as the default** for **Overview / Network / Security / Maintenance** — the template's widgets
+  replace that board's built-in content, with the built-in board as the fallback when no template is set. My dashboard
+  stays per-user. (Applies to staff and client-portal users.)
+
 ## 4.20.0-beta.30 - 2026-12-02
 
 - **Dashboard templates (new).** A **Templates** button on My dashboard lets anyone **save their current layout as a

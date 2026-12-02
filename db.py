@@ -442,6 +442,13 @@ CREATE TABLE IF NOT EXISTS dash_templates (           -- a saved dashboard layou
   published INTEGER NOT NULL DEFAULT 0,               -- 1 = live for everyone (admins publish up to a cap)
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL
 );
+CREATE TABLE IF NOT EXISTS dash_boards (              -- admin configuration of the standard dashboard boards (install-wide)
+  board TEXT PRIMARY KEY,                             -- mine | overview | network | security | maintenance
+  enabled INTEGER NOT NULL DEFAULT 1,                -- show this board's tab to users
+  label TEXT,                                         -- a custom name for the tab (NULL = the built-in name)
+  template_id INTEGER REFERENCES dash_templates(id) ON DELETE SET NULL,   -- a template that overrides the built-in board (overview/network/security/maintenance)
+  updated_by TEXT, updated_at REAL
+);
 -- IPAM (IP Address Management): a separated workspace at /ipam. Subnets/addresses are discovered live from the
 -- managed routers and overlaid on manual records. A subnet can belong to a client (org_id) and/or a free-form section.
 CREATE TABLE IF NOT EXISTS ipam_sections (            -- free-form folders for shared / infrastructure space (nested)

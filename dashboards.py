@@ -275,3 +275,34 @@ def tpl_set_published(db, tid, on, is_admin):
     if on and not r["published"] and tpl_published_count(db) >= MAX_PUBLISHED:
         raise ValueError(f"You can publish at most {MAX_PUBLISHED} templates. Unpublish one first.")
     db.run("UPDATE dash_templates SET published=?, updated_at=? WHERE id=?", (1 if on else 0, time.time(), int(tid)))
+
+
+# --- Standard-board configuration (admins) ----------------------------------------------------------------------------
+# Per install: each board can be turned off, renamed, and (for the four built-in boards) given a template that overrides
+# the built-in content. Delivered to every user so the dashboard tabs reflect it.
+def boards_config(db):
+    cfg = {b: {"board": b, "enabled": True, "label": BOARD_NAMES[b], "name": BOARD_NAMES[b], "custom_label": None, "template_id": None} for b in BOARDS}
+    for r in db.q("SELECT * FROM dash_boards"):
+        if r["board"] in cfg:
+            cfg[r["board"]].update({"enabled": bool(r["enabled"]), "custom_label": r["label"],
+                                    "label": r["label"] or BOARD_NAMES[r["board"]],
+                                    "template_id": r["template_id"] if r["board"] != "mine" else None})
+    return cfg
+
+
+def set_board(db, board, enabled=None, label=None, template_id=None, user=""):
+    if board not in BOARDS:
+        raise ValueError("Unknown dashboard board.")
+    cur = db.one("SELECT * FROM dash_boards WHERE board=?", (board,)) or {"enabled": 1, "label": None, "template_id": None}
+    en = int(bool(cur["enabled"] if enabled is None else enabled))
+    lab = cur["label"] if label is None else (" ".join(str(label).split())[:40] or None)
+    tid = cur["template_id"] if template_id is None else (int(template_id) or None)
+    if tid is not None:
+        if board == "mine":
+            tid = None   # "My dashboard" is per-user; a template default doesn't apply
+        elif not db.one("SELECT id FROM dash_templates WHERE id=?", (tid,)):
+            raise ValueError("That template no longer exists.")
+    db.run("""INSERT INTO dash_boards (board, enabled, label, template_id, updated_by, updated_at) VALUES (?,?,?,?,?,?)
+              ON CONFLICT(board) DO UPDATE SET enabled=excluded.enabled, label=excluded.label, template_id=excluded.template_id,
+              updated_by=excluded.updated_by, updated_at=excluded.updated_at""", (board, en, lab, tid, user, time.time()))
+    return boards_config(db)[board]
