@@ -32,8 +32,9 @@ OV_PUB=$(wg pubkey < /etc/tikmanager-gateway/overlay.key)
 printf '{"server":"%s","key":"%s"}\n' "$SERVER" "$KEY" > /etc/tikmanager-gateway/config.json
 chmod 600 /etc/tikmanager-gateway/config.json
 
-# the gateway routes its overlay into the LAN, so it must forward
-grep -q '^net.ipv4.ip_forward=1' /etc/sysctl.conf || echo 'net.ipv4.ip_forward=1' >> /etc/sysctl.conf
+# the gateway routes its overlay into the LAN, so it must forward - drop a sysctl.d file (works on minimal systems that
+# have no /etc/sysctl.conf) and apply it now
+echo 'net.ipv4.ip_forward=1' > /etc/sysctl.d/99-tikmanager-gateway.conf
 sysctl -w net.ipv4.ip_forward=1 >/dev/null || true
 
 curl -fsSL "$SERVER/gateway/agent.py" -o /usr/local/bin/tikmanager-gateway-agent.py

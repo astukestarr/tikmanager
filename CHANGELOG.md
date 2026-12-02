@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.34 - 2026-12-02
+
+- **Ubuntu Gateway installer: clean IP-forwarding setup on minimal Ubuntu.** The installer wrote the `ip_forward`
+  sysctl into `/etc/sysctl.conf`, which a minimized Ubuntu (e.g. 26.04 server) doesn't have, printing a
+  `grep: /etc/sysctl.conf: No such file or directory` error (it still applied). It now drops
+  `/etc/sysctl.d/99-tikmanager-gateway.conf`, which works everywhere. First **real-hardware** gateway install confirmed
+  working on Ubuntu 26.04.
+
 ## 4.20.0-beta.33 - 2026-12-02
 
 - **My dashboard: widgets can be a single row tall.** The height control's smallest step was 2 rows, so a one-row
