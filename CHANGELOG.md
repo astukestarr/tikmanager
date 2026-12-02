@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.39 - 2026-12-02
+
+- **Fix: a page would keep flipping back to a router you'd left.** If you opened a router and navigated away before it
+  finished loading, the old page load would resolve a moment later and arm a 30-second auto-refresh for *that* router —
+  which then re-rendered it over whatever page you were on, every 30 seconds, on any page. Navigation now carries a
+  generation token, so a page load that finishes after you've moved on no longer arms its auto-refresh. (Overlapping
+  router loads could leak several such timers; this stops them at the source.)
+
 ## 4.20.0-beta.38 - 2026-12-02
 
 - **Security → Vulnerabilities: the cards fold.** Each section — RouterOS vulnerabilities, Certificates, Firewall

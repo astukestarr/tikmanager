@@ -9303,7 +9303,9 @@ async function refreshNavCounts() {
   renderNav();
 }
 const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, gwmaster: gatewayMasterPage, gwtunnel: gwTunnelWizard, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
+let navSeq = 0;   // bumped on every go(); a page load that finishes after a newer go() is stale and must not arm its auto-refresh
 async function go(v, arg) {
+  const seq = ++navSeq;
   view = v;
   rView.hold = false;
   clearInterval(timer);
@@ -9311,6 +9313,10 @@ async function go(v, arg) {
   navActive();
   try {
     await (v === "router" ? router(arg) : VIEWS[v](arg));
+    // a newer navigation started while this page was still loading: don't arm a stale auto-refresh. Otherwise a slow
+    // router load that resolves after you've moved on would set a 30 s timer that keeps re-rendering that router over
+    // whatever page you're now on - and since `timer` only holds the last one, overlapping loads leak uncancellable ones.
+    if (seq !== navSeq) return;
     // auto-refresh, skipped while someone is typing in a field on the page
     // the dashboard refreshes the board on screen (not the last one picked - another tab may have changed that) and keeps
     // the scroll position
@@ -9327,7 +9333,7 @@ async function go(v, arg) {
     if (v === "tunnels") timer = setInterval(() => { if (document.hidden || document.activeElement?.closest?.("#main input, #main select")) return; const y = window.scrollY; tunnelsView().then(() => window.scrollTo({ top: y })).catch(() => {}); }, 5000);
     if (v === "vpns") timer = setInterval(() => { if (vpnHold || document.hidden || document.activeElement?.closest?.("#main input, #main select, #main textarea")) return;
       (vpnTab === "found" ? vpnFound() : vpnsView()).catch(() => {}); }, 30000);
-  } catch (e) { $("main").innerHTML = `<p class="status err">${esc(e.message)}</p>`; }
+  } catch (e) { if (seq === navSeq) $("main").innerHTML = `<p class="status err">${esc(e.message)}</p>`; }
 }
 
 // keep --stick-top = the sticky top bar's height (it grows when the update banner shows), for panels that stick below it
