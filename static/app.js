@@ -8798,8 +8798,49 @@ function gwClientConfig(g, cid, token) {
     <div class="actions"><a class="btn primary" href="${url}" download>Download .conf</a><button class="btn" type="button" id="gwcDone">Done</button></div>`);
   $("gwcDone").addEventListener("click", () => { $("dlg").close(); gwView.tab = "clients"; gatewayPage(g.id); });
 }
+function gwDiagram(v) {
+  const o = v.overlay || "10.10.10.0/24", hub = v.hub || "10.10.10.1", lan = v.lan || "192.168.1.15",
+    fw = v.fw || "192.168.1.1", ep = v.endpoint || "gateway.example.com:51821", port = v.port || "51821",
+    base = (o.split("/")[0] || "10.10.10.0").replace(/\.\d+$/, "");
+  const box = (x, y, w, h, cls, lines) => `<rect class="box ${cls || ""}" x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>` +
+    lines.map((ln, i) => `<text class="${ln.c || "ttl"}" x="${x + w / 2}" y="${y + 21 + i * 16}" text-anchor="middle">${esc(ln.t)}</text>`).join("");
+  return `<svg class="gwd" viewBox="0 0 520 476" role="img" aria-label="Ubuntu Gateway topology">
+    <defs>
+      <marker id="gwar" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path class="arw" d="M0 0l6 3-6 3z"/></marker>
+      <marker id="gwarn" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path class="ar" d="M0 0l6 3-6 3z"/></marker>
+    </defs>
+    ${box(24, 16, 214, 56, "", [{ t: "Remote router" }, { t: base + ".20  ·  over WireGuard", c: "mono" }])}
+    ${box(282, 16, 214, 56, "", [{ t: "Windows / laptop client" }, { t: base + ".30  ·  WireGuard app", c: "mono" }])}
+    <text class="sub" x="260" y="92" text-anchor="middle">WireGuard overlay ${esc(o)}</text>
+    <path class="ln wg" d="M131 72 V112 H260 V146" marker-end="url(#gwar)"/>
+    <path class="ln wg" d="M389 72 V112 H260"/>
+    ${box(150, 146, 220, 80, "soft", [{ t: "Ubuntu Gateway" }, { t: "overlay hub " + hub, c: "mono" }, { t: "LAN " + lan + "  ·  UDP " + port, c: "mono" }])}
+    <text class="capw" x="260" y="250" text-anchor="middle">dials in to ${esc(ep)}</text>
+    <path class="ln" d="M260 226 V300" marker-end="url(#gwarn)"/>
+    <text class="cap" x="272" y="284">↕ dedicated VLAN (recommended)</text>
+    ${box(96, 300, 328, 64, "acc", [{ t: "Client firewall / router — " + fw }, { t: "static route  " + o + "  →  " + lan, c: "mono" }])}
+    <path class="ln" d="M260 364 V412" marker-end="url(#gwarn)"/>
+    ${box(170, 412, 180, 48, "", [{ t: "Client LAN" }, { t: "sees the remote-user traffic", c: "sub" }])}
+  </svg>`;
+}
 function gwSetupCard(g) {
-  return `<div class="card"><h2>Setup guide</h2><p class="muted">The visual setup guide (diagrams + firewall-route and VLAN examples for this gateway) is coming in the next update.</p></div>`;
+  const o = g.overlay_net || "10.10.10.0/24", lan = g.lan_ip || "192.168.1.15", ep = g.endpoint || "(set a public endpoint)";
+  const v = { overlay: o, hub: (o && o.split("/")[0]) ? o.split("/")[0].replace(/\.0$/, ".1") : "", lan, endpoint: ep, port: g.wg_port || 51821 };
+  const ros = `/ip route add dst-address=${o} gateway=${lan} comment="route to the Ubuntu Gateway overlay"`;
+  const linux = `# on the client firewall (Linux): route the overlay to the gateway's LAN IP\nip route add ${o} via ${lan}`;
+  return `<div class="card gw-setup"><h2>Setup guide</h2>
+    <p class="muted">How this gateway fits in, with its own addresses filled in. Build the tunnels on the <b>Tunnels</b> tab and client configs on <b>Clients</b>; the one piece that lives on the client's own firewall is the static route below.</p>
+    ${gwDiagram(v)}
+    <h3>1 · Route the overlay on the client's firewall</h3>
+    <p class="small muted">The firewall doesn't run WireGuard — it only needs to know that the overlay subnet <span class="mono">${esc(o)}</span> is reached via the gateway's LAN address <span class="mono">${esc(lan)}</span>. Add that one static route:</p>
+    <div class="snip-row"><pre class="snip">${esc(ros)}</pre><button class="btn small" type="button" data-copy="${esc(ros)}">Copy</button></div>
+    <p class="small muted">On a non-MikroTik firewall it's the same idea — destination <span class="mono">${esc(o)}</span>, gateway <span class="mono">${esc(lan)}</span>:</p>
+    <div class="snip-row"><pre class="snip">${esc(linux)}</pre><button class="btn small" type="button" data-copy="${esc(linux)}">Copy</button></div>
+    <h3>2 · (Recommended) a VLAN between the gateway and the firewall</h3>
+    <p class="small muted">For security, put the Ubuntu gateway on its own VLAN to the firewall. Remote-user traffic then comes <b>in through the gateway</b>, crosses the VLAN to the firewall, and only then reaches the LAN — so the firewall sees and can filter all of it, instead of it arriving already inside the LAN. Give the gateway a NIC (or tagged sub-interface) on that VLAN at <span class="mono">${esc(lan)}</span>, put the firewall's VLAN interface in the same subnet, and point the route above at it.</p>
+    <h3>3 · Open the gateway's port</h3>
+    <p class="small muted">Remote routers and clients reach this gateway at <span class="mono">${esc(ep)}</span>. Forward <b>UDP ${esc(String(g.wg_port || 51821))}</b> from the public side to the gateway if it sits behind NAT.</p>
+  </div>`;
 }
 function gwSettingsCard(g) {
   return `<div class="card"><h2>Settings</h2>
@@ -8822,6 +8863,9 @@ function gwBind(g) {
   document.querySelectorAll("[data-gwtapply]").forEach((b) => b.addEventListener("click", tunnelAct(b.dataset.gwtapply, "apply")));
   document.querySelectorAll("[data-gwtremove]").forEach((b) => b.addEventListener("click", tunnelAct(b.dataset.gwtremove, "remove", "Remove this tunnel from the router? The router's WireGuard interface for it is deleted.")));
   document.querySelectorAll("[data-gwtdel]").forEach((b) => b.addEventListener("click", tunnelAct(b.dataset.gwtdel, "delete", "Delete this tunnel? It's removed from the router and the gateway.")));
+  document.querySelectorAll(".gw-setup [data-copy]").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); const o = b.textContent; b.textContent = "Copied"; setTimeout(() => { b.textContent = o; }, 1200); } catch { /* clipboard blocked */ }
+  }));
   if (gwView.tab === "tunnels" && (g.tunnels || []).some((x) => x.status === "applying" || x.busy)) {
     clearTimeout(gwView._poll); gwView._poll = setTimeout(() => { if (location.hash === `#gateway/${g.id}` && gwView.tab === "tunnels") gatewayPage(g.id); }, 3000);
   }

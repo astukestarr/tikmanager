@@ -1116,3 +1116,24 @@ button, input, select, textarea, .btn { font-family: inherit; }
 .card h2 { font-weight: 800; }
 .dash-tabs a, .dash-tabs .tab { font-weight: 700; }
 .eyebrow { font-weight: 700; }
+
+/* Ubuntu Gateway diagrams (help.js manual + the per-gateway Setup guide). Inline SVG, themed via tokens, CSP-safe. */
+.gwd { width: 100%; height: auto; max-width: 760px; }
+.gwd text { font-family: inherit; }
+.gwd .box { fill: var(--panel); stroke: var(--border); stroke-width: 1.5; }
+.gwd .box.acc { stroke: var(--accent); }
+.gwd .box.soft { fill: var(--accent-soft); stroke: var(--accent); }
+.gwd .ttl { fill: var(--text); font-size: 13px; font-weight: 700; }
+.gwd .sub { fill: var(--muted); font-size: 11px; }
+.gwd .mono { fill: var(--text); font-size: 11px; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+.gwd .ln { stroke: var(--border); stroke-width: 2; fill: none; }
+.gwd .ln.wg { stroke: var(--accent); stroke-dasharray: 6 4; }
+.gwd .cap { fill: var(--muted); font-size: 10.5px; }
+.gwd .capw { fill: var(--accent); font-size: 10.5px; font-weight: 700; }
+.gwd .ar { fill: var(--muted); }
+.gwd .arw { fill: var(--accent); }
+.gw-setup pre.snip { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow-x: auto; font-size: 12px; }
+.gw-setup .snip-row { display: flex; align-items: center; gap: 8px; }
+.gw-setup .snip-row pre { flex: 1; min-width: 0; margin: 0; }
+.gwd-fig { margin: 14px 0; }
+.gwd-fig figcaption { color: var(--muted); font-size: 12px; margin-top: 6px; }

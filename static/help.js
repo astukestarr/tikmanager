@@ -37,15 +37,42 @@ function blocksHtml(blocks) {
   }
   return out + (ul ? "</ul>" : "");
 }
-// Manual body: array of strings (paragraph) | {h} (subhead) | {ul:[...]}
+// Manual body: array of strings (paragraph) | {h} (subhead) | {ul:[...]} | {svg} (an inline diagram, authored here)
 function bodyHtml(body) {
   return body.map((b) => {
     if (typeof b === "string") return `<p>${mdInline(b)}</p>`;
     if (b.h) return `<h3>${esc(b.h)}</h3>`;
     if (b.ul) return `<ul>${b.ul.map((li) => `<li>${mdInline(li)}</li>`).join("")}</ul>`;
+    if (b.svg) return `<figure class="gwd-fig">${b.svg}${b.cap ? `<figcaption>${mdInline(b.cap)}</figcaption>` : ""}</figure>`;
     return "";
   }).join("");
 }
+
+// A generic Ubuntu Gateway topology diagram for the manual (placeholder addresses). Inline SVG, themed via tokens in
+// styles.css (.gwd ...), CSP-safe. The per-gateway Setup guide (app.js) draws the same shape with real addresses.
+const GW_MANUAL_SVG = (() => {
+  const o = "10.10.10.0/24", hub = "10.10.10.1", lan = "192.168.1.15", fw = "192.168.1.1", ep = "gateway.example.com:51821", base = "10.10.10";
+  const box = (x, y, w, h, cls, lines) => `<rect class="box ${cls || ""}" x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>` +
+    lines.map((ln, i) => `<text class="${ln.c || "ttl"}" x="${x + w / 2}" y="${y + 21 + i * 16}" text-anchor="middle">${esc(ln.t)}</text>`).join("");
+  return `<svg class="gwd" viewBox="0 0 520 476" role="img" aria-label="Ubuntu Gateway topology">
+    <defs>
+      <marker id="gwar" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path class="arw" d="M0 0l6 3-6 3z"/></marker>
+      <marker id="gwarn" markerWidth="9" markerHeight="9" refX="6" refY="3" orient="auto"><path class="ar" d="M0 0l6 3-6 3z"/></marker>
+    </defs>
+    ${box(24, 16, 214, 56, "", [{ t: "Remote router" }, { t: base + ".20  ·  over WireGuard", c: "mono" }])}
+    ${box(282, 16, 214, 56, "", [{ t: "Windows / laptop client" }, { t: base + ".30  ·  WireGuard app", c: "mono" }])}
+    <text class="sub" x="260" y="92" text-anchor="middle">WireGuard overlay ${esc(o)}</text>
+    <path class="ln wg" d="M131 72 V112 H260 V146" marker-end="url(#gwar)"/>
+    <path class="ln wg" d="M389 72 V112 H260"/>
+    ${box(150, 146, 220, 80, "soft", [{ t: "Ubuntu Gateway" }, { t: "overlay hub " + hub, c: "mono" }, { t: "LAN " + lan, c: "mono" }])}
+    <text class="capw" x="260" y="250" text-anchor="middle">dials in to ${esc(ep)}</text>
+    <path class="ln" d="M260 226 V300" marker-end="url(#gwarn)"/>
+    <text class="cap" x="272" y="284">↕ dedicated VLAN (recommended)</text>
+    ${box(96, 300, 328, 64, "acc", [{ t: "Client firewall / router — " + fw }, { t: "static route  " + o + "  →  " + lan, c: "mono" }])}
+    <path class="ln" d="M260 364 V412" marker-end="url(#gwarn)"/>
+    ${box(170, 412, 180, 48, "", [{ t: "Client LAN" }, { t: "sees the remote-user traffic", c: "sub" }])}
+  </svg>`;
+})();
 
 // =====================================================================================================
 //  THE MANUAL  — grouped to match the left sidebar in the app. Generic by design (no client names).
@@ -108,6 +135,9 @@ const MANUAL = [
       "An **Ubuntu Gateway** is a small Linux box you put at a client's site so TikManager can build the **good** WireGuard tunnels from there — to remote routers, and to Windows / laptop clients — **instead of attaching IPsec to the client's existing firewall**. It's useful when you don't control (or don't want to touch) the main-office firewall: the gateway terminates the tunnels, and the firewall simply routes one subnet to it.",
       { h: "How it fits together" },
       "There are two WireGuard overlays. The gateway dials **out** to TikManager and becomes a managed peer on the **management** overlay (a `/32`, like an adopted router) — that's how TikManager reaches and configures it. The gateway is also the **hub** of its **own overlay subnet** (for example `10.10.10.0/24`), which the remote routers and Windows clients join. The client's firewall just needs a **static route** for that overlay subnet pointing at the gateway's LAN address. For security, it's recommended to put a **VLAN between the gateway and the firewall**, so remote-user traffic comes in through the gateway, crosses the VLAN to the firewall, and then out to the LAN — which means the firewall still sees (and can filter) all of it.",
+      { svg: GW_MANUAL_SVG, cap: "The remote router and Windows clients join the gateway's WireGuard overlay (`10.10.10.0/24` here). The client's firewall routes that subnet to the gateway's LAN address, ideally over a dedicated VLAN. Each gateway's own **Setup guide** tab shows this with its real addresses." },
+      { h: "The one thing on the client's firewall: a static route" },
+      "The firewall doesn't run WireGuard — it only needs a **static route** telling it the overlay subnet is reached via the gateway's LAN address. On a MikroTik: `/ip route add dst-address=10.10.10.0/24 gateway=192.168.1.15`. On a Linux firewall: `ip route add 10.10.10.0/24 via 192.168.1.15`. On any other firewall it's the same idea — destination `10.10.10.0/24`, next hop `192.168.1.15`. Forward the gateway's WireGuard UDP port to it if it's behind NAT.",
       { h: "Setting one up" },
       "Open **Devices > Ubuntu Gateways** and click **Build a gateway**, pick the client, and TikManager shows a one-line installer to run on the Ubuntu box (`curl … | sudo bash -s -- --server … --key …`). The installer adds WireGuard and a small agent, **generates the gateway's keys on the box itself** (the private keys never leave it — TikManager only ever stores the public keys), and registers. The gateway then shows as **Waiting for approval**; click **Approve** and TikManager gives it a management address and carves it an overlay subnet.",
       { h: "The gateway's page" },
@@ -115,7 +145,9 @@ const MANUAL = [
       { h: "Tunnels to remote routers" },
       "On the gateway's **Tunnels** tab, **Build a tunnel** connects an adopted RouterOS-7 router through this gateway. Pick the router and, optionally, the LAN subnets behind it; TikManager gives the router a `/32` on the gateway's overlay, then configures the **router end live over its API** — it creates a WireGuard interface, peers it to the gateway (dialing the gateway's public endpoint), and adds the routes and firewall rules — while the **gateway end** is handed to the gateway's agent on its next check-in. Everything it writes on the router carries a `TikManager GW #<id>` label, so **Remove** (clear it from the router) and **Delete** take out exactly what the tunnel added and nothing made by hand. The router is backed up first.",
       { h: "Windows / laptop clients" },
-      "The **Clients** tab hands individual people a WireGuard VPN straight into the gateway — a laptop or PC runs the standard WireGuard app. **Add client** generates a key pair **here** (TikManager keeps only the public key), builds the config, and lets you download it **once**; install it in WireGuard with *Add Tunnel → Import from file*. By default the client reaches the gateway's overlay (you can add more subnets, or tick **full tunnel** to send all its traffic through the gateway). The gateway's agent adds the peer on its next check-in, and **Remove** drops it. The diagrammed setup guide is coming in the next update.",
+      "The **Clients** tab hands individual people a WireGuard VPN straight into the gateway — a laptop or PC runs the standard WireGuard app. **Add client** generates a key pair **here** (TikManager keeps only the public key), builds the config, and lets you download it **once**; install it in WireGuard with *Add Tunnel → Import from file*. By default the client reaches the gateway's overlay (you can add more subnets, or tick **full tunnel** to send all its traffic through the gateway). The gateway's agent adds the peer on its next check-in, and **Remove** drops it.",
+      { h: "The per-gateway Setup guide" },
+      "Each gateway's **Setup guide** tab draws the diagram above with *that* gateway's real overlay subnet, endpoint and LAN address, and gives you the exact static-route command (MikroTik and Linux) to copy onto the client's firewall, plus the VLAN recommendation and which UDP port to forward.",
     ] },
     { id: "unifi", title: "UniFi / UISP", body: [
       "If you connect a UniFi or UISP controller (Admin > Integrations), its sites, gateways, switches and access points show up here alongside your MikroTiks, and their networks flow into IPAM. TikManager reads this gear; it doesn't reconfigure it.",

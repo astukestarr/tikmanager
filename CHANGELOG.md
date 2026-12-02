@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.22 - 2026-12-02
+
+- **Ubuntu Gateways: diagrams + per-gateway Setup guide.** The Help Center manual now shows a **topology diagram** of
+  how an Ubuntu Gateway fits in (the overlay, the gateway, the client firewall's static route, the recommended VLAN),
+  and each gateway's **Setup guide** tab draws that same diagram with *that* gateway's real overlay subnet, endpoint and
+  LAN address — plus copy-paste **static-route** commands (MikroTik and Linux), the VLAN recommendation and which UDP
+  port to forward. The Help Center's manual renderer gained inline-SVG support for diagrams (CSP-safe, themed for light
+  and dark). This completes the Ubuntu Gateway feature.
+
 ## 4.20.0-beta.21 - 2026-12-02
 
 - **Ubuntu Gateways: Windows / laptop clients.** A gateway's **Clients** tab can now hand individual people a WireGuard
