@@ -69,6 +69,7 @@ all_tags() {   # every tag, all pages - GitHub returns at most 100 per page (the
   local page=1 all="[]" batch n
   while (( page <= 10 )); do
     batch=$(curl -fsSL -H "User-Agent: TikManager-updater" "https://api.github.com/repos/$REPO/tags?per_page=100&page=$page") || break
+    [[ "$batch" == \[* ]] || break   # empty / non-array (rate-limited or an error object): stop paging with what we have, don't crash on json.loads
     all=$(A="$all" B="$batch" python3 -c 'import json,os; print(json.dumps(json.loads(os.environ["A"]) + json.loads(os.environ["B"])))')
     n=$(B="$batch" python3 -c 'import json,os; print(len(json.loads(os.environ["B"])))')
     (( n < 100 )) && break
@@ -98,7 +99,7 @@ if [[ "$FROM_WEB" == 1 && "$VER" == *-beta.* ]]; then
 import json
 b = [x["name"].lstrip("v") for x in json.load(sys.stdin) if k(x["name"]) and "-beta." in x["name"]]
 print(max(b, key=k) if b else "")')
-  [[ "$VER" == "$NEWEST" ]] || { status failed "$VER isn't the newest beta ($NEWEST) - not installed. Click Check for updates, then Upgrade now"; exit 1; }
+  [[ -z "$NEWEST" || "$VER" == "$NEWEST" ]] || { status failed "$VER isn't the newest beta ($NEWEST) - not installed. Click Check for updates, then Upgrade now"; exit 1; }
 fi
 # never downgrade from the web request (an older release may have known problems); by hand, only with TM_ALLOW_DOWNGRADE=1
 if [[ "$FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]] \

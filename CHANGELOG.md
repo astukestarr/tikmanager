@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0-beta.15 - 2026-12-02
+
+- **Fix: the one-click Upgrade button could fail when GitHub's API was briefly rate-limited.** The updater's
+  "is this the newest beta?" check parsed the GitHub tags response without guarding against an empty / non-array reply,
+  so a rate-limited or hiccuping API crashed the whole upgrade (a `JSONDecodeError`), leaving the install on its old
+  version with no visible reason. `self-update.sh` now stops paging gracefully on a bad response and treats the
+  redundant newest-beta check as advisory when GitHub can't be read (the web app has already validated the version).
+  Upgrading by hand was never affected.
+- **Dashboard KPI tiles:** shorter, with the label beside the number instead of under it, and the stray connector
+  bracket removed.
+
 ## 4.20.0-beta.14 - 2026-12-02
 
 - **Cloud & DNS card.** The router page **Overview** now shows a **Cloud & DNS** card: the router's MikroTik Cloud

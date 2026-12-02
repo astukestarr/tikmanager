@@ -1105,3 +1105,11 @@ button, input, select, textarea, .btn { font-family: inherit; }
 .sig i { width: 3px; background: var(--border, #ccd); border-radius: 1px; }
 .sig i:nth-child(1) { height: 5px; } .sig i:nth-child(2) { height: 8px; } .sig i:nth-child(3) { height: 11px; } .sig i:nth-child(4) { height: 14px; }
 .sig i.on { background: var(--good, #1a9c5a); }
+
+/* KPI tiles: compact, label beside the number, and no stray connector bracket (2026-12-02) */
+.tile { padding: 10px 14px; }
+.tile .tcol { flex-direction: row; align-items: baseline; column-gap: 7px; row-gap: 0; flex-wrap: wrap; }
+.tile .tcol .v { margin: 0; }
+.tile .tcol .l { font-weight: 700; }
+.tile .tcol .small, .tile .tcol .muted { flex-basis: 100%; margin-top: 1px; }
+.tile .tcol::before, .tile .tcol::after { display: none; }
