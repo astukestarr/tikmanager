@@ -3,6 +3,28 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0 - 2026-12-03
+
+Stable release of the 4.21.0 line. Highlights:
+
+- **Install TikManager as an app (PWA).** Install it as a clean, windowed app from the appearance menu (or the browser's
+  install icon); the installed app opens straight to your dashboards. Upgrades now reload every open page — the installed
+  app included — onto the new version by themselves, and a reminder dot on the appearance button offers the install when
+  it's available. On Windows, a link to the companion **PWA View** tool can merge installed apps into one tabbed window.
+- **Mods: look-and-feel packs.** Pick a **Mod** from the appearance menu to restyle the whole app. Mods are declarative
+  (colour tokens + CSS + an optional sanitised `layout.html` frame, never any code) and are applied per person. A **Full
+  layout** mod rebuilds the entire frame — the appearance menu labels each mod *Full layout* or *Colour only*. Built-ins
+  include **Classic**, **LCARS**, **NERV**, **Paper Ledger**, **Star Wars**, **Lord of the Rings**, **Harry Potter** and
+  **Starfleet**.
+- **Community mod library.** Administrators can import mods from a GitHub repository (appearance → *Browse the mod
+  library*); imported CSS is sanitised and served same-origin, and mods carry no code, so importing one is safe.
+- **Microsoft-style account bubble** in the top bar — your Microsoft profile photo (or your initials) with a flyout for
+  your name, email, role and sign-out.
+- Numerous fixes, including upgrades that apply without a manual refresh and the installed app no longer getting stuck on
+  "updating".
+
+Per-beta detail for 4.21.0-beta.1 … .15 follows.
+
 ## 4.21.0-beta.15 - 2026-12-03
 
 - **A reminder to install the app.** When TikManager can be installed as an app and isn't yet, a small dot appears on
