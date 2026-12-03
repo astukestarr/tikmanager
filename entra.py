@@ -54,7 +54,7 @@ class Entra:
             self._pending = {k: v for k, v in self._pending.items() if now - v["created"] < PENDING_SECONDS}
             self._pending[state] = {"nonce": nonce, "verifier": verifier, "return_to": return_to, "created": now}
         q = {"client_id": self.s.entra_client_id, "response_type": "code", "redirect_uri": self.redirect_uri,
-             "response_mode": "query", "scope": "openid profile email", "state": state, "nonce": nonce,
+             "response_mode": "query", "scope": "openid profile email User.Read", "state": state, "nonce": nonce,
              "code_challenge": _b64url(hashlib.sha256(verifier.encode()).digest()), "code_challenge_method": "S256",
              "prompt": "select_account"}
         return f"{self.authority}/authorize?{urllib.parse.urlencode(q)}", state
@@ -93,7 +93,7 @@ class Entra:
         form = urllib.parse.urlencode({
             "client_id": self.s.entra_client_id, "client_secret": self.s.entra_client_secret, "grant_type": "authorization_code",
             "code": query.get("code", ""), "redirect_uri": self.redirect_uri, "code_verifier": pending["verifier"],
-            "scope": "openid profile email"}).encode()
+            "scope": "openid profile email User.Read"}).encode()
         req = urllib.request.Request(f"{self.authority}/token", data=form,
                                      headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
         try:
@@ -129,8 +129,23 @@ class Entra:
         if mode == "off" and is_guest:   # guests are allowed only when client Microsoft sign-in is turned on
             raise AuthError("Guest accounts can't sign in to TikManager - use an account from your own organization.")
         email = (c.get("preferred_username") or c.get("email") or "").lower()
+        # Best-effort: the Microsoft profile photo, for the account bubble. Needs the User.Read scope (requested above);
+        # a missing photo, a blocked Graph call, or a tenant without photos must never block sign-in.
+        photo = ""
+        at = tokens.get("access_token")
+        if at:
+            try:
+                preq = urllib.request.Request("https://graph.microsoft.com/v1.0/me/photos/64x64/$value",
+                                              headers={"Authorization": "Bearer " + at, "User-Agent": "TikManager"})
+                with urllib.request.urlopen(preq, timeout=10) as pr:
+                    ctype = pr.headers.get("Content-Type", "image/jpeg")
+                    data = pr.read(400_000)
+                if data and ctype.startswith("image/"):
+                    photo = f"data:{ctype};base64,{base64.b64encode(data).decode()}"
+            except Exception:  # noqa: BLE001 - photo is cosmetic; never fail the sign-in over it
+                photo = ""
         return {"email": email, "name": c.get("name") or email, "oid": c["oid"], "tid": token_tid,
-                "is_guest": is_guest, "member": member}, pending["return_to"]
+                "is_guest": is_guest, "member": member, "photo": photo}, pending["return_to"]
 
     def logout_url(self):
         return f"{self.authority}/logout?{urllib.parse.urlencode({'post_logout_redirect_uri': self.s.public_url + '/login'})}"

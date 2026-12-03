@@ -9457,10 +9457,19 @@ function trackStickyTop() {
 async function init() {
   trackStickyTop();
   me = await api("/api/me");
-  $("who").textContent = `${me.name || me.email}${me.org ? ` · ${me.org}` : ""}`;
-  // who's signed in, at the top of the sidebar
+  // the account bubble (top bar): the person's Microsoft profile photo if we have one, else their initials. Clicking it
+  // opens a flyout with their name / email / role and Sign out (Microsoft-account style).
   const who = me.name || me.email || "";
-  $("navAvatar").textContent = who.split(/[\s@.]+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  const avInit = who.split(/[\s@.]+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  const avHtml = me.photo ? `<img src="${esc(me.photo)}" alt="">` : esc(avInit || "?");
+  $("acctAv").innerHTML = avHtml;
+  $("acctPop").innerHTML = `<div class="acct-head"><span class="avatar acct-av-lg">${avHtml}</span>
+      <div class="acct-id"><b>${esc(who)}</b>${me.email ? `<span class="small muted">${esc(me.email)}</span>` : ""}
+      <span class="small muted">${me.kind === "tech" ? esc(me.role_name || me.role) : esc((me.org || "Client") + " · " + (me.role_name || me.role))}</span></div></div>
+    <button class="btn" type="button" id="logout">Sign out</button>`;
+  $("acctBtn").addEventListener("click", (e) => { e.stopPropagation(); const open = $("acctPop").classList.toggle("hidden") === false; $("acctBtn").setAttribute("aria-expanded", String(open)); closeBell(); closeHelp(); });
+  $("logout").addEventListener("click", async () => { const r = await post("/api/logout"); location.href = r.entra_logout || "/login"; });
+  $("navAvatar").innerHTML = avHtml;
   $("navName").textContent = who;
   $("navRole").textContent = me.kind === "tech" ? me.role_name || me.role
     : `${me.org || "Client"} · ${me.role_name || me.role}`;
@@ -9515,13 +9524,10 @@ async function init() {
   setInterval(refreshBell, 120000);
   $("bellBtn").addEventListener("click", (e) => { e.stopPropagation(); bellPop(); });
   setupHelpMenu();
-  document.addEventListener("click", (e) => { if (!e.target.closest(".bell-wrap")) closeBell(); if (!e.target.closest(".help-wrap")) closeHelp(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeBell(); closeHelp(); } });
+  const closeAcct = () => { $("acctPop")?.classList.add("hidden"); $("acctBtn")?.setAttribute("aria-expanded", "false"); };
+  document.addEventListener("click", (e) => { if (!e.target.closest(".bell-wrap")) closeBell(); if (!e.target.closest(".help-wrap")) closeHelp(); if (!e.target.closest(".acct-wrap")) closeAcct(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeBell(); closeHelp(); closeAcct(); } });
   whatsNew(false);
-  $("logout").addEventListener("click", async () => {
-    const r = await post("/api/logout");
-    location.href = r.entra_logout || "/login";
-  });
   const route = () => {
     const [h, arg] = location.hash.slice(1).split("/");
     if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if (h === "gateway" && arg) go("gateway", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");

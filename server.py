@@ -1428,6 +1428,7 @@ class Handler(BaseHTTPRequestHandler):
                            if s["kind"] == "client" and cids else [])
             rl = (roles.get(s["role"]) if s["kind"] == "tech" else client_roles.get(s["role"]))
             return self.json({"email": s["email"], "name": s["name"], "kind": s["kind"], "role": s["role"],
+                              "photo": (db.one("SELECT photo FROM users WHERE id=?", (s["user_id"],)) or {}).get("photo"),   # Microsoft profile photo (data: URL) for the account bubble
                               "org_id": cur if s["kind"] == "client" else s["org_id"], "orgs": client_orgs,
                               "perms": sorted(roles.perms(s)) if s["kind"] == "tech" else [], "is_admin": s["kind"] == "tech" and roles.is_admin(s),
                               "client_perms": sorted(self.client_perms(s)) if s["kind"] == "client" else [],
@@ -4965,6 +4966,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "<p>You're signed in, but your TikManager account is waiting for an administrator to give it a role "
                                    "(Admin &gt; Technicians). Try again once they have.</p><p><a href='/login'>Back</a></p>").encode(),
                              "text/html; charset=utf-8")
+        if who.get("photo") is not None:   # refresh the Microsoft profile photo for the account bubble (OIDC sends none)
+            db.run("UPDATE users SET photo=? WHERE id=?", (who.get("photo") or None, user["id"]))
         set_cookie = self.start_session(user)
         return self.redirect(ret or "/", [("Set-Cookie", set_cookie), ("Set-Cookie", cookie(STATE_COOKIE, "", 0, settings.secure_cookies))])
 

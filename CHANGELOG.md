@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.7 - 2026-12-02
+
+- **Microsoft-style account bubble.** The top bar now shows a round **account avatar** instead of your name — your
+  **Microsoft profile photo** if you have one (fetched at sign-in), otherwise your initials. Click it for a flyout with
+  your name, email, role and **Sign out**. The sidebar avatar uses the photo too. (The photo needs the `User.Read`
+  Microsoft permission, which the sign-in now requests; it's best-effort and never blocks sign-in.)
+
 ## 4.21.0-beta.6 - 2026-12-02
 
 - **Community mod library.** Administrators can now **import mods** into the install — appearance menu → *Browse the

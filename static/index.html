@@ -54,8 +54,10 @@
           <label class="cust-pick hidden" id="custWrap" title="Show only one customer across the whole app">
             <span class="cust-label">Customer</span>
             <select id="custSel" aria-label="Customer"><option value="">All customers</option></select></label>
-          <span class="who small" id="who"></span>
-          <button class="btn" type="button" id="logout">Sign out</button>
+          <span class="acct-wrap">
+            <button class="acct-btn" type="button" id="acctBtn" aria-haspopup="true" aria-expanded="false" aria-label="Account">
+              <span class="avatar acct-av" id="acctAv"></span></button>
+            <div class="acct-pop hidden" id="acctPop" role="menu" aria-label="Account"></div></span>
         </header>
         <!-- "View as": an administrator seeing TikManager as a client user (read-only) -->
         <div class="viewas-banner hidden" id="viewAsBar" role="status"><span id="viewAsText"></span><span class="spacer"></span>

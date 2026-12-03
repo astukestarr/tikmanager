@@ -87,7 +87,7 @@ const MANUAL = [
       "Not every page is shown to everyone — your role decides what you can see and change, and client users see a trimmed, read-only view of only their own gear.",
     ] },
     { id: "basics", title: "Signing in & the basics", body: [
-      "Sign in with your Microsoft account (if your company turned that on) or your TikManager password. A new technician account waits for an administrator to give it a role before it can do anything.",
+      "Sign in with your Microsoft account (if your company turned that on) or your TikManager password. A new technician account waits for an administrator to give it a role before it can do anything. Your **account bubble** (top-right) shows your **Microsoft profile photo** if you have one, otherwise your initials; click it for your name, email and role, and to **sign out**.",
       { h: "The Customer selector" },
       "The **Customer** pull-down in the top bar floats across the whole app. Leave it on **All customers** to see the fleet, or pick one client and every page — dashboards, devices, IPAM, reports — narrows to just that customer until you change it back. Your choice follows you from page to page, including into IPAM.",
       { h: "Appearance, mods & installing the app" },
