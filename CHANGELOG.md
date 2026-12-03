@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.4 - 2026-12-02
+
+- **The installed app (PWA) is now a dashboards-only view.** When TikManager is launched as an installed app (standalone
+  window), it hides the management sidebar and shows just the dashboard — its board tabs (My dashboard / Overview /
+  Network / Security / Maintenance) are the navigation, and a brand/home link in the top bar returns you to it. The
+  normal browser tab is unchanged and keeps the full app.
+
 ## 4.21.0-beta.3 - 2026-12-02
 
 - **Fix: the appearance menu's buttons (Install app, and the mode / theme / mod pickers) stopped responding.** The new

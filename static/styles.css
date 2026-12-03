@@ -1184,3 +1184,14 @@ details.card > summary h2 { margin: 0; }
 details.card > summary:hover h2 { color: var(--accent); }
 details.card[open] > summary { margin-bottom: 10px; }
 @media (prefers-reduced-motion: reduce) { details.card > summary::before { transition: none; } }
+
+/* Installed as a PWA (standalone window): a dashboards-only app. Hide the management sidebar and keep the dashboard
+   (its own board tabs — My dashboard / Overview / Network / Security / Maintenance — are the navigation). A brand/home
+   link appears in the top bar so there's always a way back to the dashboard. The normal browser keeps the full app. */
+.pwa-brand { display: none; text-decoration: none; }
+:root[data-pwa] .shell { grid-template-columns: minmax(0, 1fr); }
+:root[data-pwa] .nav { display: none; }
+:root[data-pwa] .menu-btn { display: none; }
+:root[data-pwa] .pwa-brand { display: inline-flex; align-items: center; height: 100%; margin-right: 4px; }
+:root[data-pwa] .pwa-brand .brand { display: inline-flex; align-items: center; }
+:root[data-pwa] .pwa-brand .brand img { height: 22px; width: auto; }

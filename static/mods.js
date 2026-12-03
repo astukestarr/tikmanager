@@ -4,6 +4,15 @@
 // Loaded in <head> so this browser's last mod paints before first frame; /api/mods then applies the saved choice.
 // Also registers the service worker (PWA) and captures the install prompt.
 (function () {
+  // Installed-PWA detection: when TikManager runs as an installed app (standalone window), it's a dashboards-only app
+  // (styles.css hides the management sidebar via :root[data-pwa]). Set this in <head> so the layout is right from the
+  // first paint. The normal browser tab keeps the full app.
+  try {
+    const standalone = ["standalone", "fullscreen", "minimal-ui", "window-controls-overlay"]
+      .some((m) => window.matchMedia("(display-mode: " + m + ")").matches) || navigator.standalone === true;
+    if (standalone) document.documentElement.setAttribute("data-pwa", "");
+  } catch (e) { /* matchMedia unavailable */ }
+
   const KEY = "tm-mod";
   let applied = [];   // token names currently set inline on <html>, so switching mods can clear them first
 
