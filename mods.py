@@ -59,7 +59,8 @@ class Mods:
         swatch = [s for s in (m.get("swatch") or [tokens.get("--accent"), tokens.get("--bg"), tokens.get("--panel")]) if s][:4]
         return {"id": m["id"], "name": str(m.get("name") or m["id"])[:80], "author": str(m.get("author") or "")[:80],
                 "version": str(m.get("version") or "")[:24], "description": str(m.get("description") or "")[:300],
-                "tokens": tokens, "mode": mode, "css": bool(m.get("css")), "builtin": bool(m.get("builtin")),
+                "tokens": tokens, "mode": mode, "css": bool(m.get("css")), "layout": bool(m.get("layout")),
+                "builtin": bool(m.get("builtin")),
                 "swatch": [s for s in swatch if isinstance(s, str) and re.fullmatch(r"#[0-9a-fA-F]{3,8}|[a-z-]+", s)]}
 
     def list(self):
@@ -107,12 +108,16 @@ class Mods:
             raise ValueError("A mod id must be lowercase letters, digits, - or _ (and can't be 'classic').")
         clean = self._meta({**meta, "id": mid, "builtin": False})
         has_css = bool(pkg.get("css"))
+        has_layout = bool(pkg.get("layout"))
         d = self.data_dir / mid
         d.mkdir(parents=True, exist_ok=True)
         stored = {k: clean[k] for k in ("name", "author", "version", "description", "tokens", "mode", "swatch")}
         stored["css"] = has_css
+        stored["layout"] = has_layout
         (d / "mod.json").write_text(json.dumps(stored, indent=2), encoding="utf-8")
         (d / "style.css").write_text(sanitize_css(pkg.get("css")), encoding="utf-8") if has_css else None
+        # the layout HTML is sanitized again in the browser before it's ever inserted (mods.js), so storing is just capped
+        (d / "layout.html").write_text(str(pkg.get("layout"))[:200000], encoding="utf-8") if has_layout else None
         for name, data in (pkg.get("assets") or {}).items():
             if FILE_RE.fullmatch(name or "") and isinstance(data, (bytes, bytearray)) and len(data) < 4 * 1024 * 1024:
                 (d / name).write_bytes(data)

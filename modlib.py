@@ -93,6 +93,7 @@ class ModLibrary:
         meta = json.loads(self._raw(repo, branch, f"{mid}/mod.json"))
         meta["id"] = mid
         css = self._raw(repo, branch, f"{mid}/style.css") if meta.get("css") else None
+        layout = self._raw(repo, branch, f"{mid}/layout.html") if meta.get("layout") else None
         assets = {}
         for a in (meta.get("assets") or [])[:20]:
             if isinstance(a, str) and ASSET.fullmatch(a) and not a.endswith((".json", ".js", ".html")):
@@ -100,4 +101,4 @@ class ModLibrary:
                     assets[a] = self._raw(repo, branch, f"{mid}/{a}", binary=True)
                 except ModLibraryError:
                     pass
-        return {"meta": meta, "css": css, "assets": assets}
+        return {"meta": meta, "css": css, "layout": layout, "assets": assets}

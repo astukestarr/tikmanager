@@ -2,10 +2,14 @@
   "name": "LCARS",
   "author": "TikManager",
   "version": "1.0.0",
-  "description": "Star Trek LCARS — black panels, amber and lilac, uppercase labels and big rounded pill controls. A demo of what a mod can do.",
+  "description": "Star Trek LCARS \u2014 black panels, amber and lilac, uppercase labels and big rounded pill controls. A demo of what a mod can do.",
   "mode": "dark",
   "css": true,
-  "swatch": ["#ff9966", "#cc99cc", "#9999ff"],
+  "swatch": [
+    "#ff9966",
+    "#cc99cc",
+    "#9999ff"
+  ],
   "tokens": {
     "--bg": "#000000",
     "--panel": "#0b0b14",
@@ -28,5 +32,6 @@
     "--radius": "16px",
     "--shadow": "none",
     "--shadow-lift": "none"
-  }
+  },
+  "layout": true
 }

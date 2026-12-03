@@ -38,11 +38,73 @@
     if (link.getAttribute("href") !== href) link.setAttribute("href", href);
   }
 
+  // --- layout templates: a mod may supply its own HTML frame (layout.html) with data-slot placeholders; we move the
+  // app's LIVE regions (nav / topbar / main) into those slots, so the whole interface can be rearranged per theme. The
+  // template is sanitized (allowlisted tags/attributes, no scripts, no handlers, no inline styles), so it carries no
+  // code and importing one stays safe. We MOVE the real nodes (never clone), so all the app's behaviour is preserved.
+  const regionEl = (slot) => slot === "nav" ? document.getElementById("nav")
+    : slot === "main" ? document.getElementById("main")
+    : slot === "topbar" ? document.querySelector(".top-sticky") : null;
+  let layoutHomes = null, layoutOn = false;
+  const LTAGS = new Set(["div", "span", "section", "header", "footer", "aside", "main", "nav", "ul", "ol", "li", "p",
+    "h1", "h2", "h3", "h4", "h5", "h6", "b", "i", "em", "strong", "small", "br", "hr", "img", "svg", "path", "circle",
+    "rect", "g", "line", "polyline", "polygon", "ellipse", "text", "figure", "figcaption"]);
+  const LATTR = /^(class|role|data-slot|width|height|viewbox|preserveaspectratio|d|fill|stroke|stroke-width|stroke-linecap|stroke-linejoin|points|x|y|cx|cy|r|rx|ry|x1|y1|x2|y2|transform|opacity|alt)$/i;
+  function sanitizeLayout(html) {
+    const doc = new DOMParser().parseFromString(String(html || ""), "text/html");
+    (function walk(node) {
+      [...node.children].forEach((el) => {
+        if (!LTAGS.has(el.tagName.toLowerCase())) { el.remove(); return; }
+        [...el.attributes].forEach((a) => {
+          const n = a.name.toLowerCase();
+          if (n.startsWith("aria-")) return;
+          if (!LATTR.test(n)) { el.removeAttribute(a.name); return; }
+          if (el.tagName.toLowerCase() === "img" && n === "src" && !/^(\/mods\/|data:image\/)/i.test(a.value)) el.removeAttribute(a.name);
+        });
+        walk(el);
+      });
+    })(doc.body);
+    return doc.body;
+  }
+  function clearLayout() {
+    if (!layoutOn) return;
+    ["main", "topbar", "nav"].forEach((slot) => {   // move the live regions back to where they started
+      const el = regionEl(slot), home = layoutHomes && layoutHomes[slot];
+      if (el && home) home.parent.insertBefore(el, home.next && home.next.parentNode === home.parent ? home.next : null);
+    });
+    document.getElementById("tm-mod-layout")?.remove();
+    document.querySelector(".shell")?.classList.remove("tm-has-layout");
+    layoutOn = false;
+  }
+  function applyLayout(bodyEl) {
+    const shell = document.querySelector(".shell");
+    if (!shell || !bodyEl || !bodyEl.querySelector("[data-slot]")) return;
+    clearLayout();
+    if (!layoutHomes) {   // remember the original structure once, for restore
+      layoutHomes = {};
+      ["nav", "topbar", "main"].forEach((slot) => { const el = regionEl(slot); if (el) layoutHomes[slot] = { parent: el.parentNode, next: el.nextSibling }; });
+    }
+    const tpl = document.createElement("div");
+    tpl.id = "tm-mod-layout";
+    while (bodyEl.firstChild) tpl.appendChild(bodyEl.firstChild);
+    tpl.querySelectorAll("[data-slot]").forEach((s) => { const el = regionEl(s.getAttribute("data-slot")); if (el) s.appendChild(el); });
+    shell.classList.add("tm-has-layout");
+    shell.appendChild(tpl);
+    layoutOn = true;
+  }
+  async function setLayout(id, on) {
+    if (!on) { clearLayout(); return; }
+    try {
+      const html = await fetch("/mods/" + encodeURIComponent(id) + "/layout.html").then((r) => (r.ok ? r.text() : ""));
+      if (html) applyLayout(sanitizeLayout(html));
+    } catch (e) { /* no layout available */ }
+  }
+
   // Apply a full mod object (from /api/mods). Classic / empty = remove every override and fall back to the colour theme.
   function applyMod(mod) {
     const root = document.documentElement;
     if (!mod || !mod.id || mod.id === "classic") {
-      clearTokens(); setModCss(null, false); root.removeAttribute("data-mod");
+      clearTokens(); setModCss(null, false); clearLayout(); root.removeAttribute("data-mod");
       try { localStorage.setItem(KEY, JSON.stringify({ id: "classic" })); } catch (e) { /* private window */ }
       return;
     }
@@ -50,7 +112,8 @@
     applyTokens(mod.tokens);
     if (mod.mode === "light" || mod.mode === "dark") root.dataset.mode = mod.mode;
     setModCss(mod.id, !!mod.css);
-    try { localStorage.setItem(KEY, JSON.stringify({ id: mod.id, tokens: mod.tokens || {}, mode: mod.mode || null, css: !!mod.css })); } catch (e) { /* private window */ }
+    setLayout(mod.id, !!mod.layout);
+    try { localStorage.setItem(KEY, JSON.stringify({ id: mod.id, tokens: mod.tokens || {}, mode: mod.mode || null, css: !!mod.css, layout: !!mod.layout })); } catch (e) { /* private window */ }
   }
 
   // Paint instantly from this browser's cached choice (before any network).
@@ -59,6 +122,7 @@
     if (c && c.id && c.id !== "classic") {
       applyTokens(c.tokens); if (c.mode) document.documentElement.dataset.mode = c.mode;
       setModCss(c.id, !!c.css); document.documentElement.dataset.mod = c.id;
+      if (c.layout) document.addEventListener("DOMContentLoaded", () => setLayout(c.id, true), { once: true });
     }
   } catch (e) { /* ignore */ }
 

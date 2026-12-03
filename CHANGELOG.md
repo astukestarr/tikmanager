@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.9 - 2026-12-02
+
+- **Mods can now rearrange the whole interface (layout templates).** A mod may supply a `layout.html` - an HTML frame
+  with `data-slot="nav" | "topbar" | "main"` placeholders - and TikManager moves its live navigation, header and main
+  area into them. So a mod isn't limited to colours and CSS: it can wrap the app in a bespoke frame. The **LCARS** mod
+  now does exactly this - a real Star Trek console: an orange elbow, a colour-block sidebar, a header sweep with an
+  end-cap. The template is **sanitized** (allowlisted tags/attributes, no scripts, no inline styles) and the app only
+  ever *moves* its own live elements into it, so the app stays fully functional and importing a layout mod is still safe.
+  Switching mods cleanly restores the standard layout.
+
 ## 4.21.0-beta.8 - 2026-12-02
 
 - **Four themed example mods** (pop-culture look-and-feel packs), to show what mods can do and to get you started:

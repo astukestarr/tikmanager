@@ -1235,3 +1235,9 @@ details.card[open] > summary { margin-bottom: 10px; }
 .acct-id { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
 .acct-id b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .acct-pop .btn { width: 100%; justify-content: center; }
+
+/* Layout mods: when a mod supplies its own HTML frame, the app's live regions move into it (mods.js); the original
+   shell grid + its now-empty .content step aside so the mod's frame (#tm-mod-layout) is the whole page. */
+.shell.tm-has-layout { display: block; }
+.shell.tm-has-layout > .content { display: none; }
+#tm-mod-layout { min-height: 100vh; }

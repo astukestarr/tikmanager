@@ -2753,7 +2753,7 @@ class Handler(BaseHTTPRequestHandler):
             self.require(tech=True, admin=True)
             b = self.body()
             try:
-                pkg = modlib.fetch(str(b["id"])) if b.get("id") else {"meta": b.get("meta") or b, "css": b.get("css"), "assets": {}}
+                pkg = modlib.fetch(str(b["id"])) if b.get("id") else {"meta": b.get("meta") or b, "css": b.get("css"), "layout": b.get("layout"), "assets": {}}
                 mid = mods.import_mod(pkg)
             except (ModLibraryError, ValueError) as e:
                 raise HttpError(400, str(e))

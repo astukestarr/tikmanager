@@ -1,42 +1,89 @@
-/* LCARS mod — layered over TikManager's token theme. Scoped to [data-mod="lcars"] so it only applies while active.
-   (The colours come from the mod's tokens; this sheet adds the LCARS shapes and typography.) */
+/* LCARS mod — Star Trek TNG bridge console. Reshapes the whole layout (not just colours): a black frame, LCARS colour
+   blocks, sweeping elbows, rounded end-caps, amber uppercase labels. Scoped to [data-mod="lcars"]. CSS-only (no DOM
+   changes), so it restyles the existing structure as far as CSS can take it. */
 
-[data-mod="lcars"] body { letter-spacing: .015em; }
+[data-mod="lcars"] { --l-orange:#ff9966; --l-amber:#ffcc66; --l-lilac:#cc99cc; --l-blue:#9c9cff; --l-tan:#ffcc99; --l-red:#ff5555; }
 
-[data-mod="lcars"] h1,
-[data-mod="lcars"] .card h2,
-[data-mod="lcars"] .nav-group > [data-toggle],
-[data-mod="lcars"] [data-view] {
-  text-transform: uppercase;
-  letter-spacing: .09em;
+[data-mod="lcars"] body { background:#000; letter-spacing:.04em; }
+[data-mod="lcars"] .shell { background:#000; }
+
+/* --- left column: the LCARS colour bar ---------------------------------------------------------------- */
+[data-mod="lcars"] .nav { background:#000; padding:8px 0 8px 10px; gap:6px; }
+[data-mod="lcars"] .nav-brand {
+  background:var(--l-orange); color:#000; min-height:92px; align-items:flex-end; justify-content:flex-end;
+  border-radius:0 0 46px 0; margin-bottom:8px; padding:14px 18px; border:none;
 }
-[data-mod="lcars"] h1 { color: #ff9966; font-weight: 800; }
-[data-mod="lcars"] .card h2 { color: #ffcc66; font-weight: 800; }
-
-/* pill-shaped controls — the LCARS signature */
-[data-mod="lcars"] .btn,
-[data-mod="lcars"] .pill,
-[data-mod="lcars"] .chip {
-  border-radius: 999px !important;
-  text-transform: uppercase;
-  letter-spacing: .05em;
-  font-weight: 700;
+[data-mod="lcars"] .nav-brand .brand img { filter:brightness(0); }
+[data-mod="lcars"] .nav-user { background:var(--l-lilac); color:#000; border-radius:0 999px 999px 0; margin:0 10px 8px 0; }
+[data-mod="lcars"] .nav-user .nav-name, [data-mod="lcars"] .nav-user .nav-role, [data-mod="lcars"] .nav-user .avatar { color:#000; }
+[data-mod="lcars"] .nav-items { padding:0; display:flex; flex-direction:column; gap:6px; }
+[data-mod="lcars"] .nav-items button, [data-mod="lcars"] .nav-items a.nav-item, [data-mod="lcars"] .nav-group > [data-toggle] {
+  border-radius:0 999px 999px 0; background:var(--l-tan); color:#000; text-transform:uppercase; font-weight:700;
+  letter-spacing:.04em; padding:9px 16px; margin-right:10px; justify-content:flex-end; text-align:right;
 }
-[data-mod="lcars"] .btn.primary { background: #ff9966; color: #000; border-color: #ff9966; }
+[data-mod="lcars"] .nav-items button svg, [data-mod="lcars"] .nav-group > [data-toggle] svg { display:none; }
+[data-mod="lcars"] .nav-group:nth-of-type(4n+1) > [data-toggle] { background:var(--l-orange); }
+[data-mod="lcars"] .nav-group:nth-of-type(4n+2) > [data-toggle] { background:var(--l-lilac); }
+[data-mod="lcars"] .nav-group:nth-of-type(4n+3) > [data-toggle] { background:var(--l-blue); }
+[data-mod="lcars"] .nav-group:nth-of-type(4n)   > [data-toggle] { background:var(--l-amber); }
+[data-mod="lcars"] .nav-group .nav-sub button { background:#3a2a1a; color:var(--l-tan); }
+[data-mod="lcars"] .nav-items button.active { background:var(--l-amber); color:#000; }
+[data-mod="lcars"] .nav-items button:hover, [data-mod="lcars"] .nav-group > [data-toggle]:hover { filter:brightness(1.12); color:#000; }
+[data-mod="lcars"] .nav-count { background:#000; color:var(--l-amber); }
+[data-mod="lcars"] .nav-version { color:var(--l-lilac); text-align:right; padding-right:14px; letter-spacing:.1em; }
 
-/* cards get the rounded corner + coloured sidebar look */
+/* --- top header: an LCARS bar with an elbow back to the sidebar ---------------------------------------- */
+[data-mod="lcars"] .top-sticky { background:#000; }
+[data-mod="lcars"] .topbar {
+  background:var(--l-orange); color:#000; border-radius:0 0 0 46px; margin-bottom:10px; min-height:52px; padding:6px 20px 6px 26px; gap:10px;
+}
+[data-mod="lcars"] .topbar .ver-chip { background:#000; color:var(--l-amber); }
+[data-mod="lcars"] .topbar .ver-check { color:#000; font-weight:700; }
+[data-mod="lcars"] .topbar .icon-btn { color:#000; }
+[data-mod="lcars"] .topbar select, [data-mod="lcars"] .topbar .acct-av { border-radius:999px; }
+[data-mod="lcars"] .main { padding:0 14px 40px; }
+
+/* --- content: LCARS blocks ---------------------------------------------------------------------------- */
+[data-mod="lcars"] h1 { color:var(--l-amber); text-transform:uppercase; font-weight:800; letter-spacing:.14em; text-align:right; }
+[data-mod="lcars"] .dash-tabs a { background:var(--l-tan); color:#000; border-radius:999px; text-transform:uppercase; font-weight:700; padding:6px 18px; }
+[data-mod="lcars"] .dash-tabs a.on { background:var(--l-amber); }
 [data-mod="lcars"] .card {
-  border-radius: 16px;
-  border: 1px solid #2a2030;
-  border-left: 10px solid #cc99cc;
+  background:#0c0c10; border:none; border-left:18px solid var(--l-orange); border-radius:0 30px 30px 0;
+  color:#f3e2c0; padding:16px 22px;
 }
-[data-mod="lcars"] .tile { border-radius: 14px; }
+[data-mod="lcars"] .card:nth-of-type(4n+2) { border-left-color:var(--l-lilac); }
+[data-mod="lcars"] .card:nth-of-type(4n+3) { border-left-color:var(--l-blue); }
+[data-mod="lcars"] .card:nth-of-type(4n)   { border-left-color:var(--l-amber); }
+[data-mod="lcars"] .card h2 { color:var(--l-amber); text-transform:uppercase; letter-spacing:.09em; }
+[data-mod="lcars"] .tiles { gap:10px; }
+[data-mod="lcars"] .tile { background:#0c0c10; border:none; border-top:12px solid var(--l-orange); border-radius:0 0 20px 20px; }
+[data-mod="lcars"] .tile:nth-of-type(4n+2) { border-top-color:var(--l-lilac); }
+[data-mod="lcars"] .tile:nth-of-type(4n+3) { border-top-color:var(--l-blue); }
+[data-mod="lcars"] .tile:nth-of-type(4n)   { border-top-color:var(--l-amber); }
+[data-mod="lcars"] .btn, [data-mod="lcars"] .pill, [data-mod="lcars"] .chip { border-radius:999px !important; text-transform:uppercase; font-weight:700; letter-spacing:.04em; }
+[data-mod="lcars"] .btn.primary { background:var(--l-orange); color:#000; border-color:var(--l-orange); }
+[data-mod="lcars"] a { color:var(--l-blue); }
+[data-mod="lcars"] .dot.on { background:#99cc99; }
+[data-mod="lcars"] .dot.off { background:var(--l-red); }
+[data-mod="lcars"] table thead th { color:var(--l-lilac); text-transform:uppercase; letter-spacing:.06em; }
 
-[data-mod="lcars"] a { color: #9999ff; }
-[data-mod="lcars"] .dot.on { background: #99cc99; }
-[data-mod="lcars"] .dot.off { background: #ff6b6b; }
-
-/* the sidebar brand block becomes an LCARS colour elbow */
-[data-mod="lcars"] .nav-brand { background: #ff9966; border-radius: 0 0 26px 0; padding: 14px 16px; }
-[data-mod="lcars"] .nav-brand .brand img { filter: brightness(0); }   /* dark wordmark on the amber block */
-[data-mod="lcars"] .nav-version { color: #cc99cc; letter-spacing: .08em; }
+/* --- LCARS frame (layout.html): the whole interface, rearranged into a console ------------------------- */
+[data-mod="lcars"] #tm-mod-layout { background: #000; }
+[data-mod="lcars"] .lc-frame { display: grid; grid-template-columns: 212px 1fr; gap: 8px; padding: 8px; min-height: 100vh; background: #000; }
+[data-mod="lcars"] .lc-col { display: flex; flex-direction: column; gap: 6px; }
+[data-mod="lcars"] .lc-elbow { height: 72px; background: var(--l-orange); border-radius: 28px 0 44px 0; }
+[data-mod="lcars"] .lc-nav .nav { position: static; height: auto; width: auto; padding: 0; background: transparent; overflow: visible; }
+[data-mod="lcars"] .lc-nav .nav-brand { display: none; }
+[data-mod="lcars"] .lc-bar { border-radius: 999px 0 0 999px; margin-left: 14px; }
+[data-mod="lcars"] .lc-bar-a { height: 26px; background: var(--l-lilac); }
+[data-mod="lcars"] .lc-bar-b { height: 58px; background: var(--l-blue); }
+[data-mod="lcars"] .lc-nums { margin-top: auto; text-align: right; color: var(--l-amber); font-weight: 700; letter-spacing: .14em; padding: 10px 14px; }
+[data-mod="lcars"] .lc-maincol { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+[data-mod="lcars"] .lc-header { display: flex; align-items: stretch; gap: 8px; height: 60px; }
+[data-mod="lcars"] .lc-sweep { width: 86px; background: var(--l-orange); border-radius: 0 0 0 44px; flex: none; }
+[data-mod="lcars"] .lc-top { flex: 1; min-width: 0; display: flex; }
+[data-mod="lcars"] .lc-top .top-sticky { position: static; width: 100%; }
+[data-mod="lcars"] .lc-top .topbar { margin: 0; height: 100%; border-radius: 0; }
+[data-mod="lcars"] .lc-cap { width: 54px; background: var(--l-amber); border-radius: 0 44px 44px 0; flex: none; }
+[data-mod="lcars"] .lc-body { flex: 1; min-width: 0; }
+[data-mod="lcars"] .lc-body .main { padding: 0 6px 30px; }
