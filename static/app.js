@@ -4081,7 +4081,19 @@ function showUpdate(u) {
 // and "Check for updates" next to the version asks GitHub right away
 function watchUpdates() {
   if (!me.update) return;
-  setInterval(() => api("/api/version").then(showUpdate).catch(() => {}), 5 * 60 * 1000);
+  // Poll the version: reload as soon as the server comes back on a new version, so every page (and the installed app)
+  // picks up the new build instead of running stale JavaScript - and poll fast while an upgrade is actually running.
+  let timer = null;
+  const schedule = (ms) => { clearTimeout(timer); timer = setTimeout(poll, ms); };
+  async function poll() {
+    try {
+      const u = await api("/api/version");
+      if (u && u.version && u.version !== me.version) { location.reload(); return; }   // the upgrade finished
+      showUpdate(u);
+      schedule(["requested", "running"].includes((u.status || {}).state) ? 15000 : 5 * 60 * 1000);
+    } catch { schedule(15000); }   // server restarting / unreachable - check back soon
+  }
+  schedule(5 * 60 * 1000);
   const b = $("verCheck");
   b.classList.remove("hidden");
   b.addEventListener("click", async () => {
@@ -4091,6 +4103,7 @@ function watchUpdates() {
       const u = await post("/api/admin/update-check");
       if (u.available) { try { localStorage.removeItem("updateSnooze"); } catch {} }   // asked on purpose: show it even if hidden earlier
       showUpdate(u);
+      if (["requested", "running"].includes((u.status || {}).state)) schedule(3000);   // an upgrade is running - watch it closely
       b.textContent = u.error ? "Couldn't check" : u.available ? `${u.latest} available` : "Up to date";
       b.title = u.error || `Checked just now - newest release ${u.latest || "unknown"}`;
     } catch (e) { b.textContent = "Couldn't check"; b.title = e.message; }
@@ -4420,9 +4433,10 @@ function showAppearance() {
         const on = curMod === m.id;
         return `<button type="button" role="radio" aria-checked="${on}" class="ap-theme ${on ? "on" : ""}" data-mod-pick="${esc(m.id)}">
           <span class="ap-swatch mod-sw">${(m.swatch || []).slice(0, 3).map((c) => `<i data-c="${esc(c)}"></i>`).join("") || `<i data-c="var(--accent)"></i><i data-c="var(--panel)"></i><i data-c="var(--bg)"></i>`}</span>
-          <span class="ap-name">${esc(m.name)}${on ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>` : ""}</span></button>`;
+          <span class="ap-name">${esc(m.name)}${on ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>` : ""}</span>
+          ${m.id === "classic" ? "" : `<span class="ap-kind${m.layout ? " layout" : ""}">${m.layout ? "Full layout" : "Colour only"}</span>`}</button>`;
       }).join("")}</div>
-      <p class="small muted">Mods restyle the whole app. <b>TikManager Classic</b> is the standard look.${me.is_admin ? "" : " More mods can be added by an administrator from the mod library."}</p>
+      <p class="small muted">Mods restyle the app; a <b>Full layout</b> mod also rebuilds the whole frame, while a <b>Colour only</b> mod just changes the palette. <b>TikManager Classic</b> is the standard look.${me.is_admin ? "" : " More mods can be added by an administrator from the mod library."}</p>
       ${me.is_admin ? `<div class="actions"><button class="btn" type="button" id="apModLib">Browse the mod library…</button><span class="spacer"></span></div>` : ""}
       ${window.TM_INSTALL ? `<div class="actions"><button class="btn" type="button" id="apInstall">Install TikManager as an app</button><span class="spacer"></span></div>` : ""}
       <div class="actions"><span class="spacer"></span><span class="status" id="apStatus"></span><button class="btn" type="button" data-close>Done</button></div>`;

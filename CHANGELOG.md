@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.12 - 2026-12-03
+
+- **The appearance menu now labels each mod "Full layout" or "Colour only".** So it's clear which mods rebuild the whole
+  frame (LCARS, NERV, Paper Ledger, and imported ones like BSG / Stark) and which only change the palette (Star Wars,
+  Lord of the Rings, Harry Potter, Starfleet).
+- **Upgrades now apply without a manual refresh.** After the server restarts onto a new version, every open page — and
+  the installed app (PWA) — reloads itself onto the new build as soon as the server is back, instead of running the old
+  cached page until someone refreshes. The version check also polls quickly while an upgrade is running, and a new
+  service worker taking over triggers the reload for every user (not just administrators). This fixes a mod appearing to
+  "only change the colours" (stale pre-upgrade code) and the installed app getting stuck on "updating".
+
 ## 4.21.0-beta.11 - 2026-12-03
 
 - **Mod library fix: a freshly-created library repository now lists its mods.** The library skipped reading a repository

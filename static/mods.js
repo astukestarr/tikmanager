@@ -143,6 +143,16 @@
 
   // --- PWA: register the service worker and capture the install prompt for an "Install app" button ------------------
   if ("serviceWorker" in navigator) {
+    // When a new version's worker takes over (an upgrade re-caches the shell), reload once so the page - the installed
+    // app included, for every user - runs the new build instead of the cached old one. Ignore the first install
+    // claiming this so-far uncontrolled page (no reload needed then).
+    let refreshing = false;
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (refreshing || !hadController) return;
+      refreshing = true;
+      location.reload();
+    });
     window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => { /* unsupported / blocked */ }); });
   }
   window.addEventListener("beforeinstallprompt", (e) => {

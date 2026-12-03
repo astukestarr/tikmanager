@@ -465,8 +465,10 @@ dialog { border-radius: 16px; box-shadow: 0 24px 64px rgba(0, 0, 0, .3); }
 .ap-swatch .sb i:first-child { background: var(--sw-accent); }
 .ap-swatch .pg { background: var(--bg); padding: 8px; display: flex; flex-direction: column; gap: 5px; }
 .ap-swatch .pg i { display: block; height: 14px; border-radius: 4px; background: var(--panel); border-top: 3px solid var(--sw-accent); }
-.ap-name { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; font-size: 13px; font-weight: 600; }
+.ap-name { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 2px; font-size: 13px; font-weight: 600; }
 .ap-name svg { width: 16px; height: 16px; fill: none; stroke: var(--accent); stroke-width: 2.5; }
+.ap-kind { display: block; padding: 0 10px 8px; font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.ap-kind.layout { color: var(--accent); }
 
 /* geographic map (geomap.js) */
 .geomap { position: relative; overflow: hidden; border-radius: 10px; background: var(--bg); touch-action: none; user-select: none; }
