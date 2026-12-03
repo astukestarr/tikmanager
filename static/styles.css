@@ -1195,3 +1195,22 @@ details.card[open] > summary { margin-bottom: 10px; }
 :root[data-pwa] .pwa-brand { display: inline-flex; align-items: center; height: 100%; margin-right: 4px; }
 :root[data-pwa] .pwa-brand .brand { display: inline-flex; align-items: center; }
 :root[data-pwa] .pwa-brand .brand img { height: 22px; width: auto; }
+
+/* PWA auto-hiding header: the top bar hides for a clean dashboard; reveal it by hovering the top edge or the pull tab,
+   or click the tab to pin it open (click again to hide). */
+.pwa-peek, .pwa-tab { display: none; }
+:root[data-pwa] .top-sticky { position: fixed; top: 0; left: 0; right: 0; transform: translateY(-100%); transition: transform .2s ease; z-index: 60; box-shadow: var(--shadow-lift); }
+:root[data-pwa] .main { padding-top: 8px; }
+:root[data-pwa] .pwa-peek { display: block; position: fixed; top: 0; left: 0; right: 0; height: 14px; z-index: 58; }
+:root[data-pwa] .pwa-tab { display: grid; place-items: center; position: fixed; top: 0; left: 50%; margin-left: -26px; width: 52px; height: 19px; z-index: 61;
+  border: 1px solid var(--border); border-top: none; border-radius: 0 0 11px 11px; background: var(--panel); color: var(--muted); cursor: pointer; box-shadow: var(--shadow); transition: color .15s ease; }
+:root[data-pwa] .pwa-tab svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s ease; }
+:root[data-pwa] .pwa-tab:hover { color: var(--accent); }
+:root[data-pwa] .pwa-peek:hover ~ .top-sticky,
+:root[data-pwa] .pwa-tab:hover ~ .top-sticky,
+:root[data-pwa] .top-sticky:hover,
+:root[data-pwa].pwa-head .top-sticky,
+:root[data-pwa].pwa-pin .top-sticky { transform: translateY(0); }
+:root[data-pwa].pwa-head .pwa-tab svg { transform: rotate(180deg); }
+:root[data-pwa].pwa-pin .pwa-tab, :root[data-pwa].pwa-pin .pwa-peek { display: none; }   /* off the dashboard the header stays visible, so the tab is redundant */
+:root[data-pwa].pwa-pin .main { padding-top: 0; }

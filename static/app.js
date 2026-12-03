@@ -175,13 +175,15 @@ async function dashboard(board) {
   const name = lab(board, boards.find(([b]) => b === board)[1]);
   if (!$("dashBody") || $("main").dataset.board !== board) {
     $("main").dataset.board = board;
-    $("main").innerHTML = `<div class="dash-head"><div><div class="eyebrow">${esc(/dashboard$/i.test(name) ? name : name + " dashboard")}</div><h1>${esc(new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }))}</h1>
-        <p class="muted">${me.org ? esc(me.org) : "All clients"}</p></div>
+    $("main").innerHTML = `<div class="dash-head"><div><h1 id="dashScope"></h1></div>
       <div class="dash-tabs" role="tablist" aria-label="Dashboards">${boards.map(([b, l]) => `<a role="tab" href="#dashboard/${b}" class="${b === board ? "on" : ""}" aria-selected="${b === board}">${esc(lab(b, l))}</a>`).join("")}
         ${phoneScreen() ? `<a href="#dashboard/mobile" id="toMobile">Phone view</a>` : ""}</div></div>
       <div id="dashBody"><p class="muted">Loading…</p></div>`;
   }
   history.replaceState(null, "", `#dashboard/${board}`);
+  // the heading shows the customer scope (updates when you change the Customer picker), not today's date
+  const scope = ($("custSel") && $("custSel").selectedOptions[0] && $("custSel").selectedOptions[0].textContent) || me.org || "All customers";
+  if ($("dashScope")) $("dashScope").textContent = scope;
   $("toMobile")?.addEventListener("click", () => setMobilePref("auto"));
   if (board === "mine") return dashMine();
   const tplId = boardCfg[board] && boardCfg[board].template_id;   // an admin template overriding this standard board
@@ -9358,6 +9360,9 @@ async function go(v, arg) {
   const seq = ++navSeq;
   view = v;
   rView.hold = false;
+  // installed PWA: the header auto-hides on the dashboard (clean), but stays pinned open elsewhere so there's always a
+  // way back (its brand/home link). The board tabs handle moving between dashboards.
+  if (document.documentElement.hasAttribute("data-pwa")) document.documentElement.classList.toggle("pwa-pin", v !== "dashboard");
   clearInterval(timer);
   history.replaceState(null, "", arg != null && arg !== "" ? `#${v}/${arg}` : `#${v}`);
   navActive();
@@ -9416,6 +9421,11 @@ async function init() {
   if (me.prefs) window.setAppearance(me.prefs);
   window.loadMods?.();   // fetch installed mods + apply the person's active one (mods.js already painted the cached choice)
   $("appearanceBtn").addEventListener("click", showAppearance);
+  // PWA: the pull tab pins the auto-hiding header open / closed (hover-reveal is handled in CSS)
+  $("pwaTab")?.addEventListener("click", () => {
+    const open = document.documentElement.classList.toggle("pwa-head");
+    $("pwaTab").setAttribute("aria-expanded", String(open));
+  });
   // phone: the menu slides in; choosing a page or tapping beside it closes it
   $("menuBtn").addEventListener("click", (e) => { e.stopPropagation(); $("nav").classList.toggle("open"); });
   document.querySelector(".content").addEventListener("click", () => $("nav").classList.remove("open"));

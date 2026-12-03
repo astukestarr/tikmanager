@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.5 - 2026-12-02
+
+- **PWA: the header auto-hides for a clean dashboard.** In the installed app the top bar tucks away; bring it back by
+  hovering the top edge or clicking the little pull-tab (click again to hide). When you open a detail page it stays
+  pinned so you always have the home link back to the dashboard.
+- **Dashboard header tidied.** Dropped the redundant board name and today's date; the heading now shows the **customer
+  scope** instead — and it (and the dashboard data) update when you change the **Customer** picker, which previously
+  looked like it did nothing.
+
 ## 4.21.0-beta.4 - 2026-12-02
 
 - **The installed app (PWA) is now a dashboards-only view.** When TikManager is launched as an installed app (standalone
