@@ -3,6 +3,12 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.15 - 2026-12-03
+
+- **A reminder to install the app.** When TikManager can be installed as an app and isn't yet, a small dot appears on
+  the appearance button. Open the appearance menu to install it — or click **Ignore** there to dismiss the dot for good.
+  The dot never shows inside the installed app or once you've installed it.
+
 ## 4.21.0-beta.14 - 2026-12-03
 
 - **Appearance menu suggests PWA View on Windows.** Next to "Install TikManager as an app", Windows users now see a link

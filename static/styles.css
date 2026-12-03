@@ -469,6 +469,8 @@ dialog { border-radius: 16px; box-shadow: 0 24px 64px rgba(0, 0, 0, .3); }
 .ap-name svg { width: 16px; height: 16px; fill: none; stroke: var(--accent); stroke-width: 2.5; }
 .ap-kind { display: block; padding: 0 10px 8px; font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
 .ap-kind.layout { color: var(--accent); }
+#appearanceBtn { position: relative; }
+.nudge-dot { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--panel); pointer-events: none; }
 
 /* geographic map (geomap.js) */
 .geomap { position: relative; overflow: hidden; border-radius: 10px; background: var(--bg); touch-action: none; user-select: none; }

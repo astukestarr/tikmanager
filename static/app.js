@@ -4438,7 +4438,7 @@ function showAppearance() {
       }).join("")}</div>
       <p class="small muted">Mods restyle the app; a <b>Full layout</b> mod also rebuilds the whole frame, while a <b>Colour only</b> mod just changes the palette. <b>TikManager Classic</b> is the standard look.${me.is_admin ? "" : " More mods can be added by an administrator from the mod library."}</p>
       ${me.is_admin ? `<div class="actions"><button class="btn" type="button" id="apModLib">Browse the mod library…</button><span class="spacer"></span></div>` : ""}
-      ${window.TM_INSTALL ? `<div class="actions"><button class="btn" type="button" id="apInstall">Install TikManager as an app</button><span class="spacer"></span></div>` : ""}
+      ${window.TM_INSTALL ? `<div class="actions"><button class="btn" type="button" id="apInstall">Install TikManager as an app</button>${(() => { try { return localStorage.getItem("pwaNudgeDismissed") === "1"; } catch { return false; } })() ? "" : `<button class="btn" type="button" id="apIgnore" title="Hide the reminder dot on the appearance button">Ignore</button>`}<span class="spacer"></span></div>` : ""}
       ${/Windows/i.test(navigator.userAgent) ? `<p class="small muted">On Windows, <a href="https://github.com/astukestarr/PWA-View" target="_blank" rel="noopener noreferrer">PWA View</a> can merge your installed apps — like TikManager — into one tabbed window.</p>` : ""}
       <div class="actions"><span class="spacer"></span><span class="status" id="apStatus"></span><button class="btn" type="button" data-close>Done</button></div>`;
     $("apBody").querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => $("dlg").close()));
@@ -4467,6 +4467,12 @@ function showAppearance() {
       p.prompt();
       try { await p.userChoice; } catch (e) { /* dismissed */ }
       window.TM_INSTALL = null;
+      window.updatePwaNudge?.();   // installed or declined: no longer installable, so drop the reminder dot
+    });
+    $("apIgnore")?.addEventListener("click", (e) => {
+      try { localStorage.setItem("pwaNudgeDismissed", "1"); } catch {}
+      window.updatePwaNudge?.();
+      e.currentTarget.remove();   // dismissed: hide the reminder dot and this button
     });
     $("apModLib")?.addEventListener("click", () => { $("dlg").close(); modLibraryDialog(); });
   };
@@ -9499,6 +9505,16 @@ async function init() {
   if (me.prefs) window.setAppearance(me.prefs);
   window.loadMods?.();   // fetch installed mods + apply the person's active one (mods.js already painted the cached choice)
   $("appearanceBtn").addEventListener("click", showAppearance);
+  // PWA install nudge: a dot on the appearance button when the app can be installed and the person hasn't dismissed it.
+  const updatePwaNudge = () => {
+    const el = $("apNudge"); if (!el) return;
+    let dismissed = false; try { dismissed = localStorage.getItem("pwaNudgeDismissed") === "1"; } catch {}
+    el.hidden = !(window.TM_INSTALL && !document.documentElement.hasAttribute("data-pwa") && !dismissed);
+  };
+  window.updatePwaNudge = updatePwaNudge;
+  document.addEventListener("tm-installable", updatePwaNudge);   // browser says it can be installed
+  document.addEventListener("tm-installed", () => { try { localStorage.setItem("pwaNudgeDismissed", "1"); } catch {} updatePwaNudge(); });
+  updatePwaNudge();
   // PWA: the pull tab pins the auto-hiding header open / closed (hover-reveal is handled in CSS)
   $("pwaTab")?.addEventListener("click", () => {
     const open = document.documentElement.classList.toggle("pwa-head");
