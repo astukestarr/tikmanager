@@ -3,6 +3,12 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.14 - 2026-12-03
+
+- **Appearance menu suggests PWA View on Windows.** Next to "Install TikManager as an app", Windows users now see a link
+  to [PWA View](https://github.com/astukestarr/PWA-View) — a companion tool that merges installed web apps (TikManager
+  included) into a single tabbed window.
+
 ## 4.21.0-beta.13 - 2026-12-03
 
 - **Full-layout mods now look right in the installed app.** A layout mod's frame expects the management sidebar, which

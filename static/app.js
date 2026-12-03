@@ -4439,6 +4439,7 @@ function showAppearance() {
       <p class="small muted">Mods restyle the app; a <b>Full layout</b> mod also rebuilds the whole frame, while a <b>Colour only</b> mod just changes the palette. <b>TikManager Classic</b> is the standard look.${me.is_admin ? "" : " More mods can be added by an administrator from the mod library."}</p>
       ${me.is_admin ? `<div class="actions"><button class="btn" type="button" id="apModLib">Browse the mod library…</button><span class="spacer"></span></div>` : ""}
       ${window.TM_INSTALL ? `<div class="actions"><button class="btn" type="button" id="apInstall">Install TikManager as an app</button><span class="spacer"></span></div>` : ""}
+      ${/Windows/i.test(navigator.userAgent) ? `<p class="small muted">On Windows, <a href="https://github.com/astukestarr/PWA-View" target="_blank" rel="noopener noreferrer">PWA View</a> can merge your installed apps — like TikManager — into one tabbed window.</p>` : ""}
       <div class="actions"><span class="spacer"></span><span class="status" id="apStatus"></span><button class="btn" type="button" data-close>Done</button></div>`;
     $("apBody").querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => $("dlg").close()));
     // swatch colours come from data attributes (no inline styles: the security policy forbids them). Only the theme
