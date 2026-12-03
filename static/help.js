@@ -90,8 +90,9 @@ const MANUAL = [
       "Sign in with your Microsoft account (if your company turned that on) or your TikManager password. A new technician account waits for an administrator to give it a role before it can do anything.",
       { h: "The Customer selector" },
       "The **Customer** pull-down in the top bar floats across the whole app. Leave it on **All customers** to see the fleet, or pick one client and every page — dashboards, devices, IPAM, reports — narrows to just that customer until you change it back. Your choice follows you from page to page, including into IPAM.",
-      { h: "Appearance & your phone" },
-      "The appearance button switches light / dark mode and the accent colour. TikManager also installs as an app: open it in your phone's browser and use **Add to Home Screen** (iPhone) or **Install app** (Android) for a full-screen, phone-sized view. See the bell for the full how-to.",
+      { h: "Appearance, mods & installing the app" },
+      "The **appearance** button (top bar) switches light / dark mode and the accent colour, and chooses a **Mod**. A mod restyles the whole app — colours, shapes and typography. **TikManager Classic** is the standard look; others (like the demo **LCARS** theme) change the whole feel. Your choice is saved to your account, so it follows you to every device. A community mod library to share and import mods is on the way.",
+      "TikManager also **installs as an app** (a PWA — Progressive Web App). On your phone, open it in the browser and use **Add to Home Screen** (iPhone) or **Install app** (Android). On a desktop (Chrome / Edge), use **Install TikManager as an app** in the appearance menu, or the install icon in the address bar — you get a windowed app that opens straight to your dashboard and loads instantly.",
     ] },
   ] },
 

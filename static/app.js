@@ -4396,6 +4396,7 @@ const THEME_INFO = {   // name and swatch colours (sidebar, accent) shown in the
 
 function showAppearance() {
   const cur = { theme: document.documentElement.dataset.theme, mode: document.documentElement.dataset.mode };
+  let curMod = window.TM_MOD_ACTIVE || "classic";
   const company = (window.BRAND && window.BRAND.accent) || "#e2462f";
   const draw = () => {
     $("apBody").innerHTML = `
@@ -4412,6 +4413,15 @@ function showAppearance() {
           <span class="ap-name">${esc(name)}${on ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>` : ""}</span></button>`;
       }).join("")}</div>
       <p class="small muted">Company colours uses the accent set on Admin &gt; Branding. Your choice is saved to your account, so it follows you to other devices.</p>
+      <div class="field-label small muted">Mod</div>
+      <div class="ap-themes" role="radiogroup" aria-label="Mod">${(window.TM_MODS || [{ id: "classic", name: "TikManager Classic", swatch: [] }]).map((m) => {
+        const on = curMod === m.id;
+        return `<button type="button" role="radio" aria-checked="${on}" class="ap-theme ${on ? "on" : ""}" data-mod-pick="${esc(m.id)}">
+          <span class="ap-swatch mod-sw">${(m.swatch || []).slice(0, 3).map((c) => `<i data-c="${esc(c)}"></i>`).join("") || `<i data-c="var(--accent)"></i><i data-c="var(--panel)"></i><i data-c="var(--bg)"></i>`}</span>
+          <span class="ap-name">${esc(m.name)}${on ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>` : ""}</span></button>`;
+      }).join("")}</div>
+      <p class="small muted">Mods restyle the whole app. <b>TikManager Classic</b> is the standard look. More mods — and a community library to share them — are on the way.</p>
+      ${window.TM_INSTALL ? `<div class="actions"><button class="btn" type="button" id="apInstall">Install TikManager as an app</button><span class="spacer"></span></div>` : ""}
       <div class="actions"><span class="spacer"></span><span class="status" id="apStatus"></span><button class="btn" type="button" data-close>Done</button></div>`;
     $("apBody").querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => $("dlg").close()));
     // swatch colours come from data attributes (no inline styles: the security policy forbids them)
@@ -4421,6 +4431,22 @@ function showAppearance() {
     });
     $("apBody").querySelectorAll("[data-ap-mode]").forEach((b) => b.addEventListener("click", () => { cur.mode = b.dataset.apMode; save(); }));
     $("apBody").querySelectorAll("[data-theme-pick]").forEach((b) => b.addEventListener("click", () => { cur.theme = b.dataset.themePick; save(); }));
+    // mod swatch colours (no inline styles: set them via CSSOM, like the theme swatches)
+    $("apBody").querySelectorAll(".mod-sw i").forEach((i) => { i.style.background = i.dataset.c; });
+    $("apBody").querySelectorAll("[data-mod-pick]").forEach((b) => b.addEventListener("click", () => {
+      curMod = b.dataset.modPick;
+      window.TM_MOD_ACTIVE = curMod;
+      window.applyMod((window.TM_MODS || []).find((m) => m.id === curMod) || { id: "classic" });
+      cur.mode = document.documentElement.dataset.mode;   // a mod may have forced light/dark
+      draw();
+      post("/api/me/prefs", { mod: curMod }).then(() => { if ($("apStatus")) { $("apStatus").textContent = "Saved"; $("apStatus").className = "status ok"; } })
+        .catch((e) => { if ($("apStatus")) { $("apStatus").textContent = e.message; $("apStatus").className = "status err"; } });
+    }));
+    $("apInstall")?.addEventListener("click", async () => {
+      const p = window.TM_INSTALL; if (!p) return;
+      p.prompt(); try { await p.userChoice; } catch (e) { /* dismissed */ }
+      window.TM_INSTALL = null; draw();
+    });
   };
   const save = () => {
     window.setAppearance(cur);
@@ -9385,6 +9411,7 @@ async function init() {
   }
   // appearance: the person's saved choice (theme.js already applied this browser's last one)
   if (me.prefs) window.setAppearance(me.prefs);
+  window.loadMods?.();   // fetch installed mods + apply the person's active one (mods.js already painted the cached choice)
   $("appearanceBtn").addEventListener("click", showAppearance);
   // phone: the menu slides in; choosing a page or tapping beside it closes it
   $("menuBtn").addEventListener("click", (e) => { e.stopPropagation(); $("nav").classList.toggle("open"); });

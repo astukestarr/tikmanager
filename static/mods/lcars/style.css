@@ -1,0 +1,42 @@
+/* LCARS mod — layered over TikManager's token theme. Scoped to [data-mod="lcars"] so it only applies while active.
+   (The colours come from the mod's tokens; this sheet adds the LCARS shapes and typography.) */
+
+[data-mod="lcars"] body { letter-spacing: .015em; }
+
+[data-mod="lcars"] h1,
+[data-mod="lcars"] .card h2,
+[data-mod="lcars"] .nav-group > [data-toggle],
+[data-mod="lcars"] [data-view] {
+  text-transform: uppercase;
+  letter-spacing: .09em;
+}
+[data-mod="lcars"] h1 { color: #ff9966; font-weight: 800; }
+[data-mod="lcars"] .card h2 { color: #ffcc66; font-weight: 800; }
+
+/* pill-shaped controls — the LCARS signature */
+[data-mod="lcars"] .btn,
+[data-mod="lcars"] .pill,
+[data-mod="lcars"] .chip {
+  border-radius: 999px !important;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  font-weight: 700;
+}
+[data-mod="lcars"] .btn.primary { background: #ff9966; color: #000; border-color: #ff9966; }
+
+/* cards get the rounded corner + coloured sidebar look */
+[data-mod="lcars"] .card {
+  border-radius: 16px;
+  border: 1px solid #2a2030;
+  border-left: 10px solid #cc99cc;
+}
+[data-mod="lcars"] .tile { border-radius: 14px; }
+
+[data-mod="lcars"] a { color: #9999ff; }
+[data-mod="lcars"] .dot.on { background: #99cc99; }
+[data-mod="lcars"] .dot.off { background: #ff6b6b; }
+
+/* the sidebar brand block becomes an LCARS colour elbow */
+[data-mod="lcars"] .nav-brand { background: #ff9966; border-radius: 0 0 26px 0; padding: 14px 16px; }
+[data-mod="lcars"] .nav-brand .brand img { filter: brightness(0); }   /* dark wordmark on the amber block */
+[data-mod="lcars"] .nav-version { color: #cc99cc; letter-spacing: .08em; }

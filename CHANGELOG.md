@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.1 - 2026-12-02
+
+- **Install TikManager as an app (PWA), and Mods.** TikManager now ships a **service worker**, so Chrome/Edge (and
+  phones) can **install it as an app** — a windowed, fast-loading install that opens straight to your dashboard. Find
+  **Install TikManager as an app** in the appearance menu (or the browser's install icon).
+- **Mods** — downloadable look-and-feel packages chosen from the appearance menu. A mod restyles the whole app (colours,
+  shapes, typography) via CSS-variable tokens + an optional stylesheet; **TikManager Classic** is the standard look, and
+  a demo **LCARS** (Star Trek) mod shows what's possible. Your choice is saved to your account and follows you across
+  devices. Mods are **declarative only** (no code), so they're safe to install. Groundwork for a **community mod
+  library** (import/share mods, like the script library) lands next.
+
 ## 4.20.0 - 2026-12-02
 
 Stable release of the 4.20.0 line. Highlights:

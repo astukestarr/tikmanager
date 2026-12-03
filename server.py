@@ -90,6 +90,7 @@ from tasks import PLACEHOLDERS, Tasks, next_run
 from apikeys import ApiKeys, SCOPES as API_SCOPES
 from collectors import Collectors
 from gateways import Gateways
+from mods import Mods
 from kb import Kb
 from security import (MAX_FAILS, LOCK_SECONDS, SESSION_COOKIE, SESSION_SECONDS, RateLimiter, Sessions, check_password,
                       check_totp, cookie, derive, hash_password, new_totp_secret, password_problem, read_cookie, token,
@@ -206,7 +207,8 @@ isps = ISPs(db, settings, geo, wg, lambda: integ.config("cloudflare").get("token
 alerts.isps = isps   # technician roles and their permissions (Admin > Technicians > Roles)   # the bell: release notes and notices, acknowledged per person   # Flows pilot: Traffic Flow (IPFIX) over the tunnel
 apikeys = ApiKeys(db)                  # Admin > API access: tokens that let other systems pull data over /api/v1
 collectors = Collectors(db)            # Admin > Collectors: on-site agents that scan a client's LAN and report to IPAM
-gateways = Gateways(db, wg, backups.vault, poller.client, backups)   # Devices > Ubuntu Gateways: onsite Linux boxes managed over WireGuard
+gateways = Gateways(db, wg, backups.vault, poller.client, backups)   # Devices > Gateways: onsite Linux boxes managed over WireGuard
+mods = Mods(ROOT, settings.data_dir)   # downloadable look-and-feel packages (static/mods built-ins + data/mods imports) for the app / PWA
 kb = Kb(db)                            # Help Center > Knowledge Base: how-to articles technicians write
 api_limit = RateLimiter(300, 60)       # per key: 300 requests a minute
 login_limit = RateLimiter(10, 300)     # per IP
@@ -405,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
     def session(self):
         return sessions.get(read_cookie(self.headers.get("Cookie"), SESSION_COOKIE))
 
-    WAITING_OK = ("/api/me", "/api/logout", "/api/messages", "/api/messages/count", "/api/me/prefs", "/api/me/dashboard", "/api/whats-new", "/api/whats-new/seen", "/api/branding")
+    WAITING_OK = ("/api/me", "/api/logout", "/api/messages", "/api/messages/count", "/api/me/prefs", "/api/me/dashboard", "/api/mods", "/api/whats-new", "/api/whats-new/seen", "/api/branding")
 
     def require(self, tech=False, write=False, admin=False, perm=None):
         """The signed-in session, or an error. Technicians: write / admin / perm need a permission of their role - perm if
@@ -1262,6 +1264,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.static("invite.html")
         if m := re.fullmatch(r"/map/(base|detail)\.json", path):   # built-in map data (public domain, tools/build_map.py)
             return self.static(f"map/{m.group(1)}.json")
+        if path == "/sw.js":   # the PWA service worker, stamped with the running version so each release re-caches the shell
+            try:
+                js = (STATIC / "sw.js").read_text(encoding="utf-8")
+            except OSError:
+                raise HttpError(404, "Not found.")
+            body = ("self.__V=%s;\n" % json.dumps(__version__)) + js
+            return self.send(200, body.encode(), "application/javascript; charset=utf-8",
+                             headers=[("Cache-Control", "no-cache"), ("Service-Worker-Allowed", "/")])
+        if m := re.fullmatch(r"/mods/([a-z0-9][a-z0-9_-]{0,48})/([a-z0-9][a-z0-9._-]{0,64})", path):   # a mod's assets (style.css, logo, fonts) - same-origin so the strict CSP is satisfied
+            p = mods.file_path(m.group(1), m.group(2))
+            if not p:
+                raise HttpError(404, "Not found.")
+            ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+            return self.send(200, p.read_bytes(), ctype, headers=[("Cache-Control", "no-cache")])
         if re.fullmatch(r"/[a-z]+\.(js|css|svg)", path):
             return self.static(path[1:])
         if m := re.fullmatch(r"/fonts/([a-z0-9-]+\.woff2)", path):   # bundled UI font (Inter)
@@ -1270,7 +1286,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.static(path[1:])
         if path == "/manifest.webmanifest":   # lets phones and Chrome / Edge install TikManager as an app
             name = (brand.get().get("company") or "").strip()
-            body = {"name": f"{name} TikManager".strip() if name else "TikManager", "short_name": "TikManager", "start_url": "/#dashboard",
+            body = {"name": f"{name} TikManager".strip() if name else "TikManager", "short_name": "TikManager", "start_url": "/#dashboard/mine",
                     "scope": "/", "display": "standalone", "background_color": "#13233a", "theme_color": "#13233a",
                     "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
                               {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
@@ -1384,6 +1400,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/login/options":
             return self.json({"entra": settings.entra_configured, "oidc": settings.oidc_configured,
                               "oidc_label": settings.oidc_label or "Single sign-on", "dev": self.dev_login_allowed()})
+        if path == "/api/mods":   # installed look-and-feel packages (mods.py) + which one this person has active
+            s = self.require()
+            active = user_prefs(s["user_id"]).get("mod") or "classic"
+            if not mods.exists(active):
+                active = "classic"
+            return self.json({"mods": mods.list(), "active": active})
         if path == "/api/me":
             s = self.require()
             # A client login may span several clients (user_orgs). The top-bar picker chooses which one is in context;
@@ -2711,6 +2733,8 @@ class Handler(BaseHTTPRequestHandler):
                 prefs["theme"] = b["theme"]
             if b.get("mode") in MODES:
                 prefs["mode"] = b["mode"]
+            if "mod" in b and mods.exists(b.get("mod") or ""):   # the active look-and-feel mod (mods.py)
+                prefs["mod"] = b["mod"]
             db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(prefs), s["user_id"]))
             return self.json({"ok": True, "prefs": prefs})
         if path == "/api/me/dashboard":   # the signed-in person's "My dashboard" widget layout {widgets:[{id,x,y,w,h},...]}
