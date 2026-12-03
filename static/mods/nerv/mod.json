@@ -1,0 +1,37 @@
+{
+  "name": "NERV",
+  "author": "TikManager",
+  "version": "1.0.0",
+  "description": "Evangelion NERV terminal — stark orange and black, hazard-stripe frame, bone-white data panels, condensed uppercase type. A command monitor skin.",
+  "mode": "light",
+  "css": true,
+  "swatch": [
+    "#ff6a00",
+    "#0b0906",
+    "#efe9dc"
+  ],
+  "tokens": {
+    "--bg": "#0b0906",
+    "--panel": "#efe9dc",
+    "--panel-2": "#e4ddcb",
+    "--text": "#17120b",
+    "--muted": "#8a5a2a",
+    "--border": "#c9b48c",
+    "--accent": "#ff6a00",
+    "--accent-soft": "#ffe2cc",
+    "--on-accent": "#0b0906",
+    "--brand-accent": "#ff6a00",
+    "--good": "#1f9a3e",
+    "--bad": "#ff2d00",
+    "--warn": "#ff6a00",
+    "--info": "#0b8aa0",
+    "--nav-bg": "#0b0906",
+    "--nav-bg2": "#141008",
+    "--nav-text": "#ff6a00",
+    "--nav-muted": "#b7b1a4",
+    "--radius": "2px",
+    "--shadow": "none",
+    "--shadow-lift": "none"
+  },
+  "layout": true
+}

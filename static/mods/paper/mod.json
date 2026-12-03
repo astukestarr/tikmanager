@@ -1,0 +1,37 @@
+{
+  "name": "Paper Ledger",
+  "author": "TikManager",
+  "version": "1.0.0",
+  "description": "An inked estate ledger on aged parchment — serif lettering, gold rules, a leather margin and a wax seal. The data is the ink; the render is the paper.",
+  "mode": "light",
+  "css": true,
+  "swatch": [
+    "#8a6a2e",
+    "#f3e8c8",
+    "#8f1410"
+  ],
+  "tokens": {
+    "--bg": "#241a0e",
+    "--panel": "#f3e8c8",
+    "--panel-2": "#ecdcb4",
+    "--text": "#241307",
+    "--muted": "#6a4a1e",
+    "--border": "#b79a56",
+    "--accent": "#8a6a2e",
+    "--accent-soft": "#efe0b8",
+    "--on-accent": "#f3e8c8",
+    "--brand-accent": "#8a6a2e",
+    "--good": "#1f5a2a",
+    "--bad": "#8f1410",
+    "--warn": "#9a5a10",
+    "--info": "#2a5a86",
+    "--nav-bg": "#241a0e",
+    "--nav-bg2": "#2e2212",
+    "--nav-text": "#e8d7a8",
+    "--nav-muted": "#b79a56",
+    "--radius": "3px",
+    "--shadow": "none",
+    "--shadow-lift": "none"
+  },
+  "layout": true
+}

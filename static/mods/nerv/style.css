@@ -1,0 +1,84 @@
+/* NERV mod — Evangelion command monitor. Reshapes the whole layout (hazard-stripe frame, angular rail, bone-white data
+   panels on black) and restyles the real dashboard as far as CSS can take it. Scoped to [data-mod="nerv"]. No code, no
+   external fonts (CSP) — condensed system stacks + uppercase stand in for the show's lettering. */
+
+[data-mod="nerv"] { --n-o:#ff6a00; --n-r:#ff2d00; --n-blk:#0b0906; --n-pnl:#efe9dc; --n-ink:#17120b; --n-grn:#1f9a3e;
+  --n-cond:"Arial Narrow","Roboto Condensed","Oswald","Helvetica Neue Condensed",system-ui,sans-serif;
+  --n-haz:repeating-linear-gradient(-45deg,#ff6a00 0 10px,#0b0906 10px 20px); }
+
+[data-mod="nerv"] body, [data-mod="nerv"] .shell { background:#0b0906; }
+[data-mod="nerv"] h1, [data-mod="nerv"] h2, [data-mod="nerv"] .card h2, [data-mod="nerv"] .nav-brand, [data-mod="nerv"] .nv-badge {
+  font-family:var(--n-cond); font-stretch:condensed; }
+
+/* --- left sidebar -------------------------------------------------------------------------------------- */
+[data-mod="nerv"] .nav { background:#0b0906; gap:3px; padding:8px 0; }
+[data-mod="nerv"] .nav-brand { background:#0b0906; border:none; border-bottom:1px solid #3a2410; border-radius:0; }
+[data-mod="nerv"] .nav-brand .brand img { filter:brightness(0) saturate(100%) invert(54%) sepia(72%) saturate(3200%) hue-rotate(360deg) brightness(102%) contrast(104%); }
+[data-mod="nerv"] .nav-user { background:transparent; color:var(--n-o); }
+[data-mod="nerv"] .nav-user .nav-name, [data-mod="nerv"] .nav-user .nav-role { color:#d8cfbe; }
+[data-mod="nerv"] .nav-items button, [data-mod="nerv"] .nav-items a.nav-item, [data-mod="nerv"] .nav-group > [data-toggle] {
+  background:transparent; color:#c8bfae; text-transform:uppercase; font-weight:700; letter-spacing:.09em; border-radius:0;
+  border-left:4px solid transparent; padding:8px 14px; }
+[data-mod="nerv"] .nav-items button svg, [data-mod="nerv"] .nav-group > [data-toggle] svg { color:var(--n-o); }
+[data-mod="nerv"] .nav-items button:hover, [data-mod="nerv"] .nav-group > [data-toggle]:hover { background:rgba(255,106,0,.1); color:#fff; }
+[data-mod="nerv"] .nav-items button.active { background:var(--n-o); color:#0b0906; border-left-color:#fff; }
+[data-mod="nerv"] .nav-items button.active svg { color:#0b0906; }
+[data-mod="nerv"] .nav-group .nav-sub button { color:#b7b1a4; }
+[data-mod="nerv"] .nav-count { background:var(--n-r); color:#0b0906; border-radius:0; font-weight:700; }
+[data-mod="nerv"] .nav-version { color:var(--n-o); letter-spacing:.14em; text-transform:uppercase; }
+
+/* --- top bar ------------------------------------------------------------------------------------------- */
+[data-mod="nerv"] .top-sticky { background:#0b0906; }
+[data-mod="nerv"] .topbar { background:#0b0906; color:#f0eadd; border:1px solid #3a2410; border-top:4px solid var(--n-o); border-radius:0; min-height:50px; }
+[data-mod="nerv"] .topbar .icon-btn { color:var(--n-o); }
+[data-mod="nerv"] .topbar .ver-chip { background:var(--n-o); color:#0b0906; border-radius:0; font-weight:700; }
+[data-mod="nerv"] .topbar .ver-check, [data-mod="nerv"] .topbar .pill { border-radius:0; }
+[data-mod="nerv"] .topbar select, [data-mod="nerv"] .acct-av { border-radius:0; }
+[data-mod="nerv"] .main { padding:0 14px 40px; }
+
+/* --- content: bone-white panels on black -------------------------------------------------------------- */
+[data-mod="nerv"] h1 { color:var(--n-o); text-transform:uppercase; font-weight:800; letter-spacing:.1em; }
+[data-mod="nerv"] .dash-tabs a {
+  background:#0b0906; color:#c8bfae; border:1px solid #3a2410; border-radius:0; text-transform:uppercase;
+  font-weight:700; letter-spacing:.06em; padding:6px 16px; clip-path:polygon(8px 0,100% 0,100% 100%,0 100%); }
+[data-mod="nerv"] .dash-tabs a.on { background:var(--n-o); color:#0b0906; border-color:var(--n-o); }
+[data-mod="nerv"] .card {
+  background:var(--n-pnl); color:var(--n-ink); border:2px solid #0b0906; border-top:5px solid var(--n-o); border-radius:0;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%); }
+[data-mod="nerv"] .card h2 { color:var(--n-o); text-transform:uppercase; font-weight:800; letter-spacing:.08em; border-bottom:2px solid #c9b48c; padding-bottom:6px; }
+[data-mod="nerv"] .card .muted, [data-mod="nerv"] .card .small { color:#7a4a18; }
+[data-mod="nerv"] .tiles { gap:8px; }
+[data-mod="nerv"] .tile { background:var(--n-pnl); color:var(--n-ink); border:2px solid #0b0906; border-left:6px solid var(--n-o); border-radius:0; }
+[data-mod="nerv"] .tile .tile-n, [data-mod="nerv"] .tile b, [data-mod="nerv"] .tile strong { font-family:var(--n-cond); font-weight:800; color:#0b0906; }
+[data-mod="nerv"] .tile:nth-of-type(3n) { border-left-color:var(--n-r); }
+[data-mod="nerv"] .dash-bars .bar { background:rgba(120,70,20,.18); border-radius:0; }
+[data-mod="nerv"] .dash-bars .bar i { background:var(--n-o); border-radius:0; }
+[data-mod="nerv"] .btn, [data-mod="nerv"] .pill, [data-mod="nerv"] .chip { border-radius:0 !important; text-transform:uppercase; font-weight:700; letter-spacing:.05em; }
+[data-mod="nerv"] .btn.primary { background:var(--n-o); color:#0b0906; border-color:var(--n-o); }
+[data-mod="nerv"] a { color:#0b6b7a; }
+[data-mod="nerv"] .card a { color:#b2440a; font-weight:600; }
+[data-mod="nerv"] .dot.on { background:var(--n-grn); }
+[data-mod="nerv"] .dot.off { background:var(--n-r); }
+[data-mod="nerv"] .status.ok { color:var(--n-grn); } [data-mod="nerv"] .status.err, [data-mod="nerv"] .status.bad { color:var(--n-r); }
+[data-mod="nerv"] .status.warn { color:#b2440a; }
+[data-mod="nerv"] table thead th { color:var(--n-o); text-transform:uppercase; letter-spacing:.06em; border-bottom:2px solid #c9b48c; }
+[data-mod="nerv"] table td { border-bottom:1px solid #d7cbb0; }
+
+/* --- NERV frame (layout.html) -------------------------------------------------------------------------- */
+[data-mod="nerv"] #tm-mod-layout { background:#0b0906; }
+[data-mod="nerv"] .nv-frame { display:grid; grid-template-columns:200px 1fr; gap:8px; padding:8px; min-height:100vh; background:#0b0906; }
+[data-mod="nerv"] .nv-rail { display:flex; flex-direction:column; gap:4px; background:#0b0906; border:1px solid #3a2410; }
+[data-mod="nerv"] .nv-badge { background:var(--n-o); color:#0b0906; font-weight:800; font-size:1.7rem; letter-spacing:.1em; text-align:center; padding:8px 0 4px; }
+[data-mod="nerv"] .nv-kana { color:#cfc7b8; text-align:center; font-size:.62rem; letter-spacing:.34em; padding-bottom:8px; border-bottom:1px solid #3a2410; }
+[data-mod="nerv"] .nv-nav { flex:1; min-height:0; overflow:auto; }
+[data-mod="nerv"] .nv-nav .nav { position:static; height:auto; width:auto; background:transparent; overflow:visible; border:none; padding:6px 0; }
+[data-mod="nerv"] .nv-nav .nav-brand { display:none; }
+[data-mod="nerv"] .nv-haz { height:16px; background:var(--n-haz); }
+[data-mod="nerv"] .nv-maincol { display:flex; flex-direction:column; gap:8px; min-width:0; }
+[data-mod="nerv"] .nv-header { display:flex; flex-direction:column; }
+[data-mod="nerv"] .nv-haz-h { height:8px; }
+[data-mod="nerv"] .nv-top { display:flex; }
+[data-mod="nerv"] .nv-top .top-sticky { position:static; width:100%; }
+[data-mod="nerv"] .nv-top .topbar { margin:0; height:100%; border-top:none; }
+[data-mod="nerv"] .nv-body { flex:1; min-width:0; }
+[data-mod="nerv"] .nv-body .main { padding:0 6px 30px; }

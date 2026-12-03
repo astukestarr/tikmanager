@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.10 - 2026-12-03
+
+- **Two more full-layout mods: NERV and Paper Ledger.** Building on the LCARS console, two new built-in example mods
+  reshape the whole interface, not just the colours. **NERV** is an Evangelion-style command monitor — a hazard-stripe
+  frame, an angular sidebar, bone-white data panels on black and condensed uppercase labels. **Paper Ledger** turns the
+  dashboard into an inked estate ledger on aged parchment — a leather margin, gold rules, serif lettering and a wax seal,
+  with the parchment grain drawn in-page from an inline SVG (no external images). Both are declarative (tokens + CSS + a
+  slotted `layout.html`, no code) and reskin the real dashboard, so importing this kind of mod stays safe. Pick either
+  from the appearance menu.
+
 ## 4.21.0-beta.9 - 2026-12-02
 
 - **Mods can now rearrange the whole interface (layout templates).** A mod may supply a `layout.html` - an HTML frame
