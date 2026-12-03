@@ -94,8 +94,17 @@ class Poller:
             chosen, old = None, {}
         new = {}
         for i in self.isp_links(ifaces, chosen):
-            n, up, addr = i["name"], bool(i.get("running")) and not i.get("disabled"), i.get("ip") or ""
+            if i.get("disabled"):
+                continue   # an admin-disabled interface is a decommissioned link, not a down internet link
+            n, up, addr = i["name"], bool(i.get("running")), i.get("ip") or ""
             o = old.get(n)
+            # Only treat it as a real internet link once we've seen it up at least once. A link that has never been
+            # up (no prior "up" history and no address ever) is a not-ready PPPoE, an empty or bridged port, or a
+            # mislabeled interface - not an outage - so don't track or alarm it until it actually comes up. A genuine
+            # link that is down now but was up before this check shipped is kept, seeded from its last-known address.
+            ever = up or bool((o or {}).get("ever_up")) or bool((o or {}).get("addr"))
+            if not up and not ever:
+                continue
             label = f"{n}" + (f" ({i['comment']})" if i.get("comment") else "")
             if o and o["up"] != up:
                 self.db.event(d["id"], d["org_id"], "link up" if up else "link down",
@@ -103,7 +112,8 @@ class Poller:
             elif o and up and o.get("addr") and addr and addr != o["addr"]:
                 self.db.event(d["id"], d["org_id"], "link address", f"Internet link {label} changed address: {o['addr']} -> {addr}")
             new[n] = {"up": up, "addr": addr or (o or {}).get("addr", ""), "since": o["since"] if o and o["up"] == up else now,
-                      "comment": i.get("comment") or "", "type": i.get("type") or "", "active": bool(i.get("default_route"))}
+                      "comment": i.get("comment") or "", "type": i.get("type") or "", "active": bool(i.get("default_route")),
+                      "ever_up": bool(ever)}
         self.db.run("UPDATE devices SET isp_state=? WHERE id=?", (json.dumps(new), d["id"]))
 
     def track_bgp(self, d, cl, now):

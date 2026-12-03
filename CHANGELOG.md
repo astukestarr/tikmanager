@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.1-beta.1 - 2026-12-03
+
+- **Fixed false "internet link down" alarms.** The internet-link monitor was flagging interfaces that had never
+  actually carried internet — an administratively **disabled** port, a not-yet-connected PPPoE, or an empty/bridged
+  interface — as links that were "down for N days." It now only tracks and alarms a link once it has genuinely been
+  up at least once, and ignores disabled interfaces entirely. Genuine links that are down now but were up before this
+  fix are preserved (seeded from their last-known address), so real outages still alarm. Clears on the next poll after
+  upgrade.
+
 ## 4.21.0 - 2026-12-03
 
 Stable release of the 4.21.0 line. Highlights:
