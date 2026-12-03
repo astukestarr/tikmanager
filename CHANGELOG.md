@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.13 - 2026-12-03
+
+- **Full-layout mods now look right in the installed app.** A layout mod's frame expects the management sidebar, which
+  the installed app (PWA) hides to stay dashboards-only — so the frame's nav column showed up as an empty rail. In the
+  installed app, mods now apply their colours and panel styling without the frame, so a themed dashboard stays clean and
+  intentional; the full frame still appears in a normal browser tab.
+
 ## 4.21.0-beta.12 - 2026-12-03
 
 - **The appearance menu now labels each mod "Full layout" or "Colour only".** So it's clear which mods rebuild the whole

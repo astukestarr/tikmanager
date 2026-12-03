@@ -93,7 +93,9 @@
     layoutOn = true;
   }
   async function setLayout(id, on) {
-    if (!on) { clearLayout(); return; }
+    // In the installed app (dashboards-only PWA) the management sidebar is hidden, so a frame's nav slot would be empty
+    // and its rail would look broken. There, apply the mod's colours and CSS but skip the layout frame.
+    if (!on || document.documentElement.hasAttribute("data-pwa")) { clearLayout(); return; }
     try {
       const html = await fetch("/mods/" + encodeURIComponent(id) + "/layout.html").then((r) => (r.ok ? r.text() : ""));
       if (html) applyLayout(sanitizeLayout(html));
