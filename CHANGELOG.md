@@ -3,6 +3,27 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.20.0 - 2026-12-02
+
+Stable release of the 4.20.0 line. Highlights:
+
+- **Gateways** (Devices → Gateways): onsite Linux boxes TikManager manages over WireGuard — build the "good" WireGuard
+  tunnels from a gateway out to remote routers and Windows/laptop clients, instead of attaching IPsec to a client's
+  firewall. Runs on **any popular Linux distribution**, and includes a managed **nftables host firewall**, **automatic
+  OS updates**, a **self-updating agent**, per-gateway setup guides, and the always-present **TikManager Master** view.
+- **My dashboard & dashboard templates**: a per-user drag-and-drop widget grid, plus saveable/publishable dashboard
+  templates and admin control over the standard boards.
+- **More RouterOS monitoring**: certificate expiry, LTE/cellular, PoE power-cycle, containers, a fleet firewall-exposure
+  audit, VRRP high availability, cloud/DNS and bandwidth queues; a fleet-wide **WiFi** view with guest access; and a new
+  **Vulnerabilities** page (missed security releases + known CVEs).
+- **Router Wizards**: Dual-WAN (failover and PCC load-balancing) and experimental MPLS/VPLS core builds.
+- **Config change feed** over nightly backups, the **Official MikroTik docs** reader, community script-library sources,
+  a visual refresh, and collapsible cards throughout.
+- Numerous fixes, including the one-click upgrade button and a navigation bug that could re-render a router over other
+  pages.
+
+Per-beta detail for 4.20.0-beta.1 … .43 follows.
+
 ## 4.20.0-beta.43 - 2026-12-02
 
 - **Gateways run on any popular Linux distribution** (renamed from "Ubuntu Gateways"). The installer now detects the
