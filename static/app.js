@@ -4444,8 +4444,10 @@ function showAppearance() {
     }));
     $("apInstall")?.addEventListener("click", async () => {
       const p = window.TM_INSTALL; if (!p) return;
-      p.prompt(); try { await p.userChoice; } catch (e) { /* dismissed */ }
-      window.TM_INSTALL = null; draw();
+      $("dlg").close();   // close this modal FIRST, or Chrome's install dialog opens behind it (top layer) and seems to do nothing
+      p.prompt();
+      try { await p.userChoice; } catch (e) { /* dismissed */ }
+      window.TM_INSTALL = null;
     });
   };
   const save = () => {

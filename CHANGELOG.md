@@ -3,6 +3,12 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.2 - 2026-12-02
+
+- **Fix: the "Install as an app" button appeared to do nothing.** It lives in the appearance menu, which is a modal
+  dialog, so the browser's native install prompt was opening *behind* it. The button now closes the menu first, so the
+  install prompt shows.
+
 ## 4.21.0-beta.1 - 2026-12-02
 
 - **Install TikManager as an app (PWA), and Mods.** TikManager now ships a **service worker**, so Chrome/Edge (and
