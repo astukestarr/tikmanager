@@ -4424,8 +4424,9 @@ function showAppearance() {
       ${window.TM_INSTALL ? `<div class="actions"><button class="btn" type="button" id="apInstall">Install TikManager as an app</button><span class="spacer"></span></div>` : ""}
       <div class="actions"><span class="spacer"></span><span class="status" id="apStatus"></span><button class="btn" type="button" data-close>Done</button></div>`;
     $("apBody").querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => $("dlg").close()));
-    // swatch colours come from data attributes (no inline styles: the security policy forbids them)
-    $("apBody").querySelectorAll(".ap-theme").forEach((b) => {
+    // swatch colours come from data attributes (no inline styles: the security policy forbids them). Only the theme
+    // cards have the .sb/.pg swatch + data-side/data-acc; the mod cards reuse .ap-theme styling but are coloured below.
+    $("apBody").querySelectorAll("[data-theme-pick]").forEach((b) => {
       b.querySelector(".sb").style.background = b.dataset.side;
       b.style.setProperty("--sw-accent", b.dataset.acc);
     });

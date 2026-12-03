@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.3 - 2026-12-02
+
+- **Fix: the appearance menu's buttons (Install app, and the mode / theme / mod pickers) stopped responding.** The new
+  Mod cards reuse the theme-card styling, and the theme-swatch colouring loop assumed every such card has a colour
+  swatch — it didn't on the mod cards, so it threw partway through and aborted the rest of the menu's setup, leaving
+  those buttons without their click handlers. The colouring is now scoped to the theme cards only. (This is what made
+  "Install as an app" seem dead; beta.2's modal fix was real but not the cause.)
+
 ## 4.21.0-beta.2 - 2026-12-02
 
 - **Fix: the "Install as an app" button appeared to do nothing.** It lives in the appearance menu, which is a modal
