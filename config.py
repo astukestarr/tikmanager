@@ -80,6 +80,7 @@ class Settings:
     # where new versions come from (GitHub owner/repo) - root-owned settings file only, never the web pages, because the
     # root updater installs whatever this points at
     update_repo: str = field(default_factory=lambda: env("TM_UPDATE_REPO", "astukestarr/tikmanager"))
+    mods_repo: str = field(default_factory=lambda: env("TM_MODS_REPO", "astukestarr/tikmanager-mods"))   # community look-and-feel mod library (modlib.py)
     update_check: bool = field(default_factory=lambda: env("TM_UPDATE_CHECK", "1").lower() not in ("0", "false", "no"))
     observatory: str = field(default_factory=lambda: env("TM_OBSERVATORY", "1"))
     winbox_ports: str = field(default_factory=lambda: env("TM_WINBOX_PORTS", "40000-40049"))   # Winbox relay port pool (winbox.py)   # weekly Mozilla Observatory scan of the public URL

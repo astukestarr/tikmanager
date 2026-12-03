@@ -91,6 +91,7 @@ from apikeys import ApiKeys, SCOPES as API_SCOPES
 from collectors import Collectors
 from gateways import Gateways
 from mods import Mods
+from modlib import ModLibrary, ModLibraryError
 from kb import Kb
 from security import (MAX_FAILS, LOCK_SECONDS, SESSION_COOKIE, SESSION_SECONDS, RateLimiter, Sessions, check_password,
                       check_totp, cookie, derive, hash_password, new_totp_secret, password_problem, read_cookie, token,
@@ -209,6 +210,7 @@ apikeys = ApiKeys(db)                  # Admin > API access: tokens that let oth
 collectors = Collectors(db)            # Admin > Collectors: on-site agents that scan a client's LAN and report to IPAM
 gateways = Gateways(db, wg, backups.vault, poller.client, backups)   # Devices > Gateways: onsite Linux boxes managed over WireGuard
 mods = Mods(ROOT, settings.data_dir)   # downloadable look-and-feel packages (static/mods built-ins + data/mods imports) for the app / PWA
+modlib = ModLibrary(lambda: settings.mods_repo)   # the community mod library (a GitHub repo) to browse and import mods from
 kb = Kb(db)                            # Help Center > Knowledge Base: how-to articles technicians write
 api_limit = RateLimiter(300, 60)       # per key: 300 requests a minute
 login_limit = RateLimiter(10, 300)     # per IP
@@ -1406,6 +1408,15 @@ class Handler(BaseHTTPRequestHandler):
             if not mods.exists(active):
                 active = "classic"
             return self.json({"mods": mods.list(), "active": active})
+        if path == "/api/mods/library":   # browse the community mod library (a GitHub repo) - admins import from it
+            self.require(tech=True, admin=True)
+            try:
+                lst = modlib.listing(refresh=q.get("refresh") == "1")
+            except ModLibraryError as e:
+                return self.json({"error": str(e), "repo": settings.mods_repo, "mods": []})
+            installed = {m["id"] for m in mods.list()}
+            return self.json({"repo": lst["repo"], "url": lst["url"],
+                              "mods": [{**m, "installed": m["id"] in installed} for m in lst["mods"]]})
         if path == "/api/me":
             s = self.require()
             # A client login may span several clients (user_orgs). The top-bar picker chooses which one is in context;
@@ -2737,6 +2748,20 @@ class Handler(BaseHTTPRequestHandler):
                 prefs["mod"] = b["mod"]
             db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(prefs), s["user_id"]))
             return self.json({"ok": True, "prefs": prefs})
+        if path == "/api/mods/import":   # admins add a mod to this install - from the library ({id}) or pasted ({meta, css})
+            self.require(tech=True, admin=True)
+            b = self.body()
+            try:
+                pkg = modlib.fetch(str(b["id"])) if b.get("id") else {"meta": b.get("meta") or b, "css": b.get("css"), "assets": {}}
+                mid = mods.import_mod(pkg)
+            except (ModLibraryError, ValueError) as e:
+                raise HttpError(400, str(e))
+            return self.json({"ok": True, "id": mid, "mods": mods.list()})
+        if mm := re.fullmatch(r"/api/mods/([a-z0-9][a-z0-9_-]{0,48})/delete", path):   # admins remove an imported mod
+            self.require(tech=True, admin=True)
+            if not mods.remove(mm.group(1)):
+                raise HttpError(404, "No such imported mod (built-ins can't be removed).")
+            return self.json({"ok": True, "mods": mods.list()})
         if path == "/api/me/dashboard":   # the signed-in person's "My dashboard" widget layout {widgets:[{id,x,y,w,h},...]}
             b = self.body()
             widgets = []

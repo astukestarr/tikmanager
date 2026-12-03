@@ -10,10 +10,21 @@ same-origin from `/mods/<id>/...`. Which mod is active is per-person (users.pref
 """
 import json
 import re
+import shutil
 from pathlib import Path
 
 ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,48}")        # mod ids and asset filenames: tight, no path traversal
 FILE_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,64}")
+
+def sanitize_css(css):
+    """Make an imported mod's stylesheet safe to serve (it's served same-origin, so the strict CSP already blocks
+    external loads - this is defence in depth). Strip @import, CSS expressions, and any url() pointing off-origin."""
+    out = str(css or "")[:300000]
+    out = re.sub(r"@import[^;]*;", "", out, flags=re.I)                 # no pulling in external stylesheets
+    out = re.sub(r"expression\s*\(", "(", out, flags=re.I)             # old-IE css expressions
+    out = re.sub(r"url\(\s*['\"]?\s*(?:https?:|//|javascript:|data:text/html)[^)]*\)", "none", out, flags=re.I)
+    return out
+
 
 CLASSIC = {"id": "classic", "name": "TikManager Classic", "author": "TikManager", "version": "",
            "description": "The standard TikManager look - your chosen colour theme and light/dark mode.",
@@ -85,3 +96,34 @@ class Mods:
             if d in p.parents and p.is_file():
                 return p
         return None
+
+    # --- importing + removing community mods (data/mods) ----------------------------------------------------------
+    def import_mod(self, pkg):
+        """Store a downloaded or pasted mod under data/mods/<id>/. pkg = {meta, css, assets:{name: bytes}}. The metadata
+        is normalized and the CSS sanitized (no code is ever stored - tokens + CSS + images only). Returns the id."""
+        meta = pkg.get("meta") if isinstance(pkg.get("meta"), dict) else (pkg if isinstance(pkg, dict) else {})
+        mid = str(meta.get("id") or "").lower()
+        if not ID_RE.fullmatch(mid) or mid == "classic":
+            raise ValueError("A mod id must be lowercase letters, digits, - or _ (and can't be 'classic').")
+        clean = self._meta({**meta, "id": mid, "builtin": False})
+        has_css = bool(pkg.get("css"))
+        d = self.data_dir / mid
+        d.mkdir(parents=True, exist_ok=True)
+        stored = {k: clean[k] for k in ("name", "author", "version", "description", "tokens", "mode", "swatch")}
+        stored["css"] = has_css
+        (d / "mod.json").write_text(json.dumps(stored, indent=2), encoding="utf-8")
+        (d / "style.css").write_text(sanitize_css(pkg.get("css")), encoding="utf-8") if has_css else None
+        for name, data in (pkg.get("assets") or {}).items():
+            if FILE_RE.fullmatch(name or "") and isinstance(data, (bytes, bytearray)) and len(data) < 4 * 1024 * 1024:
+                (d / name).write_bytes(data)
+        return mid
+
+    def remove(self, mid):
+        """Delete an imported mod (built-ins and 'classic' can't be removed). Returns True if something was removed."""
+        if not ID_RE.fullmatch(mid or "") or mid == "classic":
+            return False
+        d = (self.data_dir / mid).resolve()
+        if d.is_dir() and self.data_dir.resolve() in d.parents:
+            shutil.rmtree(d, ignore_errors=True)
+            return True
+        return False

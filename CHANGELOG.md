@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.6 - 2026-12-02
+
+- **Community mod library.** Administrators can now **import mods** into the install — appearance menu → *Browse the
+  mod library*. It browses a GitHub repository of community mods (each a folder with a `mod.json`, `style.css` and image
+  assets), imports one with a click, lets you remove imported ones, or paste a mod from a file. Imported CSS is
+  sanitized and served same-origin; mods carry **no code** (tokens + CSS + images only), so importing one is safe. The
+  repository is set with `TM_MODS_REPO` (default `astukestarr/tikmanager-mods`). Everyone can then pick any installed
+  mod from the appearance menu.
+
 ## 4.21.0-beta.5 - 2026-12-02
 
 - **PWA: the header auto-hides for a clean dashboard.** In the installed app the top bar tucks away; bring it back by

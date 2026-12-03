@@ -1214,3 +1214,10 @@ details.card[open] > summary { margin-bottom: 10px; }
 :root[data-pwa].pwa-head .pwa-tab svg { transform: rotate(180deg); }
 :root[data-pwa].pwa-pin .pwa-tab, :root[data-pwa].pwa-pin .pwa-peek { display: none; }   /* off the dashboard the header stays visible, so the tab is redundant */
 :root[data-pwa].pwa-pin .main { padding-top: 0; }
+
+/* Mod library dialog (admin: browse / import / remove community mods) */
+.ml-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 8px 0 16px; }
+.ml-card { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+.ml-card .ml-meta { flex: 1; min-width: 0; }
+.ml-sw { display: inline-flex; flex: none; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
+.ml-sw i { width: 14px; height: 30px; display: block; }

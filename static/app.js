@@ -4422,7 +4422,8 @@ function showAppearance() {
           <span class="ap-swatch mod-sw">${(m.swatch || []).slice(0, 3).map((c) => `<i data-c="${esc(c)}"></i>`).join("") || `<i data-c="var(--accent)"></i><i data-c="var(--panel)"></i><i data-c="var(--bg)"></i>`}</span>
           <span class="ap-name">${esc(m.name)}${on ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>` : ""}</span></button>`;
       }).join("")}</div>
-      <p class="small muted">Mods restyle the whole app. <b>TikManager Classic</b> is the standard look. More mods — and a community library to share them — are on the way.</p>
+      <p class="small muted">Mods restyle the whole app. <b>TikManager Classic</b> is the standard look.${me.is_admin ? "" : " More mods can be added by an administrator from the mod library."}</p>
+      ${me.is_admin ? `<div class="actions"><button class="btn" type="button" id="apModLib">Browse the mod library…</button><span class="spacer"></span></div>` : ""}
       ${window.TM_INSTALL ? `<div class="actions"><button class="btn" type="button" id="apInstall">Install TikManager as an app</button><span class="spacer"></span></div>` : ""}
       <div class="actions"><span class="spacer"></span><span class="status" id="apStatus"></span><button class="btn" type="button" data-close>Done</button></div>`;
     $("apBody").querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => $("dlg").close()));
@@ -4452,6 +4453,7 @@ function showAppearance() {
       try { await p.userChoice; } catch (e) { /* dismissed */ }
       window.TM_INSTALL = null;
     });
+    $("apModLib")?.addEventListener("click", () => { $("dlg").close(); modLibraryDialog(); });
   };
   const save = () => {
     window.setAppearance(cur);
@@ -4461,6 +4463,58 @@ function showAppearance() {
   };
   dialog(`<h2>Appearance</h2><div id="apBody"></div>`);
   draw();
+}
+
+// Admin: browse the community mod library (a GitHub repo), import mods into this install, remove imported ones, or
+// paste one from a file. Mods are declarative (tokens + CSS + images) - no code - so importing one is safe.
+async function modLibraryDialog() {
+  dialog(`<h2>Mod library</h2><div id="mlBody"><p class="muted">Loading…</p></div>`);
+  $("dlg").classList.add("wide");
+  const swatches = (m) => `<span class="ml-sw">${(m.swatch || []).slice(0, 3).map((c) => `<i data-c="${esc(c)}"></i>`).join("") || `<i data-c="var(--panel)"></i>`}</span>`;
+  const card = (m, btn) => `<div class="ml-card">${swatches(m)}<div class="ml-meta"><b>${esc(m.name)}</b>${m.author ? ` <span class="small muted">· ${esc(m.author)}</span>` : ""}
+    <div class="small muted">${esc(m.description || "")}</div></div>${btn}</div>`;
+  const draw = async () => {
+    let d;
+    try { d = await api("/api/mods/library"); } catch (e) { $("mlBody").innerHTML = `<p class="status err">${esc(e.message)}</p><div class="actions"><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></div>`; wire(); return; }
+    const installed = (window.TM_MODS || []).filter((m) => !m.builtin);
+    $("mlBody").innerHTML = `
+      <p class="small muted">Import community mods from <span class="mono">${esc(d.repo || "the library")}</span> — importing adds a mod to this install for everyone to choose.${d.error ? ` <span class="status warn">${esc(d.error)}</span>` : ""}</p>
+      ${(d.mods || []).length ? `<div class="ml-grid">${d.mods.map((m) => card(m, m.installed ? `<span class="pill ok">installed</span>` : `<button class="btn small" type="button" data-import="${esc(m.id)}">Import</button>`)).join("")}</div>`
+        : (d.error ? "" : `<p class="muted small">No mods in the library yet.</p>`)}
+      <h3>Installed mods</h3>
+      ${installed.length ? `<div class="ml-grid">${installed.map((m) => card(m, `<button class="btn small" type="button" data-rmmod="${esc(m.id)}">Remove</button>`)).join("")}</div>`
+        : `<p class="muted small">Only the built-ins (TikManager Classic, LCARS) are installed so far.</p>`}
+      <details class="wn-hist"><summary>Import a mod from a file</summary>
+        <p class="small muted">Paste a mod's JSON — a <span class="mono">mod.json</span> with the stylesheet added as a <span class="mono">"css"</span> string.</p>
+        <textarea id="mlPaste" class="note" rows="6" placeholder='{"id":"mymod","name":"My mod","mode":"dark","tokens":{"--accent":"#ff8800","--bg":"#101014"},"css":"[data-mod=\\"mymod\\"] .card{border-radius:18px}"}'></textarea>
+        <div class="actions"><button class="btn" type="button" id="mlPasteGo">Import pasted mod</button><span class="status" id="mlMsg"></span></div></details>
+      <div class="actions"><span class="spacer"></span><button class="btn" type="button" data-close>Done</button></div>`;
+    wire();
+  };
+  const wire = () => {
+    $("mlBody").querySelectorAll(".ml-sw i").forEach((i) => { i.style.background = i.dataset.c; });
+    $("mlBody").querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => $("dlg").close()));
+    $("mlBody").querySelectorAll("[data-import]").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true; b.textContent = "Importing…";
+      try { const r = await post("/api/mods/import", { id: b.dataset.import }); window.TM_MODS = r.mods; draw(); }
+      catch (e) { b.disabled = false; b.textContent = "Import"; alert(e.message); }
+    }));
+    $("mlBody").querySelectorAll("[data-rmmod]").forEach((b) => b.addEventListener("click", async () => {
+      if (!confirm("Remove this mod from the install? Anyone using it is switched back to Classic.")) return;
+      try {
+        const r = await post(`/api/mods/${b.dataset.rmmod}/delete`, {}); window.TM_MODS = r.mods;
+        if (window.TM_MOD_ACTIVE === b.dataset.rmmod) { window.applyMod({ id: "classic" }); window.TM_MOD_ACTIVE = "classic"; post("/api/me/prefs", { mod: "classic" }).catch(() => {}); }
+        draw();
+      } catch (e) { alert(e.message); }
+    }));
+    $("mlPasteGo")?.addEventListener("click", async () => {
+      let meta;
+      try { meta = JSON.parse($("mlPaste").value); } catch { $("mlMsg").textContent = "That isn't valid JSON."; $("mlMsg").className = "status err"; return; }
+      try { const r = await post("/api/mods/import", { meta, css: meta.css }); window.TM_MODS = r.mods; $("mlMsg").textContent = `Imported "${meta.id}".`; $("mlMsg").className = "status ok"; draw(); }
+      catch (e) { $("mlMsg").textContent = e.message; $("mlMsg").className = "status err"; }
+    });
+  };
+  await draw();
 }
 
 // --- network map behind one router (Internet -> router -> networks -> switches / APs -> device groups) -------------------
