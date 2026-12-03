@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.8 - 2026-12-02
+
+- **Four themed example mods** (pop-culture look-and-feel packs), to show what mods can do and to get you started:
+  **Star Wars** (deep-space black, crawl-yellow, Sith-red alerts), **Lord of the Rings** (parchment + One-Ring gold,
+  serif), **Harry Potter** (candlelit Gryffindor maroon + gold + scarlet, serif), and **Star Trek: Starfleet** (a sleek
+  dark command console in Starfleet blue; the classic **LCARS** mod is still here too). Pick one from the appearance menu.
+
 ## 4.21.0-beta.7 - 2026-12-02
 
 - **Microsoft-style account bubble.** The top bar now shows a round **account avatar** instead of your name — your

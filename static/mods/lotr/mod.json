@@ -1,0 +1,31 @@
+{
+  "name": "Lord of the Rings",
+  "author": "TikManager",
+  "version": "1.0.0",
+  "description": "Middle-earth — aged parchment, ink-brown text and One-Ring gold, with a dark map-leather sidebar. Elegant serif headings.",
+  "mode": "light",
+  "css": true,
+  "swatch": ["#9c6b1f", "#4e7d3a", "#a1301f"],
+  "tokens": {
+    "--bg": "#efe6d0",
+    "--panel": "#f7f0de",
+    "--panel-2": "#efe4c9",
+    "--text": "#3b2e1c",
+    "--muted": "#7c6a4c",
+    "--border": "#d8c6a0",
+    "--accent": "#9c6b1f",
+    "--accent-soft": "#eaddbd",
+    "--on-accent": "#fff8ea",
+    "--brand-accent": "#9c6b1f",
+    "--good": "#4e7d3a",
+    "--bad": "#a1301f",
+    "--warn": "#b07b1e",
+    "--info": "#4a6b8a",
+    "--nav-bg": "#2a2015",
+    "--nav-bg2": "#342818",
+    "--nav-text": "#e8d6a8",
+    "--nav-muted": "#b7a279",
+    "--radius": "10px",
+    "--shadow": "0 1px 2px rgba(60,44,20,.12)"
+  }
+}

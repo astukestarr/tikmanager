@@ -1,0 +1,31 @@
+{
+  "name": "Star Trek: Starfleet",
+  "author": "TikManager",
+  "version": "1.0.0",
+  "description": "A sleeker Trek than LCARS — a dark Starfleet console in command blue, with division gold and ops red. (Prefer the classic? The LCARS mod is still here.)",
+  "mode": "dark",
+  "css": true,
+  "swatch": ["#3f8ee0", "#d4a017", "#e0443b"],
+  "tokens": {
+    "--bg": "#05080f",
+    "--panel": "#0b1222",
+    "--panel-2": "#0f1a2e",
+    "--text": "#dfe8f5",
+    "--muted": "#7fa8d8",
+    "--border": "#1a2b45",
+    "--accent": "#3f8ee0",
+    "--accent-soft": "#0e2744",
+    "--on-accent": "#ffffff",
+    "--brand-accent": "#3f8ee0",
+    "--good": "#2bbf8a",
+    "--bad": "#e0443b",
+    "--warn": "#d4a017",
+    "--info": "#3f8ee0",
+    "--nav-bg": "#05080f",
+    "--nav-bg2": "#0b1222",
+    "--nav-text": "#5aa6ec",
+    "--nav-muted": "#7fa8d8",
+    "--radius": "18px",
+    "--shadow": "0 0 0 1px rgba(63,142,224,.15)"
+  }
+}

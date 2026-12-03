@@ -1,0 +1,11 @@
+/* Harry Potter mod — scoped to [data-mod="harrypotter"]. Gryffindor: gold serif headings, scarlet danger, candlelit panels. */
+[data-mod="harrypotter"] h1, [data-mod="harrypotter"] .card h2 { font-family: "Palatino Linotype", Palatino, Georgia, serif; }
+[data-mod="harrypotter"] h1 { color: #d3a625; font-weight: 700; letter-spacing: .02em; }
+[data-mod="harrypotter"] .card { border: 1px solid #3a241a; border-radius: 8px; border-left: 4px solid #9b1b1b; background: linear-gradient(180deg, #24150f, #1c1009); }
+[data-mod="harrypotter"] .card h2 { color: #e9c75a; }
+[data-mod="harrypotter"] .btn.primary { background: #9b1b1b; color: #f3e6c8; border-color: #7a1414; }
+[data-mod="harrypotter"] .pill, [data-mod="harrypotter"] .chip { border-radius: 999px; }
+[data-mod="harrypotter"] .pill.ok, [data-mod="harrypotter"] .status.ok { color: #d3a625; }
+[data-mod="harrypotter"] .dot.off, [data-mod="harrypotter"] .status.err { color: #e0564e; }
+[data-mod="harrypotter"] a { color: #c9a86a; }
+[data-mod="harrypotter"] .nav-brand { background: #1a0f0b; border-bottom: 2px solid #9b1b1b; }

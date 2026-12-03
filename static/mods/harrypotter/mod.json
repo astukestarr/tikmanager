@@ -1,0 +1,31 @@
+{
+  "name": "Harry Potter",
+  "author": "TikManager",
+  "version": "1.0.0",
+  "description": "Hogwarts, Gryffindor common room — candlelit maroon-black, old-gold accents, scarlet for danger, parchment text. Serif headings.",
+  "mode": "dark",
+  "css": true,
+  "swatch": ["#d3a625", "#9b1b1b", "#efe3c8"],
+  "tokens": {
+    "--bg": "#140d0a",
+    "--panel": "#20140f",
+    "--panel-2": "#2a1813",
+    "--text": "#efe3c8",
+    "--muted": "#c9a86a",
+    "--border": "#3a241a",
+    "--accent": "#d3a625",
+    "--accent-soft": "#2e2008",
+    "--on-accent": "#1a1008",
+    "--brand-accent": "#d3a625",
+    "--good": "#5a9e5a",
+    "--bad": "#9b1b1b",
+    "--warn": "#d3a625",
+    "--info": "#7a6fb0",
+    "--nav-bg": "#0f0907",
+    "--nav-bg2": "#1a0f0b",
+    "--nav-text": "#d3a625",
+    "--nav-muted": "#b08a4a",
+    "--radius": "8px",
+    "--shadow": "0 2px 8px rgba(0,0,0,.5)"
+  }
+}

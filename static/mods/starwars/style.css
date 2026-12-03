@@ -1,0 +1,12 @@
+/* Star Wars mod — scoped to [data-mod="starwars"]. Imperial console: sharp edges, uppercase, a crawl-yellow underline. */
+[data-mod="starwars"] h1, [data-mod="starwars"] .card h2, [data-mod="starwars"] [data-view] {
+  text-transform: uppercase; letter-spacing: .12em;
+}
+[data-mod="starwars"] h1 { color: #ffe81f; font-weight: 800; border-bottom: 2px solid rgba(255,232,31,.5); padding-bottom: 6px; display: inline-block; }
+[data-mod="starwars"] .card { border-radius: 6px; border: 1px solid #1e2636; }
+[data-mod="starwars"] .card h2 { color: #cfe3ff; }
+[data-mod="starwars"] .btn, [data-mod="starwars"] .pill, [data-mod="starwars"] .chip { border-radius: 4px; text-transform: uppercase; letter-spacing: .06em; }
+[data-mod="starwars"] .btn.primary { background: #ffe81f; color: #000; border-color: #ffe81f; }
+[data-mod="starwars"] .dot.off, [data-mod="starwars"] .status.err { color: #ff2a2a; }
+[data-mod="starwars"] a { color: #4aa8ff; }
+[data-mod="starwars"] .nav-brand { background: #0c0f18; border-bottom: 2px solid #ffe81f; }

@@ -1,0 +1,10 @@
+/* Lord of the Rings mod — scoped to [data-mod="lotr"]. Parchment + serif, gold rules, a leather-dark sidebar. */
+[data-mod="lotr"] h1, [data-mod="lotr"] .card h2 { font-family: Georgia, "Times New Roman", serif; letter-spacing: .01em; }
+[data-mod="lotr"] h1 { color: #7a4e14; font-weight: 700; }
+[data-mod="lotr"] .card { border: 1px solid #d8c6a0; border-radius: 10px; border-top: 3px solid #9c6b1f; }
+[data-mod="lotr"] .card h2 { color: #6b4a18; }
+[data-mod="lotr"] .btn.primary { background: #9c6b1f; color: #fff8ea; border-color: #8a5d19; }
+[data-mod="lotr"] .pill, [data-mod="lotr"] .chip { border-radius: 999px; }
+[data-mod="lotr"] a { color: #8a5d19; text-decoration-color: #c9a85e; }
+[data-mod="lotr"] .nav-items button.active { background: #9c6b1f; color: #fff8ea; }
+[data-mod="lotr"] .nav-brand { background: #342818; }

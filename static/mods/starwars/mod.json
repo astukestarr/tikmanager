@@ -1,0 +1,32 @@
+{
+  "name": "Star Wars",
+  "author": "TikManager",
+  "version": "1.0.0",
+  "description": "A galaxy far, far away — deep-space black, Imperial grey panels and that unmistakable opening-crawl yellow. Sith-red alerts.",
+  "mode": "dark",
+  "css": true,
+  "swatch": ["#ffe81f", "#4aa8ff", "#ff2a2a"],
+  "tokens": {
+    "--bg": "#05070d",
+    "--panel": "#0c0f18",
+    "--panel-2": "#11151f",
+    "--text": "#e9ecf5",
+    "--muted": "#8aa0c0",
+    "--border": "#1e2636",
+    "--accent": "#ffe81f",
+    "--accent-soft": "#2a2708",
+    "--on-accent": "#000000",
+    "--brand-accent": "#ffe81f",
+    "--good": "#46d369",
+    "--bad": "#ff2a2a",
+    "--warn": "#ffb020",
+    "--info": "#4aa8ff",
+    "--nav-bg": "#05070d",
+    "--nav-bg2": "#0c0f18",
+    "--nav-text": "#ffe81f",
+    "--nav-muted": "#8aa0c0",
+    "--radius": "6px",
+    "--shadow": "none",
+    "--shadow-lift": "0 0 0 1px rgba(255,232,31,.12)"
+  }
+}

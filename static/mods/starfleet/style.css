@@ -1,0 +1,11 @@
+/* Star Trek: Starfleet mod — scoped to [data-mod="starfleet"]. Clean dark console, rounded, command-blue accents. */
+[data-mod="starfleet"] h1 { color: #5aa6ec; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+[data-mod="starfleet"] [data-view] { text-transform: uppercase; letter-spacing: .06em; }
+[data-mod="starfleet"] .card { border-radius: 18px; border: 1px solid #1a2b45; background: linear-gradient(180deg, #0c1326, #0a1020); }
+[data-mod="starfleet"] .card h2 { color: #9fc4ef; }
+[data-mod="starfleet"] .btn, [data-mod="starfleet"] .pill, [data-mod="starfleet"] .chip { border-radius: 999px; }
+[data-mod="starfleet"] .btn.primary { background: #3f8ee0; color: #fff; border-color: #3f8ee0; }
+[data-mod="starfleet"] .dot.on { background: #2bbf8a; }
+[data-mod="starfleet"] .dot.off { background: #e0443b; }
+[data-mod="starfleet"] a { color: #5aa6ec; }
+[data-mod="starfleet"] .nav-brand { background: #0b1222; border-bottom: 2px solid #3f8ee0; }
