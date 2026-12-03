@@ -68,7 +68,13 @@ class ModLibrary:
             return self._cache
         info = self._gh(f"/repos/{repo}")
         branch = info.get("default_branch") or "main"
-        tree = {} if not info.get("size") else (self._gh(f"/repos/{repo}/git/trees/{urllib.parse.quote(branch)}?recursive=1") or {})
+        # Read the file tree directly rather than trusting the repo's `size` field: GitHub reports 0 bytes for the first
+        # few minutes after a repository's initial push, which would otherwise make a freshly-seeded library look empty.
+        try:
+            tree = self._gh(f"/repos/{repo}/git/trees/{urllib.parse.quote(branch)}?recursive=1") or {}
+        except ModLibraryError:
+            tree = {}          # a genuinely empty repo has no tree yet
+
         ids = [m.group(1) for t in (tree.get("tree") or [])
                if t.get("type") == "blob" and (m := MOD_DIR.fullmatch(t.get("path", "")))]
         mods = []

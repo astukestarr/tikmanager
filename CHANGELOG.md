@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.0-beta.11 - 2026-12-03
+
+- **Mod library fix: a freshly-created library repository now lists its mods.** The library skipped reading a repository
+  that GitHub still reported as 0 bytes — the `size` field lags for a few minutes after a repository's first push — so a
+  brand-new `tikmanager-mods` showed "No mods in the library yet" even though the mods were already pushed. It now reads
+  the repository's file tree directly and treats only a genuinely empty repo as empty.
+
 ## 4.21.0-beta.10 - 2026-12-03
 
 - **Two more full-layout mods: NERV and Paper Ledger.** Building on the LCARS console, two new built-in example mods
