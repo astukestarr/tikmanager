@@ -3,6 +3,25 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.21.1-beta.3 - 2026-12-04
+
+- **Remote access: hand out a config by Copy or QR, not just a file.** A router's Remote access tab now offers a
+  **Copy / QR** option next to the RMM script and .conf download. It reveals the person's WireGuard config once (same
+  one-time key) so you can **copy** it — ideal for a **Mac**, where you paste into WireGuard's *Add empty tunnel* — or
+  **scan the QR** with the WireGuard phone app (*Create from QR code*). No file to move onto a remote machine, which
+  was the sore point when setting a Mac up over a remote-support session. The built-in QR generator (`qr.js`) now goes
+  up to version 20 so a full tunnel config fits. Added a **Remote access** section to the in-app Manual.
+
+## 4.21.1-beta.2 - 2026-12-04
+
+- **Scheduled tasks now show how many routers they'll run on, live.** When you build or edit a task, the **Runs on**
+  heading shows a running count — e.g. *runs on 32 routers* — that updates as you change **All routers**, **Clients**,
+  **Groups**, **Tags** or individual routers, and lists the first several by name. Picking a client (or group/tag) has
+  always scoped the run to that client's adopted routers; previously the dialog gave no feedback that it had, and the
+  individual-router picker's "0 selected" could look like nothing was chosen. The task itself resolved correctly either
+  way — this just makes the scope visible before you save. (New `POST /api/tasks/preview` resolves the selection exactly
+  as the task will.)
+
 ## 4.21.1-beta.1 - 2026-12-03
 
 - **Fixed false "internet link down" alarms.** The internet-link monitor was flagging interfaces that had never

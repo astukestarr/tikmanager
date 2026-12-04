@@ -4070,6 +4070,14 @@ class Handler(BaseHTTPRequestHandler):
                 db.run("DELETE FROM router_groups WHERE id=?", (g["id"],))
                 db.audit(s["email"], "group deleted", g["name"], self.client_ip())
             return self.json({"ok": True})
+        if path == "/api/tasks/preview":   # live "runs on N routers" count for the task dialog (resolves the same way the task will)
+            self.require(tech=True)
+            t = self.body().get("targets") or {}
+            t = {"all": bool(t.get("all")),
+                 **{k: [int(x) for x in t.get(k) or [] if str(x).isdigit()] for k in ("orgs", "groups", "devices")},
+                 "tags": [str(x)[:32] for x in t.get("tags") or []]}
+            routers = tasks.resolve(t)
+            return self.json({"count": len(routers), "names": [r["name"] for r in routers[:15]]})
         if path == "/api/tasks":   # create / update a scheduled task
             s = self.require(tech=True, write=True)
             b = self.body()

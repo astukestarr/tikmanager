@@ -3755,21 +3755,22 @@ async function tasksView() {
 }
 
 // router picker used by tasks and groups: search + client filter + checkboxes
-function routerPicker(el, ref, selected) {
+function routerPicker(el, ref, selected, onChange) {
   const sel = new Set(selected);
+  const ping = () => onChange && onChange();
   let q = "", org = "";
   const draw = () => {
     const rows = ref.routers.filter((r) => (!org || String(r.org_id) === org) && (!q || `${r.name} ${r.org || ""} ${r.model || ""}`.toLowerCase().includes(q)));
     el.querySelector(".rp-list").innerHTML = rows.map((r) => `<label class="chk"><input type="checkbox" value="${r.id}" ${sel.has(r.id) ? "checked" : ""}>
       <span class="dot ${r.online ? "on" : "off"}"></span>${esc(r.name)} <span class="muted small">${esc(r.org || "")}</span></label>`).join("") || `<span class="muted small">No routers match.</span>`;
-    el.querySelectorAll(".rp-list input").forEach((c) => c.addEventListener("change", () => { c.checked ? sel.add(+c.value) : sel.delete(+c.value); el.querySelector(".rp-count").textContent = `${sel.size} selected`; }));
+    el.querySelectorAll(".rp-list input").forEach((c) => c.addEventListener("change", () => { c.checked ? sel.add(+c.value) : sel.delete(+c.value); el.querySelector(".rp-count").textContent = `${sel.size} selected`; ping(); }));
     el.querySelector(".rp-count").textContent = `${sel.size} selected`;
   };
   el.innerHTML = `<div class="row"><input type="search" class="rp-q" placeholder="Search routers"><select class="rp-org"><option value="">All clients</option>${ref.orgs.map((o) => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}</select>
     <button class="btn" type="button">Select shown</button><span class="small muted rp-count"></span></div><div class="rp-list"></div>`;
   el.querySelector(".rp-q").addEventListener("input", (e) => { q = e.target.value.toLowerCase(); draw(); });
   el.querySelector(".rp-org").addEventListener("change", (e) => { org = e.target.value; draw(); });
-  el.querySelector(".row .btn").addEventListener("click", () => { el.querySelectorAll(".rp-list input").forEach((c) => sel.add(+c.value)); draw(); });
+  el.querySelector(".row .btn").addEventListener("click", () => { el.querySelectorAll(".rp-list input").forEach((c) => sel.add(+c.value)); draw(); ping(); });
   draw();
   return () => [...sel];
 }
@@ -3786,7 +3787,7 @@ function taskEditor(t, ref, scripts, preset = {}) {
     <div id="tUpBox" class="grid2"><label class="field">Update channel <select id="tChan"><option value="">Router's current channel</option><option value="stable">stable</option><option value="long-term">long-term</option></select></label>
       <label class="chk"><input type="checkbox" id="tFw" ${o.firmware !== false ? "checked" : ""}> Also RouterBOARD firmware</label></div>
     ${ref.upTicket ? `<label class="chk" id="tTicketBox"><input type="checkbox" id="tTicket" ${o.cw_ticket ? "checked" : ""}> Open a ConnectWise ticket for each upgrade - attach the backup, and close it when the upgrade finishes</label>` : ""}
-    <h3>Runs on</h3>
+    <h3>Runs on <span class="small muted" id="tOnRun"></span></h3>
     <label class="chk"><input type="checkbox" id="tAll" ${tg.all ? "checked" : ""}> All routers</label>
     <div id="tPick"><div class="grid2"><label class="field">Clients <select id="tOrgs" multiple size="4">${ref.orgs.map((x) => `<option value="${x.id}" ${(tg.orgs || []).includes(x.id) ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
       <label class="field">Groups <select id="tGroups" multiple size="4">${ref.groups.map((g) => `<option value="${g.id}" ${(tg.groups || []).includes(g.id) ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>
@@ -3810,7 +3811,23 @@ function taskEditor(t, ref, scripts, preset = {}) {
   $("tChan").value = o.channel || "";
   $("tKind").value = t?.kind || preset.kind || "once";
   $("tOffline").value = t?.offline || "skip";
-  const pick = routerPicker($("tRouters"), ref, tg.devices || []);
+  let pvSeq = 0, pvTimer = null;
+  const preview = () => {   // show, live, how many routers the whole selection (All / Clients / Groups / Tags / individual) will actually run on
+    clearTimeout(pvTimer);
+    pvTimer = setTimeout(async () => {
+      const my = ++pvSeq, out = $("tOnRun");
+      const body = { all: $("tAll").checked, orgs: [...$("tOrgs").selectedOptions].map((x) => +x.value), groups: [...$("tGroups").selectedOptions].map((x) => +x.value), tags: $("tTags") ? [...$("tTags").selectedOptions].map((x) => x.value) : [], devices: pick() };
+      try {
+        const r = await post("/api/tasks/preview", { targets: body });
+        if (my !== pvSeq || !out) return;
+        out.textContent = r.count ? `— ${r.count} router${r.count === 1 ? "" : "s"}${r.names && r.names.length ? ": " + r.names.join(", ") + (r.count > r.names.length ? ", …" : "") : ""}` : "— none selected yet";
+      } catch { if (my === pvSeq && out) out.textContent = ""; }
+    }, 250);
+  };
+  const pick = routerPicker($("tRouters"), ref, tg.devices || [], preview);
+  ["tOrgs", "tGroups"].forEach((id) => $(id).addEventListener("change", preview));
+  $("tTags")?.addEventListener("change", preview);
+  $("tAll").addEventListener("change", preview);
   const sync = () => {
     const up = $("tAction").value === "upgrade", k = $("tKind").value;
     $("tScriptBox").classList.toggle("hidden", up); $("tUpBox").classList.toggle("hidden", !up); $("tBackupBox").classList.toggle("hidden", up);
@@ -3824,6 +3841,7 @@ function taskEditor(t, ref, scripts, preset = {}) {
   ["tAction", "tKind", "tAll"].forEach((id) => $(id).addEventListener("change", sync));
   $("tAt").addEventListener("focus", () => { document.querySelector("[name=tOnceWhen][value=at]").checked = true; });
   sync();
+  preview();
   $("tSave").addEventListener("click", async () => {
     const k = $("tKind").value, onceAt = document.querySelector("[name=tOnceWhen]:checked").value === "at";
     const body = { id: t?.id, name: $("tName").value, action: $("tAction").value, script_id: $("tScript").value, channel: $("tChan").value, firmware: $("tFw").checked, cw_ticket: $("tTicket")?.checked || false,
@@ -6826,7 +6844,8 @@ async function raTab(d, note) {
       <td class="nowrap">${u.download && rw ? (raLinks[`${d.id}:${u.id}`]
           ? `<a class="btn small primary" href="${raLinks[`${d.id}:${u.id}`]}&format=ps1" download data-radl="${u.id}" title="PowerShell for your RMM (run as SYSTEM): installs WireGuard and this tunnel as an always-on service - the person never handles a file. One download only.">RMM install script</a>
              <a class="btn small" href="${raLinks[`${d.id}:${u.id}`]}" download data-radl="${u.id}" title="The .conf file to import by hand. One download only - it holds their private key, which TikManager then deletes">.conf file</a>
-             <div class="small muted">one download - pick one</div>`
+             <button class="btn small" type="button" data-raqr="${u.id}" title="Show the config to copy (Mac / Windows: paste into WireGuard → Add empty tunnel) or scan it as a QR code (phone). Shown once - it holds their private key, which TikManager then deletes.">Copy / QR</button>
+             <div class="small muted">one reveal - pick one</div>`
           : `<button class="btn small" type="button" data-ralink="${u.id}" title="Makes a new one-time download link">Get download link</button>`)
         : u.downloaded_at ? `<span class="small muted">config handed out ${ago(u.downloaded_at)}</span>` : u.download ? `<span class="small muted">config not downloaded yet</span>` : `<span class="small muted">config expired</span>`}</td>
       <td class="nowrap">${rw ? `<button class="btn small" type="button" data-raoff="${u.id}" data-on="${u.disabled ? 1 : 0}" title="${u.disabled ? "Let them connect again with the same config" : "Stop them connecting for now - same config when you enable them again"}">${u.disabled ? "Enable" : "Disable"}</button>
@@ -6978,6 +6997,20 @@ async function raTab(d, note) {
     delete raLinks[`${d.id}:${a.dataset.radl}`];
     setTimeout(() => raTab(d, "Config downloaded - TikManager has deleted its copy of the key."), 1500);
   }));
+  document.querySelectorAll("[data-raqr]").forEach((b) => b.addEventListener("click", async () => {
+    const uid = b.dataset.raqr, url = raLinks[`${d.id}:${uid}`];
+    if (!url) return;
+    b.disabled = true;
+    try {
+      const r = await fetch(url, { headers: { "X-CSRF-Token": me?.csrf || "" } });   // same one-time endpoint as the .conf download - reading it spends the key
+      if (!r.ok) throw new Error((await r.text().catch(() => "")) || "Couldn't get the config.");
+      const conf = await r.text();
+      const u = (x.users || []).find((y) => String(y.id) === uid) || {};
+      delete raLinks[`${d.id}:${uid}`];
+      raConfigDialog(u.name || "Remote access", conf);
+      setTimeout(() => raTab(d, "Config revealed - TikManager has deleted its copy of the key. Paste it into WireGuard, or scan the QR."), 300);
+    } catch (e) { b.disabled = false; say("raUStatus", e.message); }
+  }));
   document.querySelectorAll("[data-ralink]").forEach((b) => b.addEventListener("click", async () => {
     b.disabled = true;
     try {
@@ -7003,6 +7036,30 @@ async function raTab(d, note) {
     try { await post(`/api/devices/${d.id}/ra/users/${b.dataset.rarevoke}/revoke`); raTab(d, `${esc(b.dataset.name)} can no longer connect.`); }
     catch (e) { b.disabled = false; b.textContent = "Revoke"; say("raUStatus", e.message); }
   }));
+}
+
+// one-time reveal of a person's WireGuard config: copy it (Mac/Windows paste into "Add empty tunnel") or scan the QR (phone)
+function raConfigDialog(name, conf) {
+  const qr = window.tmQrSvg ? window.tmQrSvg(conf) : null;
+  dialog(`<h2>WireGuard config — ${esc(name)}</h2>
+    <p class="small muted">Shown once - it holds the private key, which TikManager has now deleted. Don't email it.</p>
+    <div class="ra-cfg">
+      <div class="ra-cfg-text">
+        <textarea id="raCfgText" class="mono" rows="11" readonly spellcheck="false" onclick="this.select()">${esc(conf)}</textarea>
+        <div class="row u-mt6"><button class="btn primary" type="button" id="raCfgCopy">Copy config</button><span class="status small" id="raCfgMsg"></span></div>
+        <p class="small muted u-mt6"><b>Mac / Windows:</b> open WireGuard → <b>Add empty tunnel…</b> (the ＋ button), delete the sample text, paste this, Save.</p>
+      </div>
+      <div class="ra-cfg-qr">${qr
+        ? `${qr}<p class="small muted"><b>Phone:</b> WireGuard app → <b>＋</b> → <b>Create from QR code</b>, then scan.</p>`
+        : `<p class="small muted">This config is too long for a QR code - use <b>Copy config</b> and paste it in.</p>`}</div>
+    </div>
+    <div class="actions"><button class="btn" type="button" data-close>Done</button></div>`);
+  $("dlg").classList.add("wide");
+  $("raCfgCopy").addEventListener("click", async () => {
+    const msg = (t, ok) => { $("raCfgMsg").textContent = t; $("raCfgMsg").className = `status small ${ok ? "ok" : "err"}`; };
+    try { await navigator.clipboard.writeText(conf); msg("Copied.", true); }
+    catch { const t = $("raCfgText"); t.focus(); t.select(); msg("Press Ctrl/⌘-C to copy."); }
+  });
 }
 
 // --- site-to-site VPN (WireGuard, hub and spoke) ----------------------------------------------------------------------

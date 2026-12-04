@@ -770,6 +770,10 @@ tr.row-off td { opacity: .6; }
 tr.ra-new td { background: var(--accent-soft); }
 .ra-warn { border: 1px solid var(--warn); border-left-width: 4px; border-radius: 8px; padding: 8px 12px; margin: 8px 0 12px; }
 .ra-warn ul { margin: 4px 0 0 18px; padding: 0; } .ra-warn li { margin: 2px 0; }
+.ra-cfg { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: start; }
+.ra-cfg-text { min-width: 0; } .ra-cfg-text textarea { width: 100%; resize: vertical; }
+.ra-cfg-qr { text-align: center; } .ra-cfg-qr svg { width: 200px; height: 200px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+@media (max-width: 640px) { .ra-cfg { grid-template-columns: 1fr; } }
 .h-fixes { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 8px 0 12px; }
 /* small spacing helpers (inline style attributes are blocked by the CSP) */
 .u-my8 { margin: 8px 0; }

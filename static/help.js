@@ -204,6 +204,16 @@ const MANUAL = [
     { id: "vpn", title: "Site-to-site VPN", body: [
       "**Site-to-site VPN** manages hub-and-spoke WireGuard between sites — one client per tunnel. For a quick one-off link between two routers, reach for the **WireGuard Builder** wizard instead; this page is for the standing, multi-site picture.",
     ] },
+    { id: "remoteaccess", title: "Remote access (WireGuard into a router)", body: [
+      "A router's **Remote access** tab (technicians) gives individual people a WireGuard VPN straight into that site — an SSTP replacement, per router. Set it up once: a UDP port, an address range for the people connecting, the address they connect to (the router's public IP, or its **IP Cloud** DNS name), and what the tunnel carries — the office networks only (split tunnel) or everything. TikManager backs the router up, then adds a WireGuard interface and the firewall rules, all tagged so **Remove** takes out exactly what it added.",
+      "**Each person** gets their own key pair (generated here; only their peer is added on the router, so revoking one doesn't touch anyone else). Give them only the servers and services they need, and an **expiry date** for temps and contractors. The **connection log** shows who connected, from where and when, and flags a key used from two places at once or a brand-new address.",
+      { h: "Handing out a config — one reveal, three ways" },
+      "A person's config holds their private key, so TikManager hands it over **once** and then deletes its copy. Pick whichever suits the device:",
+      "• **RMM install script** (Windows, best) — PowerShell you run from your RMM as SYSTEM; it installs WireGuard and the tunnel as an always-on service, so the person never handles a file.",
+      "• **.conf file** — the file to import by hand (Windows: *Add Tunnel → Import from file*).",
+      "• **Copy / QR** — shows the config to **copy** (best for a **Mac**: open WireGuard → **Add empty tunnel…**, delete the sample, paste, Save) and as a **QR code** to **scan on a phone** (WireGuard app → **＋** → **Create from QR code**). No file to move onto the machine — handy over a remote-support session.",
+      "All three spend the same one-time key, so pick one. If a reveal is interrupted (the page was reloaded before it was used), **Get download link** mints a fresh one-time link; if the key is already gone, revoke the person and add them again.",
+    ] },
   ] },
 
   { group: "Monitoring", items: [
@@ -267,6 +277,7 @@ const MANUAL = [
     ] },
     { id: "tasks", title: "Tasks & scripts", body: [
       "Keep a library of RouterOS scripts and run them against one router or a group, now or on a schedule. **Tasks** is the record of those scheduled runs and firmware jobs, with the result from each router.",
+      "When you build a task, pick who it runs on in any mix: **All routers**, whole **Clients**, **Groups**, **Tags**, or individual routers. The **Runs on** heading shows a live count — e.g. *runs on 32 routers* — so you can see exactly what a client or group resolves to before you save. Picking a client runs the task on every one of that client's adopted routers; you don't also have to tick them individually.",
       { h: "Community library" },
       "On the **Scripts** tab, **Community library** browses ready-made RouterOS scripts shared by other TikManager users (reviewed by the library's owner before they're added). Importing one copies it into your own list — nothing runs until you run it, and anything worth a second look is flagged first.",
       "Tick **Also include eworm-de/routeros-scripts** at the top of the library to fold in that large external community framework as well. Those come straight from the eworm-de project (GPL-3.0) and aren't TikManager-reviewed, so they're marked with an **eworm** tag — read each one before importing.",
