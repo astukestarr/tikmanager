@@ -1157,6 +1157,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"types": ipam.device_types()})
             if path == "/api/ipam/locations":
                 return self.json({"locations": ipam.locations(org or q.get("org"))})
+            if m := re.fullmatch(r"/api/ipam/locations/(\d+)/buildings", path):
+                return self.json({"buildings": ipam.buildings(int(m.group(1)))})
+            if m := re.fullmatch(r"/api/ipam/buildings/(\d+)/rooms", path):
+                return self.json({"rooms": ipam.rooms(int(m.group(1)))})
+            if m := re.fullmatch(r"/api/ipam/rooms/(\d+)/racks", path):
+                return self.json({"racks": ipam.racks(room_id=int(m.group(1)))})
+            if path == "/api/ipam/rooms":
+                return self.json({"rooms": ipam.all_rooms(org or q.get("org"))})
             if path == "/api/ipam/devices":
                 return self.json({"devices": ipam.devices_list(org or q.get("org"))})
             if path == "/api/ipam/racks":
@@ -1211,6 +1219,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"id": ipam.location_save(b, who)})
             if m := re.fullmatch(r"/api/ipam/locations/(\d+)/delete", path):
                 ipam.location_delete(int(m.group(1))); return self.json({"ok": True})
+            if path == "/api/ipam/buildings":
+                return self.json({"id": ipam.building_save(b, who)})
+            if m := re.fullmatch(r"/api/ipam/buildings/(\d+)/delete", path):
+                ipam.building_delete(int(m.group(1))); return self.json({"ok": True})
+            if path == "/api/ipam/rooms":
+                return self.json({"id": ipam.room_save(b, who)})
+            if m := re.fullmatch(r"/api/ipam/rooms/(\d+)/delete", path):
+                ipam.room_delete(int(m.group(1))); return self.json({"ok": True})
             if path == "/api/ipam/devices":
                 return self.json({"id": ipam.device_save(b, who)})
             if m := re.fullmatch(r"/api/ipam/devices/(\d+)/delete", path):

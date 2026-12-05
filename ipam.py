@@ -87,6 +87,7 @@ class Ipam:
         except ValueError:
             self.reserved = ipaddress.ip_network("10.77.0.0/16")
         self._seed_types()
+        self._backfill_hierarchy()
 
     _BUILTIN_TYPES = [("Router", "router"), ("Switch", "switch"), ("Access point", "ap"), ("Gateway", "gateway"),
                       ("Firewall", "firewall"), ("Server", "server"), ("Storage", "storage"), ("UPS", "ups"),
@@ -100,6 +101,26 @@ class Ipam:
                     self.db.run("INSERT INTO ipam_device_types (name, icon, builtin) VALUES (?,?,1)", (name, icon))
         except Exception:
             pass   # a brand-new database may not have the table yet on the very first boot; next call seeds it
+
+    def _backfill_hierarchy(self):
+        """One-time migration for pre-existing flat data: give every location that has no building a default
+        'Main Office' building and a 'Data Room' room, and adopt that location's existing racks into the Data Room.
+        Idempotent - only touches locations with zero buildings, so it's a no-op on every boot after the first."""
+        try:
+            now = self._now()
+            orphans = self.db.q("SELECT id FROM ipam_locations WHERE id NOT IN (SELECT location_id FROM ipam_buildings)")
+            for l in orphans:
+                bid = self.db.run("INSERT INTO ipam_buildings (name, location_id, created_by, created_at, updated_at) "
+                                  "VALUES ('Main Office',?,?,?,?)", (l["id"], "system", now, now))
+                rid = self.db.run("INSERT INTO ipam_rooms (name, building_id, created_by, created_at, updated_at) "
+                                  "VALUES ('Data Room',?,?,?,?)", (bid, "system", now, now))
+                # move the location's existing racks (attached by location_id) into its new Data Room...
+                had = self.db.one("SELECT COUNT(*) AS n FROM ipam_racks WHERE location_id=? AND room_id IS NULL", (l["id"],))
+                self.db.run("UPDATE ipam_racks SET room_id=? WHERE location_id=? AND room_id IS NULL", (rid, l["id"]))
+                if not (had and had["n"]):   # ...or seed a default "Rack 1" when the location had none, so every Data Room has a rack
+                    self._seed_rack(rid, "system")
+        except Exception:
+            pass   # tables may not exist yet on the very first boot; next start backfills
 
     # --- small helpers ------------------------------------------------------------------------------------------
     def _now(self):
@@ -582,7 +603,8 @@ class Ipam:
     def locations(self, org_id=None):
         where = "WHERE l.org_id=?" if org_id else ""
         args = (int(org_id),) if org_id else ()
-        return self.db.q(f"SELECT l.*, o.name AS org, (SELECT COUNT(*) FROM ipam_devices d WHERE d.location_id=l.id) AS devices "
+        return self.db.q(f"SELECT l.*, o.name AS org, (SELECT COUNT(*) FROM ipam_devices d WHERE d.location_id=l.id) AS devices, "
+                        f"(SELECT COUNT(*) FROM ipam_buildings b WHERE b.location_id=l.id) AS buildings "
                         f"FROM ipam_locations l LEFT JOIN orgs o ON o.id=l.org_id {where} ORDER BY l.name", args)
 
     def location_save(self, b, user):
@@ -595,11 +617,96 @@ class Ipam:
             self.db.run("UPDATE ipam_locations SET name=?, address=?, org_id=?, notes=?, updated_at=? WHERE id=?",
                         (name, str(b.get("address") or "")[:300] or None, org_id, str(b.get("notes") or "")[:1000] or None, now, int(b["id"])))
             return int(b["id"])
-        return self.db.run("INSERT INTO ipam_locations (name, address, org_id, notes, created_by, created_at) VALUES (?,?,?,?,?,?)",
-                           (name, str(b.get("address") or "")[:300] or None, org_id, str(b.get("notes") or "")[:1000] or None, user, now))
+        lid = self.db.run("INSERT INTO ipam_locations (name, address, org_id, notes, created_by, created_at) VALUES (?,?,?,?,?,?)",
+                          (name, str(b.get("address") or "")[:300] or None, org_id, str(b.get("notes") or "")[:1000] or None, user, now))
+        self._seed_building(lid, user)   # every location starts with a "Main Office" building (-> "Data Room" -> "Rack 1")
+        return lid
 
     def location_delete(self, lid):
         self.db.run("DELETE FROM ipam_locations WHERE id=?", (int(lid),))
+
+    # --- buildings & rooms (a location's physical hierarchy: Location > Building > Room > Rack) ------------------
+    def _room_location(self, room_id):
+        """(location_id, org_id) for a room, walked up room -> building -> location."""
+        r = self.db.one("SELECT l.id AS loc, l.org_id AS org FROM ipam_rooms rm "
+                        "JOIN ipam_buildings b ON b.id=rm.building_id JOIN ipam_locations l ON l.id=b.location_id WHERE rm.id=?",
+                        (int(room_id),))
+        return (r["loc"], r["org"]) if r else (None, None)
+
+    def _seed_building(self, location_id, user, name="Main Office"):
+        """Create a building and its default 'Data Room' room (which seeds a 'Rack 1'). Returns the building id."""
+        now = self._now()
+        bid = self.db.run("INSERT INTO ipam_buildings (name, location_id, created_by, created_at, updated_at) VALUES (?,?,?,?,?)",
+                          (name, int(location_id), user, now, now))
+        self._seed_room(bid, user)
+        return bid
+
+    def _seed_room(self, building_id, user, name="Data Room"):
+        """Create a room and its default 'Rack 1'. Returns the room id."""
+        now = self._now()
+        rid = self.db.run("INSERT INTO ipam_rooms (name, building_id, created_by, created_at, updated_at) VALUES (?,?,?,?,?)",
+                          (name, int(building_id), user, now, now))
+        self._seed_rack(rid, user)
+        return rid
+
+    def _seed_rack(self, room_id, user, name="Rack 1"):
+        """Create a default rack in a room (location/org kept in step with the room). Returns the rack id."""
+        loc, org = self._room_location(room_id)
+        now = self._now()
+        return self.db.run("INSERT INTO ipam_racks (name, size_u, org_id, location_id, room_id, created_by, created_at, updated_at) "
+                           "VALUES (?,?,?,?,?,?,?,?)", (name, 42, org, loc, int(room_id), user, now, now))
+
+    def buildings(self, location_id):
+        return self.db.q("""SELECT b.*,
+            (SELECT COUNT(*) FROM ipam_rooms r WHERE r.building_id=b.id) AS rooms,
+            (SELECT COUNT(*) FROM ipam_racks k JOIN ipam_rooms r ON r.id=k.room_id WHERE r.building_id=b.id) AS racks
+            FROM ipam_buildings b WHERE b.location_id=? ORDER BY b.name""", (int(location_id),))
+
+    def building_save(self, b, user):
+        name = str(b.get("name") or "").strip()[:120]
+        if not name:
+            raise IpamError("Give the building a name.")
+        now = self._now()
+        if b.get("id"):
+            self.db.run("UPDATE ipam_buildings SET name=?, notes=?, updated_at=? WHERE id=?",
+                        (name, str(b.get("notes") or "")[:1000] or None, now, int(b["id"])))
+            return int(b["id"])
+        location_id = int(b["location_id"]) if b.get("location_id") else None
+        if not location_id or not self.db.one("SELECT 1 FROM ipam_locations WHERE id=?", (location_id,)):
+            raise IpamError("A building needs a location.")
+        bid = self.db.run("INSERT INTO ipam_buildings (name, location_id, notes, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                          (name, location_id, str(b.get("notes") or "")[:1000] or None, user, now, now))
+        self._seed_room(bid, user)   # a new building starts with a "Data Room" room (-> "Rack 1")
+        return bid
+
+    def building_delete(self, bid):
+        self.db.run("DELETE FROM ipam_buildings WHERE id=?", (int(bid),))   # rooms cascade; their racks keep their data, lose the room
+
+    def rooms(self, building_id):
+        return self.db.q("""SELECT r.*,
+            (SELECT COUNT(*) FROM ipam_racks k WHERE k.room_id=r.id) AS racks,
+            (SELECT COUNT(*) FROM ipam_devices d JOIN ipam_racks k ON k.id=d.rack_id WHERE k.room_id=r.id AND d.rack_u IS NOT NULL) AS devices
+            FROM ipam_rooms r WHERE r.building_id=? ORDER BY r.name""", (int(building_id),))
+
+    def room_save(self, b, user):
+        name = str(b.get("name") or "").strip()[:120]
+        if not name:
+            raise IpamError("Give the room a name.")
+        now = self._now()
+        if b.get("id"):
+            self.db.run("UPDATE ipam_rooms SET name=?, notes=?, updated_at=? WHERE id=?",
+                        (name, str(b.get("notes") or "")[:1000] or None, now, int(b["id"])))
+            return int(b["id"])
+        building_id = int(b["building_id"]) if b.get("building_id") else None
+        if not building_id or not self.db.one("SELECT 1 FROM ipam_buildings WHERE id=?", (building_id,)):
+            raise IpamError("A room needs a building.")
+        rid = self.db.run("INSERT INTO ipam_rooms (name, building_id, notes, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                          (name, building_id, str(b.get("notes") or "")[:1000] or None, user, now, now))
+        self._seed_rack(rid, user)   # a new room starts with a "Rack 1"
+        return rid
+
+    def room_delete(self, rid):
+        self.db.run("DELETE FROM ipam_rooms WHERE id=?", (int(rid),))   # racks in the room keep their data, lose the room link
 
     def devices_list(self, org_id=None):
         where = "WHERE d.org_id=?" if org_id else ""
@@ -640,18 +747,33 @@ class Ipam:
         self.db.run("DELETE FROM ipam_devices WHERE id=?", (int(did),))
 
     # --- racks --------------------------------------------------------------------------------------------------
-    def racks(self, org_id=None):
-        where = "WHERE r.org_id=?" if org_id else ""
-        args = (int(org_id),) if org_id else ()
-        return self.db.q(f"""SELECT r.*, l.name AS location, o.name AS org,
+    def racks(self, org_id=None, room_id=None):
+        where, args = [], []
+        if org_id:
+            where.append("r.org_id=?"); args.append(int(org_id))
+        if room_id:
+            where.append("r.room_id=?"); args.append(int(room_id))
+        wsql = ("WHERE " + " AND ".join(where)) if where else ""
+        return self.db.q(f"""SELECT r.*, l.name AS location, o.name AS org, rm.name AS room, b.name AS building,
             (SELECT COUNT(*) FROM ipam_devices d WHERE d.rack_id=r.id AND d.rack_u IS NOT NULL) AS devices,
             (SELECT COALESCE(SUM(d.rack_height), 0) FROM ipam_devices d WHERE d.rack_id=r.id AND d.rack_u IS NOT NULL) AS used_u
             FROM ipam_racks r LEFT JOIN ipam_locations l ON l.id=r.location_id LEFT JOIN orgs o ON o.id=r.org_id
-            {where} ORDER BY r.name""", args)
+            LEFT JOIN ipam_rooms rm ON rm.id=r.room_id LEFT JOIN ipam_buildings b ON b.id=rm.building_id
+            {wsql} ORDER BY r.name""", args)
+
+    def all_rooms(self, org_id=None):
+        """Every room as a flat list with its full path - for the 'which room' picker in the rack dialog."""
+        where = "WHERE l.org_id=?" if org_id else ""
+        args = (int(org_id),) if org_id else ()
+        return self.db.q(f"""SELECT rm.id, rm.name AS room, b.name AS building, l.name AS location, l.org_id
+            FROM ipam_rooms rm JOIN ipam_buildings b ON b.id=rm.building_id JOIN ipam_locations l ON l.id=b.location_id
+            {where} ORDER BY l.name, b.name, rm.name""", args)
 
     def rack(self, rid):
-        r = self.db.one("""SELECT r.*, l.name AS location, o.name AS org FROM ipam_racks r
-            LEFT JOIN ipam_locations l ON l.id=r.location_id LEFT JOIN orgs o ON o.id=r.org_id WHERE r.id=?""", (int(rid),))
+        r = self.db.one("""SELECT r.*, l.name AS location, o.name AS org, rm.name AS room, b.name AS building,
+            b.id AS building_id, b.location_id AS loc_id FROM ipam_racks r
+            LEFT JOIN ipam_locations l ON l.id=r.location_id LEFT JOIN orgs o ON o.id=r.org_id
+            LEFT JOIN ipam_rooms rm ON rm.id=r.room_id LEFT JOIN ipam_buildings b ON b.id=rm.building_id WHERE r.id=?""", (int(rid),))
         if not r:
             raise IpamError("That rack doesn't exist.")
         out = dict(r)
@@ -668,21 +790,36 @@ class Ipam:
         if not 1 <= size_u <= 100:
             raise IpamError("Rack size must be 1-100 U.")
         now = self._now()
-        fields = dict(name=name, size_u=size_u,
-                      org_id=int(b["org_id"]) if b.get("org_id") else None,
-                      location_id=int(b["location_id"]) if b.get("location_id") else None,
-                      description=str(b.get("description") or "")[:300] or None,
-                      notes=str(b.get("notes") or "")[:2000] or None, updated_at=now)
-        if b.get("id"):
-            top = self.db.one("SELECT MAX(rack_u + rack_height - 1) AS t FROM ipam_devices WHERE rack_id=? AND rack_u IS NOT NULL", (int(b["id"]),))
+        sid = b.get("id")
+        if sid:
+            top = self.db.one("SELECT MAX(rack_u + rack_height - 1) AS t FROM ipam_devices WHERE rack_id=? AND rack_u IS NOT NULL", (int(sid),))
             if top and top["t"] and top["t"] > size_u:
                 raise IpamError(f"A device reaches U{top['t']} - move it before shrinking the rack to {size_u}U.")
-            cols = ", ".join(f"{k}=?" for k in fields)
-            self.db.run(f"UPDATE ipam_racks SET {cols} WHERE id=?", (*fields.values(), int(b["id"])))
-            return int(b["id"])
-        return self.db.run("INSERT INTO ipam_racks (name, size_u, org_id, location_id, description, notes, created_by, created_at, updated_at) "
-                           "VALUES (?,?,?,?,?,?,?,?,?)",
-                           (name, size_u, fields["org_id"], fields["location_id"], fields["description"], fields["notes"], user, now, now))
+        sets = dict(name=name, size_u=size_u,
+                    description=str(b.get("description") or "")[:300] or None,
+                    notes=str(b.get("notes") or "")[:2000] or None, updated_at=now)
+        # A rack's room is authoritative: setting it pins the rack's location/client to that room's. Clearing it (or the
+        # legacy location/client path) only touches a field the caller actually sent, so a plain name/size edit never detaches.
+        if "room_id" in b and b.get("room_id"):
+            loc, org = self._room_location(int(b["room_id"]))
+            if loc is None:
+                raise IpamError("That room doesn't exist.")
+            sets["room_id"], sets["location_id"], sets["org_id"] = int(b["room_id"]), loc, org
+        else:
+            if "room_id" in b:
+                sets["room_id"] = None   # explicitly detached from any room
+            if "location_id" in b:
+                sets["location_id"] = int(b["location_id"]) if b.get("location_id") else None
+            if "org_id" in b:
+                sets["org_id"] = int(b["org_id"]) if b.get("org_id") else None
+        if sid:
+            cols = ", ".join(f"{k}=?" for k in sets)
+            self.db.run(f"UPDATE ipam_racks SET {cols} WHERE id=?", (*sets.values(), int(sid)))
+            return int(sid)
+        return self.db.run("INSERT INTO ipam_racks (name, size_u, org_id, location_id, room_id, description, notes, created_by, created_at, updated_at) "
+                           "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                           (name, size_u, sets.get("org_id"), sets.get("location_id"), sets.get("room_id"),
+                            sets["description"], sets["notes"], user, now, now))
 
     def rack_delete(self, rid):
         self.db.run("UPDATE ipam_devices SET rack_id=NULL, rack_u=NULL WHERE rack_id=?", (int(rid),))
@@ -1293,6 +1430,7 @@ class Ipam:
             else:
                 loc_by_site[s["name"]] = self.db.run(
                     "INSERT INTO ipam_locations (name, org_id, created_by, created_at) VALUES (?,?,?,?)", (s["name"], org_id, "sync", now))
+                self._seed_building(loc_by_site[s["name"]], "sync")   # a synced site gets Main Office -> Data Room -> Rack 1 too
                 summary["locations_added"] = summary.get("locations_added", 0) + 1
 
         def link_addr(ip, ipam_device_id):

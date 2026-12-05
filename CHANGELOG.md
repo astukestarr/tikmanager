@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.22.0-beta.1 - 2026-12-05
+
+- **IPAM Locations now have a physical hierarchy: Location › Building › Room › Rack.** Open a location on the
+  **Locations** tab to drill into its buildings, each building's rooms, and each room's racks, with breadcrumbs to
+  walk back up. **Every location now starts with a Main Office building, a Data Room in it, and a Rack 1 in that** —
+  all created automatically and **renamable at any time** — and you can add as many buildings, rooms and racks as you
+  like (a new building seeds its own Data Room + Rack 1, a new room seeds its own Rack 1). A rack lives in a room, and
+  its **room sets its location and client**; you can move a rack between rooms from its Edit dialog. The **Racks** tab
+  still lists every rack across all rooms and opens each one's elevation. Existing installs are migrated on upgrade:
+  each current location gets a Main Office + Data Room, and its existing racks are moved into that Data Room (a
+  location that had no racks gets a default Rack 1). Added new tables `ipam_buildings` / `ipam_rooms` and a `room_id`
+  on racks; new `GET/POST /api/ipam/buildings` and `/api/ipam/rooms` endpoints. Updated the in-app Manual.
+
 ## 4.21.1-beta.3 - 2026-12-04
 
 - **Remote access: hand out a config by Copy or QR, not just a file.** A router's Remote access tab now offers a

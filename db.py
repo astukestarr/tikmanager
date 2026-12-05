@@ -493,12 +493,26 @@ CREATE TABLE IF NOT EXISTS ipam_locations (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, address TEXT, lat REAL, lon REAL,
   org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL, notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL
 );
+CREATE TABLE IF NOT EXISTS ipam_buildings (           -- a building at a location; every location gets one ("Main Office") by default
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+  location_id INTEGER NOT NULL REFERENCES ipam_locations(id) ON DELETE CASCADE,
+  notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL
+);
+CREATE INDEX IF NOT EXISTS ipam_buildings_loc ON ipam_buildings(location_id);
+CREATE TABLE IF NOT EXISTS ipam_rooms (               -- a room in a building; every building gets one ("Data Room") by default
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+  building_id INTEGER NOT NULL REFERENCES ipam_buildings(id) ON DELETE CASCADE,
+  notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL
+);
+CREATE INDEX IF NOT EXISTS ipam_rooms_bldg ON ipam_rooms(building_id);
 CREATE TABLE IF NOT EXISTS ipam_racks (               -- equipment racks (phpIPAM "Racks"): a frame of N rack units
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, size_u INTEGER NOT NULL DEFAULT 42,
   org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL,
   location_id INTEGER REFERENCES ipam_locations(id) ON DELETE SET NULL,
+  room_id INTEGER REFERENCES ipam_rooms(id) ON DELETE SET NULL,   -- which room the rack sits in (location_id kept in step for compat)
   description TEXT, notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL
 );
+CREATE INDEX IF NOT EXISTS ipam_racks_room ON ipam_racks(room_id);
 CREATE TABLE IF NOT EXISTS ipam_devices (             -- IPAM's own inventory of non-managed endpoints (phpIPAM "devices")
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, type_id INTEGER REFERENCES ipam_device_types(id) ON DELETE SET NULL,
   location_id INTEGER REFERENCES ipam_locations(id) ON DELETE SET NULL, org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL,
@@ -565,6 +579,8 @@ class DB:
             for col, ddl in (("rack_id", "INTEGER"), ("rack_u", "INTEGER"), ("rack_height", "INTEGER NOT NULL DEFAULT 1")):
                 if col not in idcols:
                     c.execute(f"ALTER TABLE ipam_devices ADD COLUMN {col} {ddl}")
+        if "ipam_racks" in tables and "room_id" not in {r[1] for r in c.execute("PRAGMA table_info(ipam_racks)")}:
+            c.execute("ALTER TABLE ipam_racks ADD COLUMN room_id INTEGER REFERENCES ipam_rooms(id) ON DELETE SET NULL")
         if "users" in tables and "entra_oid" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:
             c.execute("ALTER TABLE users ADD COLUMN entra_oid TEXT")
         if "users" in tables and "prefs" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:

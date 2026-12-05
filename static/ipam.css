@@ -48,6 +48,11 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .meta-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .chip { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; font-size: 13px; }
 .chip b { color: var(--muted); font-weight: 600; }
+.ipam-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 13px; }
+.ipam-crumbs .crumb-link { background: none; border: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
+.ipam-crumbs .crumb-link:hover { text-decoration: underline; }
+.ipam-crumbs .crumb-sep { color: var(--muted); }
+.ipam-crumbs .crumb-cur { color: var(--muted); }
 
 .ipam-table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 16px; }
 .ipam-table th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--border); }
