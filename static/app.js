@@ -1037,6 +1037,7 @@ async function router(id) {
   const radios = (d.interfaces || []).some(isRadio);
   const tabs = adopted ? [["overview", "Overview"], ["network", "Network"], ...(d.online && isTech() ? [["ports", "Ports"]] : []), ...(radios ? [["wireless", "Wireless"]] : []),
     ...(d.online && isTech() ? [["firewall", "Firewall"]] : []), ...(isTech() ? [["routing", "Routing"], ["flows", "Flows"]] : []), ...(canSeeVpn() ? [["vpns", "VPNs"]] : []), ...(isTech() ? [["remote", "Remote access"]] : []),
+    ...(d.online && isTech() ? [["snmp", "SNMP"]] : []),
     ["backups", "Backups"], ["events", "Events"], ...(isTech() ? [["logs", "Logs"]] : []), ...(d.online && can("winbox") ? [["console", "Console"]] : []), ["settings", canWrite() ? "Settings" : "Location"]] : [];
   if (adopted && !tabs.some(([k]) => k === rView.rtab)) rView.rtab = "overview";
   const tab = adopted ? rView.rtab : "events";
@@ -1144,6 +1145,7 @@ async function router(id) {
       ${adopted && tab === "backups" ? `<div class="card" id="bkCard"><h2>Configuration backups</h2><p class="muted">Loading…</p></div>` : ""}
       ${adopted && tab === "flows" ? `<div id="flRoot"><div class="card"><h2>Flows</h2><p class="muted small">Loading…</p></div></div>` : ""}
       ${adopted && tab === "routing" ? `<div id="rtRoot"><div class="card"><h2>Routing</h2><p class="muted small">Loading…</p></div></div>` : ""}
+      ${adopted && tab === "snmp" ? `<div id="snmpRoot"><div class="card"><h2>SNMP</h2><p class="muted small">Reading the router's SNMP settings…</p></div></div>` : ""}
       ${adopted && tab === "vpns" ? `<div id="rvRoot"><div class="card"><h2>VPNs</h2><p class="muted small">Loading…</p></div></div>` : ""}
       ${adopted && tab === "remote" ? `<div id="raRoot"><div class="card"><h2>Remote access</h2><p class="muted small">Loading…</p></div></div>` : ""}
       ${adopted && tab === "settings" ? `<div class="card" id="locCard"><h2>Location</h2></div>` : ""}
@@ -1290,6 +1292,7 @@ async function router(id) {
   $("mgHttp")?.addEventListener("click", () => mg(false));
   if ($("rvRoot")) rvTab(d).catch(() => {});
   if ($("rtRoot")) routingTab(d).catch(() => {});
+  if ($("snmpRoot")) snmpTab(d).catch((e) => { if ($("snmpRoot")) $("snmpRoot").innerHTML = `<div class="card"><h2>SNMP</h2><p class="status err">${esc(e.message)}</p></div>`; });
   if ($("ckRoot")) routerChecks(d).catch(() => {});
   if ($("flRoot")) flowsTab(d).catch((e) => { if ($("flRoot")) $("flRoot").innerHTML = `<div class="card"><h2>Flows</h2><p class="status err">${esc(e.message)}</p></div>`; });
   if ($("wbBox")) loadWinbox(d);
@@ -1833,6 +1836,91 @@ async function routingTab(d) {
     e.target.disabled = true; e.target.textContent = "Checking…";
     try { await post(`/api/devices/${d.id}/bgp-check`); await routingTab(d); }
     catch (err) { e.target.disabled = false; e.target.textContent = "Check now"; $("bgpAt").textContent = err.message; $("bgpAt").className = "small status err"; }
+  });
+}
+
+// router page > SNMP: the /snmp service and its communities, read live and edited through the audited write path (tech + online)
+function snmpCommBlock(c, rw) {
+  const on = (v) => String(v) === "true";
+  const v3 = (c.security || "none") !== "none", dflt = on(c.default), cid = c[".id"] || "";
+  return `<div class="snmp-comm" data-cid="${esc(cid)}">
+    <div class="row">
+      <label class="field">${v3 ? "Name" : "Community string"} <input class="snName" value="${esc(c.name || "")}" ${rw ? "" : "disabled"} maxlength="100" spellcheck="false"></label>
+      <label class="field">Addresses <input class="snAddr" value="${esc(c.addresses || "")}" ${rw ? "" : "disabled"} placeholder="blank = any (0.0.0.0/0)" spellcheck="false"></label>
+    </div>
+    <div class="row">
+      <label class="chk"><input type="checkbox" class="snWrite" ${on(c["write-access"]) ? "checked" : ""} ${rw ? "" : "disabled"}> Write access</label>
+      <label class="chk"><input type="checkbox" class="snDisabled" ${on(c.disabled) ? "checked" : ""} ${rw ? "" : "disabled"}> Disabled</label>
+      <span class="small muted">${v3 ? `v3 (${esc(c.security)})` : "v1/v2c"}${dflt ? " · default" : ""}</span>
+      <span class="spacer"></span>
+      ${rw ? `<button class="btn small" type="button" data-snsave>Save</button>
+        ${dflt ? "" : `<button class="btn small danger" type="button" data-snremove>Remove</button>`}
+        <span class="status small" data-snst></span>` : ""}
+    </div></div>`;
+}
+async function snmpTab(d) {
+  const root = $("snmpRoot");
+  const x = await api(`/api/devices/${d.id}/snmp`);
+  if (!$("snmpRoot")) return;
+  const when = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+  const on = (v) => String(v) === "true", rw = canWrite();
+  if (!x.online) { root.innerHTML = `<div class="card"><h2>SNMP</h2><p class="muted">The router is offline - SNMP is read live from it.</p></div>`; return; }
+  if (x.error) { root.innerHTML = `<div class="card"><h2>SNMP</h2><p class="status err">${esc(x.error)}</p></div>`; return; }
+  const set = x.settings || {}, comms = x.communities || [], enabled = on(set.enabled);
+  root.innerHTML = `
+    <div class="row rt-head"><span class="small muted">Read ${when(x.read_at)}</span><span class="spacer"></span>
+      <button class="btn small" type="button" id="snmpRefresh">Refresh</button></div>
+    <div class="card"><div class="row"><h2>SNMP service</h2><span class="spacer"></span>
+      ${enabled ? `<span class="status ok small">enabled</span>` : `<span class="status warn small">disabled</span>`}</div>
+      <p class="small muted">SNMP lets a monitoring tool read this router (interface counters, CPU, memory, uptime) over UDP 161. It's read-only unless a community below is given write access.</p>
+      ${rw ? `<label class="chk"><input type="checkbox" id="snEnabled" ${enabled ? "checked" : ""}> Enabled</label>
+        <label class="field">Contact <input id="snContact" value="${esc(set.contact || "")}" maxlength="100"></label>
+        <label class="field">Location <input id="snLocation" value="${esc(set.location || "")}" maxlength="100"></label>
+        <div class="actions"><button class="btn primary" type="button" id="snSave">Save</button><span class="status" id="snSt"></span></div>`
+        : `<p class="small">Contact: ${esc(set.contact || "—")} · Location: ${esc(set.location || "—")}</p>`}</div>
+    <div class="card"><div class="row"><h2>Communities</h2><span class="spacer"></span>
+      ${rw ? `<button class="btn small" type="button" id="snAdd">Add community</button>` : ""}</div>
+      <p class="small muted">A community is the shared string a monitoring tool sends to authenticate (SNMP v1/v2c). Put your monitoring server's subnet under Addresses, and leave Write access off unless the tool needs to change the router.</p>
+      <div id="snComms">${comms.map((c) => snmpCommBlock(c, rw)).join("") || `<p class="small muted">No communities.</p>`}</div></div>`;
+  $("snmpRefresh").addEventListener("click", () => { $("snmpRefresh").disabled = true; snmpTab(d).catch(() => {}); });
+  $("snSave")?.addEventListener("click", async () => {
+    const btn = $("snSave"); btn.disabled = true; $("snSt").textContent = "Saving…"; $("snSt").className = "status";
+    try {
+      await post(`/api/devices/${d.id}/snmp`, { op: "service", enabled: $("snEnabled").checked, contact: $("snContact").value, location: $("snLocation").value });
+      await snmpTab(d);
+    } catch (e) { btn.disabled = false; $("snSt").textContent = e.message; $("snSt").className = "status err"; }
+  });
+  $("snAdd")?.addEventListener("click", () => {
+    if ($("snNew")) { $("snNew").querySelector(".snName").focus(); return; }
+    const box = document.createElement("div");
+    box.innerHTML = snmpCommBlock({ ".id": "", name: "", addresses: "", "write-access": "false", disabled: "false" }, true);
+    const block = box.firstElementChild;
+    block.id = "snNew";
+    block.querySelector(".row:last-child").insertAdjacentHTML("beforeend", `<button class="btn small" type="button" data-sncancel>Cancel</button>`);
+    const empty = $("snComms").querySelector("p.muted");
+    if (empty) empty.remove();
+    $("snComms").insertAdjacentElement("afterbegin", block);
+    block.querySelector(".snName").focus();
+  });
+  $("snComms")?.addEventListener("click", async (e) => {
+    const block = e.target.closest("[data-cid], #snNew"); if (!block) return;
+    if (e.target.matches("[data-sncancel]")) { block.remove(); if (!$("snComms").children.length) $("snComms").innerHTML = `<p class="small muted">No communities.</p>`; return; }
+    const st = block.querySelector("[data-snst]");
+    if (e.target.matches("[data-snsave]")) {
+      const payload = { name: block.querySelector(".snName").value.trim(), addresses: block.querySelector(".snAddr").value.trim(),
+        write_access: block.querySelector(".snWrite").checked, disabled: block.querySelector(".snDisabled").checked };
+      const cid = block.dataset.cid;
+      payload.op = cid ? "community-set" : "community-add";
+      if (cid) payload.id = cid;
+      e.target.disabled = true; st.textContent = "Saving…"; st.className = "status small";
+      try { await post(`/api/devices/${d.id}/snmp`, payload); await snmpTab(d); }
+      catch (err) { e.target.disabled = false; st.textContent = err.message; st.className = "status small err"; }
+    } else if (e.target.matches("[data-snremove]")) {
+      if (e.target.dataset.confirm !== "1") { e.target.dataset.confirm = "1"; e.target.textContent = "Click again to remove"; return; }
+      e.target.disabled = true;
+      try { await post(`/api/devices/${d.id}/snmp`, { op: "community-remove", id: block.dataset.cid }); await snmpTab(d); }
+      catch (err) { e.target.disabled = false; st.textContent = err.message; st.className = "status small err"; }
+    }
   });
 }
 

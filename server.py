@@ -1737,6 +1737,16 @@ class Handler(BaseHTTPRequestHandler):
                 except RouterError as e:
                     out["error"] = str(e)
             return self.json(out)
+        if m := re.fullmatch(r"/api/devices/(\d+)/snmp", path):   # router page > SNMP: service state + communities (read live)
+            s = self.require(tech=True)
+            d = self.device_for(s, m.group(1))
+            out = {"online": d["online"], "read_at": time.time()}
+            if d["online"]:
+                try:
+                    out.update(poller.client(d).snmp())
+                except RouterError as e:
+                    out["error"] = str(e)
+            return self.json(out)
         if m := re.fullmatch(r"/api/devices/(\d+)/vpns", path):   # router page > VPNs: every VPN found on this router
             s = self.require_vpn()
             d = self.device_for(s, m.group(1))
@@ -3029,6 +3039,65 @@ class Handler(BaseHTTPRequestHandler):
             db.event(d["id"], d["org_id"], "identity changed", f"{d['identity'] or d['name']} -> {got} by {s['email']}")
             db.audit(s["email"], "router identity changed", f"{d['identity'] or d['name']} -> {got}", self.client_ip(), org_id=d["org_id"])
             return self.json({"ok": True, "identity": got})
+        if m := re.fullmatch(r"/api/devices/(\d+)/snmp", path):   # router page > SNMP: change the service or a community (audited)
+            s = self.require(tech=True, write=True)
+            d = self.device_for(s, m.group(1))
+            if d["state"] != "adopted" or not d["online"]:
+                raise HttpError(400, "The router must be approved and online to change SNMP.")
+            b = self.body()
+            op = str(b.get("op") or "").strip()
+            cli = poller.client(d)
+            who = d["identity"] or d["name"]
+
+            def _addr_ok(a):   # addresses: comma-separated IP / CIDR list (blank = any). Keep it to what SNMP accepts.
+                return all(re.fullmatch(r"[0-9a-fA-F:.]+(/\d{1,3})?", x.strip()) for x in str(a).split(",") if x.strip())
+            try:
+                if op == "service":
+                    fields = {}
+                    if "enabled" in b:
+                        fields["enabled"] = "yes" if b.get("enabled") else "no"
+                    for k in ("contact", "location"):
+                        if k in b:
+                            fields[k] = str(b.get(k) or "")[:100]
+                    cli.set_snmp(fields)
+                    detail = ", ".join(f"{k}={v}" for k, v in fields.items()) or "no change"
+                    db.audit(s["email"], "SNMP settings changed", f"router {who}: {detail}", self.client_ip(), org_id=d["org_id"])
+                elif op in ("community-set", "community-add"):
+                    name = str(b.get("name") or "").strip()
+                    if op == "community-add" and (not name or len(name) > 100):
+                        raise HttpError(400, "Give the community a name (1-100 characters).")
+                    if name and re.search(r"[\x00-\x1f\x7f\"\\$;{}\[\]]", name):
+                        raise HttpError(400, "The name can't contain quotes, backslashes, $ ; [ ] { }.")
+                    if "addresses" in b and not _addr_ok(b.get("addresses")):
+                        raise HttpError(400, "Addresses must be a comma-separated list of IPs or subnets (e.g. 10.0.0.0/8).")
+                    fields = {}
+                    for k in ("name", "addresses"):
+                        if k in b:
+                            fields[k] = str(b.get(k) or "")
+                    if "write_access" in b:
+                        fields["write-access"] = "yes" if b.get("write_access") else "no"
+                    if b.get("disabled") is not None:
+                        fields["disabled"] = "yes" if b.get("disabled") else "no"
+                    if op == "community-add":
+                        cli.add_snmp_community(fields)
+                        db.audit(s["email"], "SNMP community added", f"router {who}: {name}", self.client_ip(), org_id=d["org_id"])
+                    else:
+                        cid = str(b.get("id") or "").strip()
+                        if not cid:
+                            raise HttpError(400, "Which community?")
+                        cli.set_snmp_community(cid, fields)
+                        db.audit(s["email"], "SNMP community changed", f"router {who}: {name or cid}", self.client_ip(), org_id=d["org_id"])
+                elif op == "community-remove":
+                    cid = str(b.get("id") or "").strip()
+                    if not cid:
+                        raise HttpError(400, "Which community?")
+                    cli.remove_snmp_community(cid)
+                    db.audit(s["email"], "SNMP community removed", f"router {who}: {cid}", self.client_ip(), org_id=d["org_id"])
+                else:
+                    raise HttpError(400, "Unknown SNMP operation.")
+            except RouterError as e:
+                raise HttpError(502, f"The router didn't accept it: {e}") from None
+            return self.json(poller.client(d).snmp())
         if m := re.fullmatch(r"/api/devices/(\d+)/move", path):   # fix a router approved under the wrong client
             s = self.require(tech=True, write=True)
             d = self.device_for(s, m.group(1))

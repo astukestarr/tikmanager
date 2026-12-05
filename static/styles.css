@@ -1249,3 +1249,8 @@ details.card[open] > summary { margin-bottom: 10px; }
 .shell.tm-has-layout { display: block; }
 .shell.tm-has-layout > .content { display: none; }
 #tm-mod-layout { min-height: 100vh; }
+
+/* router page > SNMP: each community is a bordered block inside the Communities card */
+.snmp-comm { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.snmp-comm:last-child { margin-bottom: 0; }
+.snmp-comm .row { align-items: center; gap: 12px; }

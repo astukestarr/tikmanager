@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.23.0-beta.1 - 2026-12-05
+
+- **Router page: a new SNMP tab** (technicians, router online) to view and change a router's SNMP settings without
+  Winbox. It reads `/snmp` and `/snmp/community` live and shows the service's **enabled** state, **contact** and
+  **location**, plus each **community** — its string, allowed **addresses**, **write access** and whether it's disabled.
+  You can turn SNMP on/off, edit the contact/location, and **add, edit and remove communities** (the built-in default
+  community can't be removed). Addresses are validated as an IP/subnet list, and **every change goes through the audited
+  write path** (`POST /api/devices/<id>/snmp`), like the other router writes. New `RouterOS.snmp()` / `set_snmp()` /
+  `set_snmp_community()` / `add_snmp_community()` / `remove_snmp_community()` (with a `SimRouter` demo backend) and a
+  `GET /api/devices/<id>/snmp` read endpoint. In-app Manual updated.
+
 ## 4.22.0 - 2026-12-05
 
 - **IPAM Locations gain a physical hierarchy: Location › Building › Room › Rack.** Open a location on the **Locations**

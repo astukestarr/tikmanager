@@ -983,6 +983,47 @@ class RouterOS:
         self.post("/system/identity/set", {"name": name})
         return (self.get("/system/identity") or {}).get("name")
 
+    # --- SNMP: the service and its communities, read live and edited through the audited write path -------------
+    SNMP_SETTINGS = ("enabled", "contact", "location", "engine-id", "trap-version", "trap-community", "trap-generators")
+    SNMP_COMMUNITY = ("name", "addresses", "security", "read-access", "write-access",
+                      "authentication-protocol", "encryption-protocol", "disabled", "default", "dynamic")
+    # fields a caller may change (passwords are write-only - we never read them back)
+    SNMP_SETTINGS_WRITE = ("enabled", "contact", "location", "trap-version", "trap-community")
+    SNMP_COMMUNITY_WRITE = ("name", "addresses", "security", "read-access", "write-access",
+                            "authentication-protocol", "encryption-protocol",
+                            "authentication-password", "encryption-password", "disabled")
+
+    def snmp(self) -> dict:
+        """SNMP service state + the community list. The community name IS the v1/v2c password, so it is
+        read here only to show and edit on the router's own page - it is never kept in TikManager's config."""
+        s = self.get("/snmp") or {}
+        settings = {k: s.get(k) for k in self.SNMP_SETTINGS if k in s}
+        comms = self.get("/snmp/community") or []
+        comms = [comms] if isinstance(comms, dict) else comms
+        communities = [{**{k: c[k] for k in self.SNMP_COMMUNITY if k in c}, ".id": c.get(".id")}
+                       for c in comms if isinstance(c, dict)]
+        return {"settings": settings, "communities": communities}
+
+    def set_snmp(self, fields: dict):
+        """/snmp set ... (enabled, contact, location, trap settings)."""
+        allowed = {k: v for k, v in fields.items() if k in self.SNMP_SETTINGS_WRITE}
+        if allowed:
+            self.post("/snmp/set", allowed)
+
+    def set_snmp_community(self, cid: str, fields: dict):
+        """Change one /snmp/community entry (by .id)."""
+        allowed = {k: v for k, v in fields.items() if k in self.SNMP_COMMUNITY_WRITE}
+        if allowed:
+            self._req("PATCH", f"/snmp/community/{cid}", allowed, timeout=15)
+
+    def add_snmp_community(self, fields: dict):
+        """Add a /snmp/community entry; returns what the router stored (so the caller gets its .id)."""
+        allowed = {k: v for k, v in fields.items() if k in self.SNMP_COMMUNITY_WRITE}
+        return self._req("PUT", "/snmp/community", allowed, timeout=15)
+
+    def remove_snmp_community(self, cid: str):
+        self._req("DELETE", f"/snmp/community/{cid}", timeout=15)
+
     # --- VPNs already configured on the router (read-only; vpninv.py normalizes) --------------------------------
     INVENTORY = {   # menu -> fields kept. A whitelist, so passwords, secrets and keys are never read into TikManager.
         "/interface/wireguard": ("name", "listen-port", "running", "disabled", "comment"),
@@ -3154,6 +3195,57 @@ class SimRouter:
     def set_identity(self, name):
         self.name = name   # the poller builds SimRouter with the stored name, so the new identity "sticks" once saved
         return name
+
+    # --- SNMP (demo): mutate an in-memory snapshot so edits survive within the session ------------------------
+    def _snmp_state(self):
+        st = self._sim()
+        if "snmp" not in st:
+            st["snmp"] = {
+                "settings": {"enabled": "true" if self.id % 3 == 1 else "false",
+                             "contact": "it@example.com" if self.id % 2 else "", "location": self.name or ""},
+                "communities": [{".id": "*1", "name": "public", "addresses": "0.0.0.0/0", "security": "none",
+                                 "read-access": "true", "write-access": "false", "disabled": "false", "default": "true"}],
+                "next": 2,
+            }
+        return st["snmp"]
+
+    def snmp(self):
+        s = self._snmp_state()
+        return {"settings": dict(s["settings"]), "communities": [dict(c) for c in s["communities"]]}
+
+    def set_snmp(self, fields):
+        time.sleep(0.2)
+        s = self._snmp_state()
+        for k in RouterOS.SNMP_SETTINGS_WRITE:
+            if k in fields:
+                v = fields[k]
+                s["settings"][k] = {"yes": "true", "no": "false"}.get(v, v)
+
+    def set_snmp_community(self, cid, fields):
+        time.sleep(0.2)
+        s = self._snmp_state()
+        c = next((c for c in s["communities"] if c[".id"] == cid), None)
+        if not c:
+            raise RouterError("HTTP 404: no such item")
+        for k in RouterOS.SNMP_COMMUNITY_WRITE:
+            if k in fields and k not in ("authentication-password", "encryption-password"):
+                c[k] = fields[k]
+
+    def add_snmp_community(self, fields):
+        time.sleep(0.2)
+        s = self._snmp_state()
+        cid = f"*{s['next']}"; s["next"] += 1
+        c = {".id": cid, "security": "none", "read-access": "true", "write-access": "false", "disabled": "false"}
+        for k in RouterOS.SNMP_COMMUNITY_WRITE:
+            if k in fields and k not in ("authentication-password", "encryption-password"):
+                c[k] = fields[k]
+        s["communities"].append(c)
+        return {"ret": cid}
+
+    def remove_snmp_community(self, cid):
+        time.sleep(0.2)
+        s = self._snmp_state()
+        s["communities"] = [c for c in s["communities"] if c[".id"] != cid]
 
     def set_controller_port(self, port):
         self._sim()["controller_port"] = int(port)
