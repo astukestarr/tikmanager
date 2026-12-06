@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.23.0-beta.2 - 2026-12-05
+
+- **Outbound API: a new `ipam` scope and rack endpoints**, so another system (for example a network-monitoring tool) can
+  mirror TikManager's rack layout over its API key. The rack browser only shares racks with a signed-in browser session,
+  so an API key had no way to read them — the new read-only, scoped endpoints fix that. Added `GET /api/v1/locations`
+  (the Location › Building › Room hierarchy, with `?client=<id>`), `GET /api/v1/racks` (racks with their full path, size,
+  device count and used U; filters `?client=<id>`, `?room=<id>`) and `GET /api/v1/racks/{id}` (one rack plus `units[]` —
+  each mounted device with its name, type, U position, height and management IP). All GET, bearer-token, rate-limited and
+  revocable like the rest of the API. README table and in-app Manual updated.
+
 ## 4.23.0-beta.1 - 2026-12-05
 
 - **Router page: a new SNMP tab** (technicians, router online) to view and change a router's SNMP settings without

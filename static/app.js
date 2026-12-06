@@ -3298,7 +3298,7 @@ async function adminApi() {
       <p class="muted">Let other systems pull data from TikManager - inventory, status, alerts - over a read-only API. Each key is a
         bearer token with its own scopes; it's shown once when you create it and can be revoked any time. Nothing here can change a router.</p>
       <p class="small">Base URL <code class="mono">${esc(base)}</code> · send header <code class="mono">Authorization: Bearer &lt;token&gt;</code> · read-only (GET) · 300 requests/minute per key.</p>
-      <p class="small muted">Endpoints: <code class="mono">/health</code> · <code class="mono">/clients</code> · <code class="mono">/devices</code> · <code class="mono">/devices/{id}</code> · <code class="mono">/alerts</code>. <code class="mono">GET ${esc(base)}</code> lists what a key can call.</p>
+      <p class="small muted">Endpoints: <code class="mono">/health</code> · <code class="mono">/clients</code> · <code class="mono">/devices</code> · <code class="mono">/devices/{id}</code> · <code class="mono">/alerts</code> · <code class="mono">/locations</code> · <code class="mono">/racks</code> · <code class="mono">/racks/{id}</code>. <code class="mono">GET ${esc(base)}</code> lists what a key can call.</p>
       <span class="status" id="akStatus"></span></div>
     <div class="card">${d.keys.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Token</th><th>Scopes</th><th>Status</th><th>Last used</th><th>Calls</th><th></th></tr></thead><tbody>
       ${d.keys.map((k) => `<tr>

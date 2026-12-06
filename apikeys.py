@@ -20,6 +20,7 @@ SCOPES = {
     "clients": "Clients (organisations) and their router counts",
     "alerts": "Open alerts",
     "health": "Fleet summary counts",
+    "ipam": "IPAM locations, racks and their device layout",
 }
 
 

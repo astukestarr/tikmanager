@@ -345,7 +345,7 @@ const MANUAL = [
       "API access lets **other systems read from TikManager** over a small HTTP API (`/api/v1`) — for an RMM, a dashboard, or a billing / reporting tool.",
       { ul: [
         "Create a **bearer token**; it's shown **once** at creation, so copy it then. Store it in the other system as a secret.",
-        "Each token has its own **scopes** (for example devices, clients, alerts, fleet health) — grant only what that integration needs.",
+        "Each token has its own **scopes** (devices, clients, alerts, fleet health, and **IPAM** — locations, racks and their device layout) — grant only what that integration needs. The IPAM scope lets another system, such as a network-monitoring tool, mirror your rack layout over its key; without it, racks are only visible to a signed-in browser session.",
         "It is **read-only**: nothing in the API can change a router or a setting. Requests are **rate-limited**, and you can **revoke** a token any time, which immediately stops it working.",
       ] },
       "The README's \"Outbound API\" section lists the endpoints and example requests.",

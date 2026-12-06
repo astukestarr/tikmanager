@@ -1001,7 +1001,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/v1", "/api/v1/"):   # discovery: what this key can call
             return self.json({"service": "TikManager", "version": __version__, "key": key["name"], "scopes": scopes,
                               "endpoints": ["/api/v1/health", "/api/v1/clients", "/api/v1/devices",
-                                            "/api/v1/devices/{id}", "/api/v1/alerts"]}, headers=self.CORS)
+                                            "/api/v1/devices/{id}", "/api/v1/alerts", "/api/v1/locations",
+                                            "/api/v1/racks", "/api/v1/racks/{id}"]}, headers=self.CORS)
         if path == "/api/v1/health":
             need("health")
             row = db.one("""SELECT COUNT(*) AS routers, COALESCE(SUM(online),0) AS online,
@@ -1051,6 +1052,54 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"alerts": [{"id": a["id"], "kind": a["kind"], "title": a["title"], "detail": a["detail"],
                               "opened_at": a["opened_at"], "device": a["device"], "device_id": a["device_id"],
                               "client": a["org"], "client_id": a["org_id"]} for a in rows]}, headers=self.CORS)
+        if path == "/api/v1/locations":   # the physical hierarchy: location > building > room (what racks hang under)
+            need("ipam")
+            cw, ca = ("", [])
+            if q.get("client") and str(q["client"]).isdigit():
+                cw, ca = (" WHERE l.org_id=?", [int(q["client"])])
+            locs = db.q(f"""SELECT l.id, l.name, l.address, l.org_id, o.name AS org FROM ipam_locations l
+                            LEFT JOIN orgs o ON o.id=l.org_id{cw} ORDER BY o.name, l.name""", ca)
+            blds, rooms = [], []
+            if locs:
+                lph = ",".join("?" * len(locs))
+                blds = db.q(f"SELECT id, name, location_id FROM ipam_buildings WHERE location_id IN ({lph}) ORDER BY name",
+                            [l["id"] for l in locs])
+            if blds:
+                bph = ",".join("?" * len(blds))
+                rooms = db.q(f"SELECT id, name, building_id FROM ipam_rooms WHERE building_id IN ({bph}) ORDER BY name",
+                             [b["id"] for b in blds])
+            rooms_by_b = {}
+            for r in rooms:
+                rooms_by_b.setdefault(r["building_id"], []).append({"id": r["id"], "name": r["name"]})
+            blds_by_l = {}
+            for b in blds:
+                blds_by_l.setdefault(b["location_id"], []).append(
+                    {"id": b["id"], "name": b["name"], "rooms": rooms_by_b.get(b["id"], [])})
+            return self.json({"locations": [{"id": l["id"], "name": l["name"], "address": l["address"] or None,
+                              "client": l["org"], "client_id": l["org_id"], "buildings": blds_by_l.get(l["id"], [])}
+                              for l in locs]}, headers=self.CORS)
+        if path == "/api/v1/racks":
+            need("ipam")
+            where, args = [], []
+            if q.get("client") and str(q["client"]).isdigit():
+                where.append("r.org_id=?"); args.append(int(q["client"]))
+            if q.get("room") and str(q["room"]).isdigit():
+                where.append("r.room_id=?"); args.append(int(q["room"]))
+            wsql = (" WHERE " + " AND ".join(where)) if where else ""
+            rows = db.q(f"""SELECT {self._RACK_COLS} {self._RACK_FROM}{wsql} ORDER BY o.name, l.name, r.name""", args)
+            return self.json({"racks": [self._api_rack(r) for r in rows]}, headers=self.CORS)
+        if m := re.fullmatch(r"/api/v1/racks/(\d+)", path):
+            need("ipam")
+            r = db.one(f"""SELECT {self._RACK_COLS} {self._RACK_FROM} WHERE r.id=?""", (int(m.group(1)),))
+            if not r:
+                raise HttpError(404, "No such rack.")
+            units = db.q("""SELECT d.id, d.name, d.rack_u, d.rack_height, d.management_ip, t.name AS type
+                            FROM ipam_devices d LEFT JOIN ipam_device_types t ON t.id=d.type_id
+                            WHERE d.rack_id=? AND d.rack_u IS NOT NULL ORDER BY d.rack_u DESC""", (r["id"],))
+            out = self._api_rack(r)
+            out["units"] = [{"id": u["id"], "name": u["name"], "type": u["type"], "u": u["rack_u"],
+                             "height": u["rack_height"], "management_ip": u["management_ip"] or None} for u in units]
+            return self.json(out, headers=self.CORS)
         raise HttpError(404, "No such API endpoint. See GET /api/v1 for the list.")
 
     def route_collector(self, method, path, q):
@@ -1113,6 +1162,21 @@ class Handler(BaseHTTPRequestHandler):
                 "cpu_percent": r["cpu"], "mem_used": r["mem_used"], "mem_total": r["mem_total"],
                 "wan_ip": r["public_ip"] or None, "tunnel_ip": r["tunnel_ip"] or None,
                 "last_seen": r["last_seen"], "first_seen": r["first_seen"]}
+
+    # Shared SELECT for the outbound rack endpoints - a rack with its full path and fill, no internal columns.
+    _RACK_COLS = ("r.id, r.name, r.size_u, r.org_id, o.name AS org, r.location_id, l.name AS location, "
+                  "b.id AS building_id, b.name AS building, r.room_id, rm.name AS room, "
+                  "(SELECT COUNT(*) FROM ipam_devices d WHERE d.rack_id=r.id AND d.rack_u IS NOT NULL) AS devices, "
+                  "(SELECT COALESCE(SUM(d.rack_height),0) FROM ipam_devices d WHERE d.rack_id=r.id AND d.rack_u IS NOT NULL) AS used_u")
+    _RACK_FROM = ("FROM ipam_racks r LEFT JOIN orgs o ON o.id=r.org_id LEFT JOIN ipam_locations l ON l.id=r.location_id "
+                  "LEFT JOIN ipam_rooms rm ON rm.id=r.room_id LEFT JOIN ipam_buildings b ON b.id=rm.building_id")
+
+    @staticmethod
+    def _api_rack(r):
+        return {"id": r["id"], "name": r["name"], "size_u": r["size_u"], "client": r["org"], "client_id": r["org_id"],
+                "location": r["location"], "location_id": r["location_id"], "building": r["building"],
+                "building_id": r["building_id"], "room": r["room"], "room_id": r["room_id"],
+                "devices": r["devices"], "used_u": r["used_u"]}
 
     def ipam_get(self, path, q):
         s = self.require_ipam()   # any technician, or a client user whose org has IPAM turned on; writes need 'ipam'

@@ -879,8 +879,8 @@ change a router, a ticket or a setting.
 
 - **Authentication:** a bearer token. Send `Authorization: Bearer <token>` on every request. A token is shown **once** when
   you create it (TikManager stores only its SHA-256 hash); if you lose it, revoke the key and make a new one.
-- **Scopes:** each key is limited to the areas it was granted - `devices`, `clients`, `alerts`, `health`. Calling an endpoint
-  outside the key's scopes returns `403`.
+- **Scopes:** each key is limited to the areas it was granted - `devices`, `clients`, `alerts`, `health`, `ipam`. Calling an
+  endpoint outside the key's scopes returns `403`.
 - **Rate limit:** 300 requests per minute per key (`429` over that).
 - **Base URL:** `https://<your TikManager>/api/v1`.
 
@@ -892,6 +892,12 @@ change a router, a ticket or a setting.
 | `GET /api/v1/devices` | devices | Routers (id, name, client, model, serial, online, RouterOS version, uptime, CPU/memory, WAN/tunnel IP, first/last seen). Filters: `?client=<id>`, `?online=true|false`; paging: `?limit=` (max 1000), `?offset=` |
 | `GET /api/v1/devices/{id}` | devices | One router, same fields |
 | `GET /api/v1/alerts` | alerts | Open alerts (kind, title, detail, device, client, opened time) |
+| `GET /api/v1/locations` | ipam | The physical hierarchy - each location with its address, client, and nested buildings → rooms. Filter: `?client=<id>` |
+| `GET /api/v1/racks` | ipam | Racks with their full path (client, location, building, room), size in U, device count and used U. Filters: `?client=<id>`, `?room=<id>` |
+| `GET /api/v1/racks/{id}` | ipam | One rack, same fields plus `units[]` - each mounted device with its name, type, U position, height and management IP |
+
+The `ipam` endpoints let another system (for example a network-monitoring tool) mirror TikManager's rack layout over its API
+key - the rack browser only shares racks with a signed-in browser session, so an API key needs this scope to read them.
 
 Example:
 
