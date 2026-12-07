@@ -10,7 +10,12 @@ Enroll tokens work exactly like the outbound API keys (apikeys.py):
 - bound to one client (org_id) - everything the agent reports lands under that client, never one it names itself.
 
 Kept generic for the public build (astukestarr/tikmanager): no company-specific anything.
+
+SNMP read-only community strings are the one secret a collector holds. They're encrypted at rest with the shared
+Vault (AES-256-GCM, same as router configs and webhooks) under a `collector:<id>` context, stored as a sealed blob,
+and only ever decrypted to hand to the authenticated agent over HTTPS - never returned to the admin page (count only).
 """
+import base64
 import hashlib
 import json
 import secrets
@@ -25,9 +30,50 @@ def _hash(token: str) -> str:
 
 
 class Collectors:
-    def __init__(self, db):
+    def __init__(self, db, vault=None):
         self.db = db
+        self.vault = vault
         self.lock = threading.Lock()
+        if vault is not None:
+            try:
+                self._migrate_plaintext()
+            except Exception:  # noqa: BLE001 - never block startup on a migration pass
+                pass
+
+    # --- SNMP community encryption (mirrors webhooks.py) ----------------------------------------------------------
+    def _seal_comms(self, cid, comms) -> dict:
+        blob, enc = self.vault.seal(json.dumps(comms).encode(), f"collector:{int(cid)}")
+        return {"data": base64.b64encode(blob).decode(), "enc": enc}
+
+    def _open_comms(self, cid, snmp) -> list:
+        enc = snmp.get("communities_enc")
+        if enc:
+            try:
+                return json.loads(self.vault.open(base64.b64decode(enc["data"]), enc["enc"], f"collector:{int(cid)}"))
+            except Exception:  # noqa: BLE001 - unreadable: treat as none, the admin re-enters them
+                return []
+        return [str(x) for x in (snmp.get("communities") or [])]   # legacy plaintext, pre-encryption rows
+
+    def _normalize_snmp(self, cid, snmp: dict) -> dict:
+        """Turn any legacy plaintext `communities` into a sealed blob + clear count; drop the plaintext."""
+        if self.vault is not None and snmp.get("communities") is not None and "communities_enc" not in snmp:
+            comms = [str(x).strip() for x in (snmp.get("communities") or []) if str(x).strip()][:10]
+            snmp["communities_enc"] = self._seal_comms(cid, comms)
+            snmp["community_count"] = len(comms)
+        snmp.pop("communities", None)
+        return snmp
+
+    def _migrate_plaintext(self):
+        """One-time: reseal any collector still holding plaintext SNMP community strings."""
+        for row in self.db.q("SELECT id, config FROM collectors"):
+            try:
+                cfg = json.loads(row["config"] or "{}")
+            except (ValueError, TypeError):
+                continue
+            snmp = cfg.get("snmp") or {}
+            if snmp.get("communities") is not None and "communities_enc" not in snmp:
+                cfg["snmp"] = self._normalize_snmp(row["id"], snmp)
+                self.db.run("UPDATE collectors SET config=? WHERE id=?", (json.dumps(cfg), row["id"]))
 
     # --- management (administrators, through the normal session API) ---------------------------------------------
     def list(self):
@@ -45,9 +91,12 @@ class Collectors:
         except (ValueError, TypeError):
             cfg = {}
         snmp = cfg.get("snmp") or {}
+        comm_count = snmp.get("community_count")
+        if comm_count is None:   # legacy rows not yet resealed
+            comm_count = len(snmp.get("communities") or [])
         return {"id": r["id"], "org_id": r.get("org_id"), "org": r.get("org"), "name": r["name"], "prefix": r["prefix"],
                 "enabled": bool(r["enabled"]), "ranges": cfg.get("ranges") or [], "interval_min": cfg.get("interval_min") or DEFAULT_INTERVAL_MIN,
-                "snmp_enabled": bool(snmp.get("enabled")), "snmp_communities": len(snmp.get("communities") or []),   # count only - never the strings
+                "snmp_enabled": bool(snmp.get("enabled")), "snmp_communities": comm_count,   # count only - never the strings
                 "agent_version": r.get("agent_version"), "last_seen": r.get("last_seen"), "last_ip": r.get("last_ip"),
                 "created_by": r.get("created_by"), "created_at": r.get("created_at")}
 
@@ -62,7 +111,7 @@ class Collectors:
         name = (name or "").strip()[:100] or "Collector"
         token = "tkc_" + secrets.token_urlsafe(30)   # ~40 url-safe chars of entropy
         h, prefix = _hash(token), token[:12] + "…"
-        cfg = json.dumps({"ranges": [], "interval_min": DEFAULT_INTERVAL_MIN, "snmp": {"enabled": False, "communities": []}})
+        cfg = json.dumps({"ranges": [], "interval_min": DEFAULT_INTERVAL_MIN, "snmp": {"enabled": False, "community_count": 0}})
         cid = self.db.run("""INSERT INTO collectors (org_id, name, prefix, token_hash, config, enabled, created_by, created_at)
                              VALUES (?,?,?,?,?,1,?,?)""", (int(org_id), name, prefix, h, cfg, user, time.time()))
         return self.get(cid), token
@@ -89,8 +138,14 @@ class Collectors:
             if snmp_enabled is not None:
                 snmp["enabled"] = bool(snmp_enabled)
             if communities is not None:
-                snmp["communities"] = [str(x).strip() for x in communities if str(x).strip()][:10]
-            cfg["snmp"] = snmp
+                comms = [str(x).strip() for x in communities if str(x).strip()][:10]
+                if self.vault is not None:
+                    snmp["communities_enc"] = self._seal_comms(cid, comms)
+                    snmp["community_count"] = len(comms)
+                    snmp.pop("communities", None)
+                else:   # no vault (shouldn't happen in practice): keep working, plaintext
+                    snmp["communities"] = comms
+            cfg["snmp"] = self._normalize_snmp(cid, snmp)
         self.db.run("UPDATE collectors SET name=?, enabled=?, config=? WHERE id=?", (name, en, json.dumps(cfg), int(cid)))
         return self.get(cid)
 
@@ -121,5 +176,6 @@ class Collectors:
         except (ValueError, TypeError):
             cfg = {}
         snmp = cfg.get("snmp") or {}
+        comms = self._open_comms(row["id"], snmp) if self.vault is not None else (snmp.get("communities") or [])
         return {"ranges": cfg.get("ranges") or [], "interval_min": cfg.get("interval_min") or DEFAULT_INTERVAL_MIN,
-                "snmp": {"enabled": bool(snmp.get("enabled")), "communities": snmp.get("communities") or []}}
+                "snmp": {"enabled": bool(snmp.get("enabled")), "communities": comms}}

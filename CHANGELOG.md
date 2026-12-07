@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.23.0-beta.5 - 2026-12-07
+
+- **Collector SNMP community strings are now encrypted at rest.** A collector's read-only SNMP community strings were
+  stored in clear text in the `collectors.config` column; they're now sealed with the same AES-256-GCM vault that
+  protects router configurations and webhook secrets (bound to a `collector:<id>` context), stored as a blob, and only
+  ever decrypted to hand to the authenticated agent over HTTPS — the admin page still shows a count only, never the
+  strings. Any collector created before this **self-migrates** on the next restart (the plaintext strings are resealed
+  and the clear copy dropped). No reconfiguration needed. In-app Manual updated. (On a dev box without the
+  `cryptography` package the vault stores as-is, exactly as it already does for router configs.)
+
 ## 4.23.0-beta.4 - 2026-12-07
 
 - **Collector enrol keys are now protected at rest on the client.** Previously the network-collector agent stored its
