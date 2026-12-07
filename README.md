@@ -891,6 +891,7 @@ change a router, a ticket or a setting.
 | `GET /api/v1/clients` | clients | Each client (organisation) with its router and online counts |
 | `GET /api/v1/devices` | devices | Routers (id, name, client, model, serial, online, RouterOS version, uptime, CPU/memory, WAN/tunnel IP, first/last seen). Filters: `?client=<id>`, `?online=true|false`; paging: `?limit=` (max 1000), `?offset=` |
 | `GET /api/v1/devices/{id}` | devices | One router, same fields |
+| `GET /api/v1/devices/{id}/neighbors` | devices | This router's own `addresses` and interface `macs`, plus the `neighbors` it discovers (`/ip/neighbor` - MNDP/LLDP/CDP: interface, MAC, identity, platform, address). Lets a topology/monitoring tool recognise the router by any of its addresses and draw its links. Read live over the tunnel (needs no change on the router); `online: false` if it's unreachable |
 | `GET /api/v1/alerts` | alerts | Open alerts (kind, title, detail, device, client, opened time) |
 | `GET /api/v1/locations` | ipam | The physical hierarchy - each location with its address, client, and nested buildings → rooms. Filter: `?client=<id>` |
 | `GET /api/v1/racks` | ipam | Racks with their full path (client, location, building, room), size in U, device count and used U. Filters: `?client=<id>`, `?room=<id>` |

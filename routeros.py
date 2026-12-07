@@ -963,6 +963,26 @@ class RouterOS:
                                  ("bridge", "vlan-ids", "tagged", "untagged", "comment", "dynamic")),
         }
 
+    def api_topology(self):
+        """A router's own addresses + interface MACs and its discovered neighbours (/ip/neighbor: MNDP / LLDP / CDP),
+        for an external topology or monitoring tool to place this router on a map and draw its links. Read-only - read
+        over the management tunnel, so it needs no change on the router (no LLDP toggle, no SNMP exposed on the WAN)."""
+        pick = lambda rows, keys: [{k: r.get(k) for k in keys if r.get(k) not in (None, "")} for r in rows or []]
+        ident = ""
+        res = self.optional(lambda: self.get("/system/identity"), None)
+        if isinstance(res, dict):
+            ident = res.get("name") or ""
+        elif isinstance(res, list) and res:
+            ident = (res[0] or {}).get("name") or ""
+        addrs = pick(self.optional(lambda: self.get("/ip/address"), []), ("address", "network", "interface", "disabled", "comment"))
+        # the MAC a switch sees for this router is one of its ethernet or bridge interface MACs
+        macs = pick(self.optional(lambda: self.get("/interface/ethernet"), []), ("name", "mac-address"))
+        macs += pick(self.optional(lambda: self.get("/interface/bridge"), []), ("name", "mac-address"))
+        neigh = pick(self.optional(lambda: self.get("/ip/neighbor"), []),
+                     ("interface", "address", "address4", "mac-address", "identity", "platform", "board", "version",
+                      "system-description", "interface-name", "discovered-by"))
+        return {"identity": ident, "addresses": addrs, "macs": macs, "neighbors": neigh}
+
     def gps(self):
         """(latitude, longitude) from a GPS receiver (RouterOS gps package / LTE modems with GPS), or None."""
         res = self.optional(lambda: self._req("POST", "/system/gps/monitor", {"once": ""}), None)
@@ -3026,6 +3046,13 @@ class SimRouter:
                 "bridge_vlans": [{"bridge": "bridge", "vlan-ids": "20", "comment": "Guest", "tagged": "bridge,ether2"},
                                  {"bridge": "bridge", "vlan-ids": "50", "comment": "Cameras", "tagged": "ether2"},
                                  {"bridge": "bridge", "vlan-ids": "60,70", "comment": "IoT", "tagged": "ether3"}]}
+
+    def api_topology(self):
+        t = self.topology()
+        r = random.Random(self.id * 991)
+        mac = lambda p: p + ":" + ":".join("%02X" % r.randint(0, 255) for _ in range(3))
+        macs = [{"name": "bridge", "mac-address": mac("48:A9:8A")}, {"name": "ether1", "mac-address": mac("48:A9:8A")}]
+        return {"identity": self.name, "addresses": t["addresses"], "macs": macs, "neighbors": t["neighbors"]}
 
     def gps(self):
         return None

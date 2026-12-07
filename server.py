@@ -1001,8 +1001,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/v1", "/api/v1/"):   # discovery: what this key can call
             return self.json({"service": "TikManager", "version": __version__, "key": key["name"], "scopes": scopes,
                               "endpoints": ["/api/v1/health", "/api/v1/clients", "/api/v1/devices",
-                                            "/api/v1/devices/{id}", "/api/v1/alerts", "/api/v1/locations",
-                                            "/api/v1/racks", "/api/v1/racks/{id}"]}, headers=self.CORS)
+                                            "/api/v1/devices/{id}", "/api/v1/devices/{id}/neighbors", "/api/v1/alerts",
+                                            "/api/v1/locations", "/api/v1/racks", "/api/v1/racks/{id}"]}, headers=self.CORS)
         if path == "/api/v1/health":
             need("health")
             row = db.one("""SELECT COUNT(*) AS routers, COALESCE(SUM(online),0) AS online,
@@ -1044,6 +1044,20 @@ class Handler(BaseHTTPRequestHandler):
             if not r:
                 raise HttpError(404, "No such router.")
             return self.json(self._api_device(r), headers=self.CORS)
+        if m := re.fullmatch(r"/api/v1/devices/(\d+)/neighbors", path):   # this router's addresses/MACs + its /ip/neighbor table
+            need("devices")
+            d = db.one("""SELECT d.*, o.name AS org FROM devices d LEFT JOIN orgs o ON o.id=d.org_id
+                          WHERE d.id=? AND d.state='adopted'""", (int(m.group(1)),))
+            if not d:
+                raise HttpError(404, "No such router.")
+            out = {"id": d["id"], "name": d["name"], "client": d["org"], "client_id": d["org_id"],
+                   "online": bool(d["online"]), "read_at": time.time()}
+            if d["online"]:
+                try:
+                    out.update(poller.client(d).api_topology())
+                except RouterError as e:
+                    out["error"] = str(e)
+            return self.json(out, headers=self.CORS)
         if path == "/api/v1/alerts":
             need("alerts")
             rows = db.q("""SELECT a.id, a.kind, a.title, a.detail, a.opened_at, a.device_id, a.org_id,

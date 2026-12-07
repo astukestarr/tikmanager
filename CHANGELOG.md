@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.23.0-beta.3 - 2026-12-07
+
+- **Outbound API: `GET /api/v1/devices/{id}/neighbors`** (scope `devices`), so a topology or monitoring tool can map a
+  router and draw its links without touching the router. It returns the router's **own addresses and interface MACs**
+  (so the tool can recognise the router by any of its addresses — e.g. when it's monitored at its public IP but a switch
+  only sees its LAN MAC) plus the **neighbours it discovers** (`/ip/neighbor` — MNDP/LLDP/CDP: interface, MAC, identity,
+  platform, address). Read live over the management tunnel, so it needs no LLDP toggle or WAN-side SNMP on the router;
+  returns `online: false` when the router is unreachable. New `RouterOS.api_topology()` (with a `SimRouter` demo backend).
+  README table and in-app Manual endpoint list updated.
+
 ## 4.23.0-beta.2 - 2026-12-05
 
 - **Outbound API: a new `ipam` scope and rack endpoints**, so another system (for example a network-monitoring tool) can
