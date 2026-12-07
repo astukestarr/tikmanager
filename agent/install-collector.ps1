@@ -16,8 +16,20 @@ $Server = $Server.TrimEnd("/")
 $Base = "C:\ProgramData\TikManagerCollector"
 New-Item -ItemType Directory -Path $Base -Force | Out-Null
 
-# config (holds the key + server so the agent needs no arguments)
-@{ server = $Server; key = $Key; interval = $Interval } | ConvertTo-Json | Set-Content -Path (Join-Path $Base "config.json") -Encoding UTF8
+# Lock the folder to SYSTEM + Administrators BEFORE the key is written into it. By default a folder under
+# C:\ProgramData inherits permissions that let any local Users account read its files; /inheritance:r strips those,
+# so the enroll key (and the log) can't be read by a standard user on the box. SIDs are used so this is locale-proof
+# (S-1-5-18 = SYSTEM, S-1-5-32-544 = Administrators). The scheduled task runs as SYSTEM, so nothing loses access.
+icacls $Base /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+
+# config: the key is encrypted at rest with DPAPI (LocalMachine scope), so config.json never holds the token in the
+# clear and a copied-off file is useless on any other machine. The agent runs as SYSTEM and decrypts it with the same
+# scope. (server + interval stay in the clear - they're not secret.)
+Add-Type -AssemblyName System.Security
+$keyEnc = [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect(
+  [Text.Encoding]::UTF8.GetBytes($Key), $null, [Security.Cryptography.DataProtectionScope]::LocalMachine))
+@{ server = $Server; key_enc = $keyEnc; enc = "dpapi-localmachine"; interval = $Interval } |
+  ConvertTo-Json | Set-Content -Path (Join-Path $Base "config.json") -Encoding UTF8
 
 # the agent itself
 try {

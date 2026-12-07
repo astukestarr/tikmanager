@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.23.0-beta.4 - 2026-12-07
+
+- **Collector enrol keys are now protected at rest on the client.** Previously the network-collector agent stored its
+  enrol key in clear text in `C:\ProgramData\TikManagerCollector\config.json`, in a folder with default permissions that
+  let any local user read it. The installer now (1) **locks the folder to SYSTEM + Administrators** (strips inherited
+  Users access) and (2) **encrypts the key with Windows DPAPI** (LocalMachine scope) so config.json holds ciphertext, not
+  the token — and a copied-off file can't be used on another machine. The agent decrypts at run time (it runs as SYSTEM).
+  Collectors installed before this **self-migrate** on their next run (lock the ACL, re-store the key encrypted, drop the
+  clear copy) — no reinstall needed, though an existing box only picks up the new agent when the installer is re-pushed.
+  Agent version → 1.2.0. (Server-side storage was already a SHA-256 hash and is unchanged.) In-app Manual updated.
+
 ## 4.23.0-beta.3 - 2026-12-07
 
 - **Outbound API: `GET /api/v1/devices/{id}/neighbors`** (scope `devices`), so a topology or monitoring tool can map a

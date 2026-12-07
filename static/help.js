@@ -353,6 +353,7 @@ const MANUAL = [
     { id: "admin-collectors", title: "Admin · Collectors", body: [
       "Collectors are the on-site network agents for clients with no MikroTik or UniFi (see the **Network collectors** chapter for the full picture).",
       "On this tab you **create one collector per client**. TikManager shows a **one-time enrol key** and a **copy-paste install command** to run from your RMM or a PowerShell prompt on any Windows box at that client. Afterwards you can set each collector's **scan ranges**, how often it runs, and whether to turn on **SNMP** (with a read-only community string, which is sent only to the agent and never shown back here), or disable it.",
+      "The enrol key is kept safely at both ends. In TikManager it's stored only as a **SHA-256 hash** (a leaked database can't be used to report data). On the client, the installer writes it **encrypted at rest** (Windows DPAPI, machine-scoped, so a copied-off file is useless elsewhere) into a folder **locked to SYSTEM and Administrators** — a standard user on the box can't read it. Collectors installed before this was added **migrate themselves** the next time the agent runs. Lost or exposed a key? **Revoke** the collector here and re-install; nothing it ever sent can change a router.",
     ] },
     { id: "admin-settings", title: "Admin · Settings (system)", body: [
       "The **Settings** tab holds the server-wide configuration. It's the longest tab; here's each card.",

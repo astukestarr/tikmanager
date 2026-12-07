@@ -9,7 +9,7 @@
 param([switch]$SelfTest)
 $ErrorActionPreference = "Stop"
 $Base = "C:\ProgramData\TikManagerCollector"
-$AgentVersion = "1.1.0"
+$AgentVersion = "1.2.0"
 
 function Log($m) { try { Add-Content -Path (Join-Path $Base "collector.log") -Value ("{0}  {1}" -f (Get-Date -Format s), $m) } catch {} }
 
@@ -140,7 +140,31 @@ if ($SelfTest) {
 
 try { $cfg = Get-Content (Join-Path $Base "config.json") -Raw | ConvertFrom-Json } catch { Log "no config.json: $_"; exit 1 }
 $server  = ([string]$cfg.server).TrimEnd("/")
-$headers = @{ Authorization = "Bearer $($cfg.key)"; "X-Agent-Version" = $AgentVersion }
+
+# The enroll key is stored DPAPI-encrypted (LocalMachine scope) as `key_enc`. Decrypt it here (we run as SYSTEM, same
+# scope the installer used). Installs made before this version wrote the key in the clear as `key`; when we find one we
+# migrate it in place - lock the folder ACL and rewrite config.json with the encrypted key, dropping the clear copy -
+# so old collectors become safe at rest the next time the agent runs, with no reinstall.
+Add-Type -AssemblyName System.Security
+$key = $null
+if ($cfg.key_enc) {
+  try { $key = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect(
+                 [Convert]::FromBase64String($cfg.key_enc), $null, [Security.Cryptography.DataProtectionScope]::LocalMachine)) }
+  catch { Log "couldn't decrypt key_enc (was config.json copied from another machine?): $_"; exit 1 }
+} elseif ($cfg.key) {
+  $key = [string]$cfg.key
+  try {
+    icacls $Base /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" 2>$null | Out-Null
+    $enc = [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect(
+             [Text.Encoding]::UTF8.GetBytes($key), $null, [Security.Cryptography.DataProtectionScope]::LocalMachine))
+    @{ server = $server; key_enc = $enc; enc = "dpapi-localmachine"; interval = $cfg.interval } |
+      ConvertTo-Json | Set-Content -Path (Join-Path $Base "config.json") -Encoding UTF8
+    Log "migrated config.json to an encrypted key and locked the folder ACL"
+  } catch { Log "key migration failed (continuing with the current key): $_" }
+} else {
+  Log "no key in config.json"; exit 1
+}
+$headers = @{ Authorization = "Bearer $key"; "X-Agent-Version" = $AgentVersion }
 
 # 1) scan ranges + SNMP settings from TikManager; empty ranges -> the box's own IPv4 subnets (nothing bigger than /22)
 $ranges = @(); $snmpOn = $false; $communities = @()
