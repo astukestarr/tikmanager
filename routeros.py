@@ -2325,8 +2325,9 @@ class SimRouter:
 
     def cloud_dns(self):
         bth = self.id % 3 == 0
-        return {"ddns_enabled": True, "dns_name": f"{self._sim().get('serial', 'ABCD')[:8].lower()}{self.id}.sn.mynetname.net",
-                "public_address": f"203.0.113.{(self.id % 20) + 2}", "status": "updated",
+        on = self._sim().get("cloud", self.id % 2 == 1)   # some simulated routers start with Cloud DNS off, so the "Turn on" flow is demoable
+        return {"ddns_enabled": on, "dns_name": f"{self._sim().get('serial', 'ABCD')[:8].lower()}{self.id}.sn.mynetname.net" if on else "",
+                "public_address": f"203.0.113.{(self.id % 20) + 2}" if on else "", "status": "updated" if on else "",
                 "bth_users": [{"name": "field-tech", "lan": True}] if bth else [],
                 "dns_servers": "1.1.1.1,8.8.8.8", "dns_dynamic": "9.9.9.9", "allow_remote": self.id % 4 == 2, "cache_used": f"{40 + self.id * 3} KiB"}
 

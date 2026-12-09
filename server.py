@@ -3100,6 +3100,19 @@ class Handler(BaseHTTPRequestHandler):
             db.event(d["id"], d["org_id"], "DHCP lease comment", f"lease {lease_id} by {s['email']}")
             db.audit(s["email"], "DHCP lease comment set", f"router {d['identity'] or d['name']}, lease {lease_id}: {comment[:80]}", self.client_ip(), org_id=d["org_id"])
             return self.json({"ok": True})
+        if m := re.fullmatch(r"/api/devices/(\d+)/cloud-enable", path):   # turn on MikroTik Cloud DDNS so the router gets its <serial>.sn.mynetname.net name
+            s = self.require(tech=True, write=True)
+            d = self.device_for(s, m.group(1))
+            if d["state"] != "adopted" or not d["online"]:
+                raise HttpError(400, "The router must be approved and online.")
+            try:
+                poller.client(d).cloud_enable()
+                info = poller.client(d).cloud_dns()
+            except RouterError as e:
+                raise HttpError(502, f"The router didn't accept it: {e}") from None
+            db.event(d["id"], d["org_id"], "cloud dns", f"MikroTik Cloud DDNS turned on by {s['email']}")
+            db.audit(s["email"], "MikroTik Cloud DDNS enabled", f"router {d['identity'] or d['name']}: {info.get('dns_name') or '(name pending)'}", self.client_ip(), org_id=d["org_id"])
+            return self.json(info)
         if m := re.fullmatch(r"/api/devices/(\d+)/identity", path):   # change /system identity on the router itself
             s = self.require(tech=True, write=True)
             d = self.device_for(s, m.group(1))

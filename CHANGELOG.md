@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.23.0-beta.7 - 2026-12-09
+
+- **Turn on MikroTik Cloud DDNS from TikManager.** When a router has no Cloud DNS name because DDNS is off, the
+  **Cloud URL** sidebar row and the **Cloud & DNS** card (Overview tab) now show a **Turn on** button (techs who can
+  change configuration). It enables `/ip cloud ddns-enabled=yes` on the router, waits for it to receive its
+  `<serial>.sn.mynetname.net` name, and shows it — audited as a config change. In-app Manual updated.
+
 ## 4.23.0-beta.6 - 2026-12-09
 
 - **Router page: Cloud URL.** The device overview now lists the router's MikroTik Cloud DNS name

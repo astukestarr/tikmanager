@@ -1500,8 +1500,20 @@ async function loadCloudSide(d) {
   if (x.dns_name) {
     el.className = "mono";
     el.innerHTML = `${esc(x.dns_name)}${x.ddns_enabled ? "" : ` <span class="pill">off</span>`}`;
+  } else if (canWrite()) {   // DDNS not set up - let a tech turn it on from here
+    el.className = "";
+    el.innerHTML = `<span class="muted">off</span> · <button class="linkish" type="button" id="cdnsEnable">Turn on</button>`;
+    $("cdnsEnable")?.addEventListener("click", async (ev) => {
+      const b = ev.currentTarget; b.disabled = true; b.textContent = "Turning on…";
+      try {
+        const r = await post(`/api/devices/${d.id}/cloud-enable`, {});
+        if (!$("cdnsSideVal")) return;
+        if (r.dns_name) { el.className = "mono"; el.innerHTML = esc(r.dns_name); }
+        else { el.className = ""; el.innerHTML = `<span class="muted">on — the router is getting its name…</span>`; }
+      } catch (e2) { b.disabled = false; b.textContent = "Turn on"; el.insertAdjacentHTML("beforeend", ` <span class="status err small">${esc(e2.message)}</span>`); }
+    });
   } else {
-    el.closest(".kv")?.remove();   // MikroTik Cloud DDNS not set up on this router
+    el.closest(".kv")?.remove();   // MikroTik Cloud DDNS not set up and the viewer can't change it
   }
 }
 
@@ -1513,13 +1525,18 @@ async function loadCloudDns(d) {
   $("cdnsCard").innerHTML = `<h2>Cloud &amp; DNS</h2>
     <p class="small muted">MikroTik Cloud (dynamic DNS and Back To Home) and the router's DNS settings.</p>
     <div class="grid2">
-      ${row("DDNS name", x.dns_name ? `<span class="mono">${esc(x.dns_name)}</span> ${x.ddns_enabled ? `<span class="pill ok">on</span>` : `<span class="pill">off</span>`}` : (x.ddns_enabled ? `<span class="pill ok">on</span>` : `<span class="muted">off</span>`))}
+      ${row("DDNS name", x.dns_name ? `<span class="mono">${esc(x.dns_name)}</span> ${x.ddns_enabled ? `<span class="pill ok">on</span>` : `<span class="pill">off</span>`}` : (x.ddns_enabled ? `<span class="pill ok">on</span>` : `<span class="muted">off</span>${canWrite() ? ` · <button class="linkish" type="button" id="cdnsCardEnable" title="Turn on MikroTik Cloud DDNS so the router gets a permanent name">Turn on</button>` : ""}`))}
       ${row("Public address", x.public_address ? `<span class="mono">${esc(x.public_address)}</span>` : "")}
       ${row("Back To Home", x.bth_users && x.bth_users.length ? `<span class="pill ok">${x.bth_users.length} user${x.bth_users.length > 1 ? "s" : ""}</span> <span class="muted small">${x.bth_users.map((u) => esc(u.name)).join(", ")}</span>` : `<span class="muted">none</span>`)}
       ${row("DNS servers", x.dns_servers ? `<span class="mono">${esc(x.dns_servers)}</span>${x.dns_dynamic ? ` <span class="muted small">+ ${esc(x.dns_dynamic)} (dynamic)</span>` : ""}` : (x.dns_dynamic ? `<span class="mono">${esc(x.dns_dynamic)}</span> <span class="muted small">(dynamic)</span>` : ""))}
       ${row("DNS cache used", x.cache_used ? esc(x.cache_used) : "")}
       ${row("Answers DNS for the LAN", x.allow_remote ? `<span class="pill warn">yes</span> <span class="muted small">reachable from the network</span>` : `<span class="muted">no</span>`)}
     </div>`;
+  $("cdnsCardEnable")?.addEventListener("click", async (ev) => {
+    const b = ev.currentTarget; b.disabled = true; b.textContent = "Turning on…";
+    try { await post(`/api/devices/${d.id}/cloud-enable`, {}); loadCloudDns(d); if ($("cdnsSideVal")) loadCloudSide(d); }
+    catch (e) { b.disabled = false; b.textContent = "Turn on"; b.insertAdjacentHTML("afterend", ` <span class="status err small">${esc(e.message)}</span>`); }
+  });
 }
 
 async function loadDhcp(d) {
