@@ -3,6 +3,23 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.23.0 - 2026-12-09
+
+Rolls up the 4.23.0 beta line:
+
+- **Router SNMP tab** — view and change a router's `/snmp` service and communities from the router page, through the
+  audited write path (no Winbox needed).
+- **Router page: Cloud URL** — the router's permanent MikroTik Cloud DNS name (`<serial>.sn.mynetname.net`) on the
+  overview sidebar and Cloud & DNS card, with a **Turn on** button when Cloud DDNS is off.
+- **Check for updates now** — force an immediate RouterOS newest-version re-check from a single router's page, instead of
+  waiting for the ~12-hour sweep (closes the lag where a router shows a newer release but TikManager still reads "up to date").
+- **Outbound API** — a new read-only `ipam` scope with `GET /api/v1/locations`, `/racks` and `/racks/{id}` to mirror the
+  rack layout, plus `GET /api/v1/devices/{id}/neighbors` for topology mapping.
+- **Collector secrets hardened at rest** — the agent's enrol key is now DPAPI-encrypted in a locked-down config folder
+  (agent → 1.2.0), and SNMP community strings are sealed in the AES-256-GCM vault server-side. Both self-migrate on upgrade.
+
+Safe to upgrade with the button (or `self-update.sh`). The beta entries below carry the full detail of each change.
+
 ## 4.23.0-beta.7 - 2026-12-09
 
 - **Turn on MikroTik Cloud DDNS from TikManager.** When a router has no Cloud DNS name because DDNS is off, the
