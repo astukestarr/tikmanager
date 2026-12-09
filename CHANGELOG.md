@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.23.0-beta.6 - 2026-12-09
+
+- **Router page: Cloud URL.** The device overview now lists the router's MikroTik Cloud DNS name
+  (`<serial>.sn.mynetname.net`) right under Tunnel IP, read live from `/ip cloud`. It's the permanent remote-access
+  address people can reach the router by. Shown for techs on online, adopted routers; omitted when the router has no
+  Cloud DDNS set up. (No new polling — reuses the existing `/cloud-dns` endpoint.)
+- **Router page: "Check for updates now".** The upgrade box on a router's page now has a *Check for updates now* link
+  (next to "last checked …"), so a tech looking at one router can force an immediate re-check against MikroTik instead of
+  waiting for the twice-daily sweep or going to the Upgrades page. This closes the gap where a router itself shows a newer
+  RouterOS (e.g. just-released 7.25.3) but TikManager still reads "up to date" from its cached result — TikManager checks
+  each router's newest version about every 12 hours, so there's a lag right after MikroTik publishes a release. In-app
+  Manual updated.
+
 ## 4.23.0-beta.5 - 2026-12-07
 
 - **Collector SNMP community strings are now encrypted at rest.** A collector's read-only SNMP community strings were

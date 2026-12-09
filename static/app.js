@@ -1054,7 +1054,7 @@ async function router(id) {
         ${canWrite() ? `<button class="btn primary wide" type="button" data-approve="${d.id}">Approve</button>` : ""}` : ""}
       <div class="kvs">
         ${kv("Client", d.org || "Unassigned")}${d.site ? kv("Site", d.site) : ""}
-        ${kv("WAN IP", d.wan_ip)}${kv("Tunnel IP", d.tunnel_ip)}${kv("Uptime", uptime(d.uptime))}${d.last_reboot ? kv("Last restart", `${ago(d.last_reboot)}${d.last_reboot_why === "unexpected" ? ` <span class="status warn">unexpected</span>` : d.last_reboot_why === "upgrade" ? ` <span class="muted">(upgrade)</span>` : ""}`, true) : ""}
+        ${kv("WAN IP", d.wan_ip)}${kv("Tunnel IP", d.tunnel_ip)}${d.state === "adopted" && d.online && isTech() ? kv("Cloud URL", `<span id="cdnsSideVal" class="muted small">Loading…</span>`, true) : ""}${kv("Uptime", uptime(d.uptime))}${d.last_reboot ? kv("Last restart", `${ago(d.last_reboot)}${d.last_reboot_why === "unexpected" ? ` <span class="status warn">unexpected</span>` : d.last_reboot_why === "upgrade" ? ` <span class="muted">(upgrade)</span>` : ""}`, true) : ""}
         ${kv("RouterOS", esc((d.version || "—").replace(" (stable)", "")), true)}${d.fw_current ? kv("Firmware", `${esc(d.fw_current)} ${fwState}`, true) : ""}
         ${kv("Model", d.model)}${kv("Serial", d.serial)}${d.dm_mode ? kv("Device mode", `${esc(d.dm_mode)}${d.dm_flagged ? ` <span class="pill dm-flag">flagged</span>` : ""}`, true) : ""}
         ${d.state === "adopted" && secState(d) ? kv("Security", `<span class="status ${secState(d)[0]}">${esc(secState(d)[1])}</span>`, true) : ""}
@@ -1244,10 +1244,16 @@ async function router(id) {
     catch (err) { alert(err.message); b.disabled = false; b.textContent = "Reboot router"; }
   });
   $("rUpgrade")?.addEventListener("click", () => upgradeDialog([d], () => router(d.id)));
+  $("rCheckUpd")?.addEventListener("click", async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = "Checking…";
+    try { await post("/api/upgrades/check", { device_ids: [d.id] }); router(d.id); }   // re-asks MikroTik, then redraws with the fresh result
+    catch (err) { b.disabled = false; b.textContent = "Check for updates now"; const n = b.closest(".up-recheck"); if (n) n.insertAdjacentHTML("beforeend", ` <span class="status err">${esc(err.message)}</span>`); }
+  });
   $("rUpCancel")?.addEventListener("click", async () => { await post(`/api/upgrades/${d.upgrade.id}/cancel`); router(d.id); });
   if ($("bkCard")) loadBackups(d).then(() => { if (rView.backupNow) { rView.backupNow = false; $("bkNow")?.click(); } });
   if ($("dhcpCard")) loadDhcp(d);
   if ($("cdnsCard")) loadCloudDns(d);
+  if ($("cdnsSideVal")) loadCloudSide(d);
   if ($("queuesCard")) loadQueues(d);
   if ($("hsCard")) loadHotspot(d);
   if ($("uptimeCard")) loadUptime(d);
@@ -1484,6 +1490,21 @@ async function loadQueues(d) {
     </tbody></table></div>`;
 }
 
+// Fills the "Cloud URL" row in the device sidebar - the router's permanent <serial>.sn.mynetname.net name (read live).
+async function loadCloudSide(d) {
+  const el = $("cdnsSideVal");
+  if (!el) return;
+  let x;
+  try { x = await api(`/api/devices/${d.id}/cloud-dns`); } catch { el.closest(".kv")?.remove(); return; }   // offline / no access
+  if (!$("cdnsSideVal")) return;
+  if (x.dns_name) {
+    el.className = "mono";
+    el.innerHTML = `${esc(x.dns_name)}${x.ddns_enabled ? "" : ` <span class="pill">off</span>`}`;
+  } else {
+    el.closest(".kv")?.remove();   // MikroTik Cloud DDNS not set up on this router
+  }
+}
+
 async function loadCloudDns(d) {
   let x;
   try { x = await api(`/api/devices/${d.id}/cloud-dns`); } catch (e) { if ($("cdnsCard")) $("cdnsCard").innerHTML = `<h2>Cloud &amp; DNS</h2><p class="status err small">${esc(e.message)}</p>`; return; }
@@ -1642,7 +1663,8 @@ function upgradeBox(d) {
     html = `<div class="up-box ${avail || fw ? "avail" : ""}">${avail ? `<b>RouterOS ${esc(d.ros_latest)} is available</b><div class="small muted">${esc(d.ros_channel || "")} channel ·
         <button class="linkish" type="button" data-notes="${esc(d.ros_latest)}">what's new</button></div>${d.sec_target ? `<div class="small status warn">Includes security fixes</div>` : ""}`
       : fw ? `<b>RouterBOARD firmware ${esc(d.fw_upgrade)} is available</b>` : d.ros_latest ? `<span class="small status ok">RouterOS is up to date</span>` : `<span class="small muted">Not checked for updates yet</span>`}
-      ${canWrite() ? `<button class="btn wide ${avail || fw ? "primary" : ""}" type="button" id="rUpgrade">${avail || fw ? "Upgrade..." : "Upgrade / change channel..."}</button>` : ""}</div>`;
+      ${canWrite() ? `<button class="btn wide ${avail || fw ? "primary" : ""}" type="button" id="rUpgrade">${avail || fw ? "Upgrade..." : "Upgrade / change channel..."}</button>` : ""}
+      ${canWrite() && d.online ? `<div class="row small up-recheck"><button class="linkish" type="button" id="rCheckUpd" title="Ask MikroTik now for the newest version on this router's channel">Check for updates now</button>${d.ros_checked ? `<span class="muted">checked ${ago(d.ros_checked)}</span>` : ""}</div>` : ""}</div>`;
   }
   if (last && !j) html += `<p class="small ${last.status === "failed" ? "status err" : "muted"}">Last upgrade ${ago(last.finished_at)}: ${esc(last.detail || last.status)}</p>`;
   return html;
