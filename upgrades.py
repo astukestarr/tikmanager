@@ -108,8 +108,12 @@ class Upgrades:
     # --- update checks ----------------------------------------------------------------------------------------
     def check(self, d, channel=None):
         info = self.client_for(d).check_updates(channel)
-        self.db.run("UPDATE devices SET ros_channel=?, ros_latest=?, ros_checked=? WHERE id=?",
-                    (info["channel"], info["latest"] or None, time.time(), d["id"]))
+        # Keep the router's own status line only when it came back without a version - that's the reason the fleet view
+        # would otherwise show a bare "unknown" (e.g. "ERROR: could not resolve dns name"). When a version resolved the
+        # status is just "New version is available" / "System is already up to date", which the version itself conveys.
+        status = (info.get("status") or "").strip() if not info["latest"] else None
+        self.db.run("UPDATE devices SET ros_channel=?, ros_latest=?, ros_checked=?, ros_status=? WHERE id=?",
+                    (info["channel"], info["latest"] or None, time.time(), status or None, d["id"]))
         return info
 
     def check_due(self, limit=5):

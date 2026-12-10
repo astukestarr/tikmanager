@@ -1679,7 +1679,8 @@ function upgradeBox(d) {
   else {
     html = `<div class="up-box ${avail || fw ? "avail" : ""}">${avail ? `<b>RouterOS ${esc(d.ros_latest)} is available</b><div class="small muted">${esc(d.ros_channel || "")} channel ·
         <button class="linkish" type="button" data-notes="${esc(d.ros_latest)}">what's new</button></div>${d.sec_target ? `<div class="small status warn">Includes security fixes</div>` : ""}`
-      : fw ? `<b>RouterBOARD firmware ${esc(d.fw_upgrade)} is available</b>` : d.ros_latest ? `<span class="small status ok">RouterOS is up to date</span>` : `<span class="small muted">Not checked for updates yet</span>`}
+      : fw ? `<b>RouterBOARD firmware ${esc(d.fw_upgrade)} is available</b>` : d.ros_latest ? `<span class="small status ok">RouterOS is up to date</span>`
+        : d.ros_checked ? `<span class="small status warn">Couldn't get the newest version from MikroTik</span>${d.ros_status ? `<div class="small muted">Router reported: ${esc(d.ros_status)}</div>` : ""}` : `<span class="small muted">Not checked for updates yet</span>`}
       ${canWrite() ? `<button class="btn wide ${avail || fw ? "primary" : ""}" type="button" id="rUpgrade">${avail || fw ? "Upgrade..." : "Upgrade / change channel..."}</button>` : ""}
       ${canWrite() && d.online ? `<div class="row small up-recheck"><button class="linkish" type="button" id="rCheckUpd" title="Ask MikroTik now for the newest version on this router's channel">Check for updates now</button>${d.ros_checked ? `<span class="muted">checked ${ago(d.ros_checked)}</span>` : ""}</div>` : ""}</div>`;
   }
@@ -2732,7 +2733,7 @@ const INTEGRATIONS = [
   { id: "github", name: "GitHub script library", cat: "Scripts", color: "#24292f", test: true,
     about: "Browse the community RouterOS script library; share scripts with a token." },
   { id: "offsite", name: "Off-site backup", cat: "Backup", color: "#2e9d5b", link: "system",
-    about: "Encrypted copies of TikManager's data to FTPS, FTP or WebDAV (Admin > Settings)." },
+    about: "Encrypted copies of TikManager's data to S3, Azure, Google Drive, FTPS/FTP or WebDAV (Admin > Settings)." },
   { id: "entra", name: "Microsoft sign-in", cat: "Sign-in", color: "#0078d4", link: "system",
     about: "Staff sign in with their Microsoft accounts (Entra ID - Admin > Settings)." },
 ];
@@ -3137,7 +3138,7 @@ async function wgPortCard() {
   if (moving || w.busy) setTimeout(() => { if ($("wgCard")) wgPortCard(); }, w.busy ? 3000 : 15000);
 }
 
-// --- off-site backup to your own FTPS / FTP / WebDAV storage (offsite.py) ---------------------------------------------
+// --- off-site backup to your own storage: local / S3 / Azure / Google Drive / FTPS / FTP / WebDAV (offsite.py) --------
 async function offsiteCard() {
   const el = $("offCard");
   if (!el) return;
@@ -3793,7 +3794,7 @@ async function upgradesView() {
       <td class="small">${esc(d.model || "")}</td><td class="mono">${esc(shortVer(d.version))}</td>
       <td>${d.ros_latest ? `${hasUpdate(d) ? `<button class="linkish status warn" type="button" data-notes="${esc(d.ros_latest)}" title="What's new"><b>${esc(d.ros_latest)}</b></button>` : `<span class="muted">${esc(d.ros_latest)}</span>`} <span class="small muted">${esc(d.ros_channel || "")}</span>
         ${d.sec_target ? ` <span class="pill cve-high" title="A security release newer than this router's RouterOS">security</span>` : ""}${d.cve_n ? ` <span class="pill ${d.cve_max >= 7 ? "cve-high" : "cve-med"}" title="Known CVEs for its RouterOS version">${d.cve_n} CVE</span>` : ""}`
-        : `<span class="small muted">${d.ros_checked ? "unknown" : "not checked yet"}</span>`}</td>
+        : `<span class="small muted" ${d.ros_status ? `title="The router reported: ${esc(d.ros_status)}"` : ""}>${d.ros_checked ? "unknown" : "not checked yet"}</span>${d.ros_checked && d.ros_status ? `<div class="small muted">${esc(d.ros_status)}</div>` : ""}`}</td>
       <td class="small">${d.fw_current ? `${esc(d.fw_current)}${fwUpdate(d) ? ` → <b class="status warn">${esc(d.fw_upgrade)}</b>` : ""}` : `<span class="muted">—</span>`}</td>
       <td>${active.has(d.id) ? upStatus(active.get(d.id)) : hasUpdate(d) || fwUpdate(d) ? `<span class="small status warn">Update available</span>` : d.ros_latest ? `<span class="small status ok">Up to date</span>` : ""}</td></tr>`).join("")
       || `<tr><td colspan="8" class="muted">No routers match.</td></tr>`;

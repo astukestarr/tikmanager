@@ -2125,7 +2125,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(run)
         if path == "/api/upgrades":   # routers with their versions, plus scheduled / recent upgrade jobs
             s = self.require(tech=True)
-            routers = db.q("""SELECT d.id, d.org_id, o.name AS org, d.name, d.model, d.online, d.version, d.ros_channel, d.ros_latest, d.ros_checked,
+            routers = db.q("""SELECT d.id, d.org_id, o.name AS org, d.name, d.model, d.online, d.version, d.ros_channel, d.ros_latest, d.ros_checked, d.ros_status,
                               d.fw_current, d.fw_upgrade, d.thumb_slug, d.sec_target, d.cve_n, d.cve_max, d.tags FROM devices d LEFT JOIN orgs o ON o.id = d.org_id
                               WHERE d.state='adopted' ORDER BY o.name, d.name""")
             jobs = db.q("""SELECT u.*, d.name AS device, o.name AS org FROM upgrades u JOIN devices d ON d.id = u.device_id

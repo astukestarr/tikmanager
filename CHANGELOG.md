@@ -3,6 +3,18 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.24.0 - 2026-12-09
+
+- **Update check tells you *why* when it can't find a version.** When the newest-RouterOS column on **Upgrades** (and a
+  router's own upgrade box) shows **unknown**, TikManager now stores and shows the router's own status line — the reason
+  it came back without a version, e.g. *ERROR: could not resolve dns name*. This is almost always the **router itself not
+  being able to reach MikroTik's update server** (its DNS can't resolve `download.mikrotik.com`, or outbound to MikroTik
+  is blocked at that site), not a TikManager problem. The router page's upgrade box also now distinguishes *couldn't get
+  the newest version* (checked, no answer) from *not checked for updates yet*. New `devices.ros_status` column
+  (self-migrates on upgrade). In-app Manual updated.
+
+Safe to upgrade with the button (or `self-update.sh`).
+
 ## 4.23.0 - 2026-12-09
 
 Rolls up the 4.23.0 beta line:

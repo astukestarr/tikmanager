@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS devices (
   hdd_free INTEGER, hdd_total INTEGER, bad_blocks TEXT, fw_current TEXT, fw_upgrade TEXT,
   last_backup_at REAL, last_backup_try REAL, last_backup_error TEXT, thumb_slug TEXT, thumb_tried REAL,
   interfaces TEXT, networks TEXT,           -- JSON
-  ros_channel TEXT, ros_latest TEXT, ros_checked REAL,   -- newest RouterOS on the router's update channel (checked twice a day)
+  ros_channel TEXT, ros_latest TEXT, ros_checked REAL, ros_status TEXT,   -- newest RouterOS on the router's update channel (checked twice a day); ros_status = the router's own reason when no version came back
   itg_config_id TEXT, itg_synced_at REAL, itg_error TEXT,   -- IT Glue configuration this router is documented as
   vpn_inv TEXT, vpn_inv_at REAL,
   neighbors TEXT, neighbors_at REAL,       -- MikroTik devices next to it (/ip neighbor), for Discovered
@@ -662,7 +662,7 @@ class DB:
             for col, ddl in (("hdd_free", "INTEGER"), ("hdd_total", "INTEGER"), ("bad_blocks", "TEXT"), ("fw_current", "TEXT"),
                              ("fw_upgrade", "TEXT"), ("public_ip", "TEXT"), ("first_seen", "REAL"), ("last_backup_at", "REAL"),
                              ("last_backup_try", "REAL"), ("last_backup_error", "TEXT"), ("thumb_slug", "TEXT"), ("thumb_tried", "REAL"), ("networks", "TEXT"),
-                             ("ros_channel", "TEXT"), ("ros_latest", "TEXT"), ("ros_checked", "REAL"),
+                             ("ros_channel", "TEXT"), ("ros_latest", "TEXT"), ("ros_checked", "REAL"), ("ros_status", "TEXT"),
                              ("itg_config_id", "TEXT"), ("itg_synced_at", "REAL"), ("itg_error", "TEXT"),
                              ("vpn_inv", "TEXT"), ("vpn_inv_at", "REAL"), ("api_port", "INTEGER"), ("api_tls_port", "INTEGER"), ("api_tls_fp", "TEXT"), ("api_tls_new", "TEXT"),
                              ("lat", "REAL"), ("lon", "REAL"), ("location", "TEXT"), ("loc_source", "TEXT"),
