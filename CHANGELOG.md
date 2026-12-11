@@ -3,6 +3,20 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.25.0-beta.1 - 2026-12-11
+
+- **IPAM Locations in 3D.** The **Locations** tab has a new **List / 3D** switch (top right; remembered per browser).
+  3D shows your sites, their buildings, a floor plan of each building's rooms, the racks standing in a room, and a
+  single rack with every placed device in its units. Click anything to open it, drag to orbit, scroll to zoom, and use
+  the breadcrumbs or Esc to go back up. Rack devices linked to a managed router show a green (online) or blinking red
+  (offline) light, and offline counts roll up to rooms and sites. The side panel lists the current level with totals and
+  has the same **+ Add** / **Edit** buttons as the list; on a rack, **Open elevation** goes to the existing drag-and-drop
+  page, and Back returns you to the rack in 3D. Client users with IPAM get the same view, read-only. Drawn with plain
+  CSS 3D (no new libraries; works under the existing Content-Security-Policy). New read endpoint
+  `GET /api/ipam/locations/tree` returns the whole hierarchy in one call. In-app Manual updated.
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button (no database changes).
+
 ## 4.24.0 - 2026-12-09
 
 - **Update check tells you *why* when it can't find a version.** When the newest-RouterOS column on **Upgrades** (and a
