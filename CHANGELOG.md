@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.25.0-beta.6 - 2026-12-11
+
+- **Panels & accessories next to Devices.** On a rack's elevation page the Panels & accessories box now sits to the right
+  of the Devices box instead of under it, so a long list of unplaced devices no longer pushes the patch panels and
+  blanks out of sight. On narrow screens the two still stack.
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button (no database changes).
+
 ## 4.25.0-beta.5 - 2026-12-11
 
 - **Patch panels, blanking panels, KVM and monitors in racks.** A rack's elevation page has a new **Panels & accessories**

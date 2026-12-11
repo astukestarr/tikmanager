@@ -261,8 +261,8 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .rack-item-cable { background-image: repeating-linear-gradient(90deg, transparent 0 9px, color-mix(in srgb, var(--text) 25%, transparent) 9px 12px);
   background-size: 50% 70%; background-position: right 8px center; background-repeat: no-repeat; }
 .rack-item-shelf { background: linear-gradient(180deg, transparent 70%, color-mix(in srgb, var(--text) 25%, transparent) 70%); }
-.rack-side { flex: 1; min-width: 240px; max-width: 420px; display: flex; flex-direction: column; gap: 14px; }
-.rack-side .rack-palette { max-width: none; }
+.rack-side { flex: 1; min-width: 240px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; }   /* Devices, then Panels & accessories to its right (stacked on narrow screens) */
+.rack-side .rack-palette { flex: 1 1 260px; max-width: 420px; }
 .rack-palette-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .pal-items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
 .pal-item { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg);
