@@ -1,4 +1,5 @@
-"""Off-site backup to your own storage: FTPS / FTP or WebDAV (Admin > Settings > Off-site backup).
+"""Off-site backup to your own storage: local folder, S3 (or S3-compatible), Azure Blob, Google Drive, FTPS / FTP
+or WebDAV (Admin > Settings > Off-site backup).
 
 - What: "scripts" (the script library, as JSON) or "full" (everything needed to rebuild TikManager on a new server: a
   consistent copy of the database - routers, clients, users, the routers' configuration backups, settings, scripts -
@@ -6,8 +7,10 @@
 - Encrypted with a passphrase you choose (scrypt -> AES-256-GCM), so the storage can't read it. A full backup must be
   encrypted (it holds the master key). Restore with tools/tmbak.py (see the README). The passphrase is saved encrypted on
   this server so scheduled backups work - keep your own copy somewhere else: without it a backup can't be opened.
-- Where: FTPS (FTP over TLS - recommended), plain FTP (only sensible with encryption on), or WebDAV (Nextcloud,
-  ownCloud, Synology / QNAP, Box ...). Daily at the hour you pick, plus Back up now; the newest N copies are kept on the
+- Where: a local folder / mounted drive, Amazon S3 (or any S3-compatible store: Backblaze B2, Wasabi, MinIO, R2,
+  Spaces), Azure Blob Storage, Google Drive (service account), FTPS (FTP over TLS - recommended), plain FTP (only
+  sensible with encryption on), or WebDAV (Nextcloud, ownCloud, Synology / QNAP, Box ...) - the same destinations as log
+  archiving (archivedest.py). Daily at the hour you pick, plus Back up now; the newest N copies are kept on the
   destination and older TikManager backups there are deleted.
 """
 import base64
