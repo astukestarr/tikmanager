@@ -25,6 +25,12 @@ jobs:
           awk -v h="## $VER" 'index($0, h) == 1 && (length($0) == length(h) || substr($0, length(h) + 1, 1) == " ") {p = 1; next}
                               /^## / && p {exit} p' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "See CHANGELOG.md." > notes.md
+          # Screenshots for a release line (docs/releases/X.Y.Z/gallery.md) go on GitHub only - not in CHANGELOG.md, which
+          # the app shows as text. @BASE@ becomes that folder at this tag, so the pictures never change under a release.
+          LINE="${VER%%-*}"
+          if [ -f "docs/releases/$LINE/gallery.md" ]; then
+            sed "s#@BASE@#https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_REF_NAME/docs/releases/$LINE#g"               "docs/releases/$LINE/gallery.md" >> notes.md
+          fi
 
       - name: Publish the release
         env:
