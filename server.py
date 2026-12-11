@@ -1235,6 +1235,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"types": ipam.device_types()})
             if path == "/api/ipam/locations":
                 return self.json({"locations": ipam.locations(org or q.get("org"))})
+            if path == "/api/ipam/locations/tree":   # the full hierarchy, for the Locations tab's 3D view
+                return self.json({"locations": ipam.location_tree(org or q.get("org"))})
             if m := re.fullmatch(r"/api/ipam/locations/(\d+)/buildings", path):
                 return self.json({"buildings": ipam.buildings(int(m.group(1)))})
             if m := re.fullmatch(r"/api/ipam/buildings/(\d+)/rooms", path):

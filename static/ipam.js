@@ -512,7 +512,7 @@ async function loadLookups() {
   try { locsCache = (await api("/api/ipam/locations")).locations || []; } catch (e) { locsCache = []; }
 }
 function setTab(t) {
-  tab = t;
+  tab = t; Loc3D.leave();
   document.querySelectorAll("#tabs .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
   document.body.classList.toggle("tab-subnets", t === "subnets");   // mobile: only the subnets tab has a tree drawer
   const body = $("side").closest(".ipam-body");
@@ -990,6 +990,19 @@ function deviceDialog(d) {
 // locNav tracks where we are in the drill-down so a re-render (after add/edit/delete) returns to the same level.
 let locNav = { loc: null, bldg: null, room: null };   // each = {id, name}
 let bldgCache = [], roomCache = [], roomRackCache = [];
+// List (tables) or 3D (ipamscene.js) - remembered per browser. Both views share locNav, so switching keeps your level.
+let locView = "list";
+try { locView = localStorage.getItem("tm.ipam.locview") === "3d" ? "3d" : "list"; } catch { /* private window */ }
+function locViewToggle() {
+  const seg = el("div", "seg-toggle");
+  [["list", "List"], ["3d", "3D"]].forEach(([v, t]) => {
+    const b = el("button", v === locView ? "on" : null, t); b.type = "button"; b.dataset.locview = v;
+    b.title = v === "3d" ? "See locations, buildings, rooms and racks in 3D" : "Show as tables"; seg.appendChild(b);
+  });
+  return seg;
+}
+// List mode: leave the 3D view (if it was showing) and put the List/3D switch in the page header
+function locListHead(head) { Loc3D.leave(); head.querySelector(".main-head-actions").prepend(locViewToggle()); return head; }
 function renderLocNav() {
   if (locNav.room) return showRoom(locNav.room);
   if (locNav.bldg) return showBuilding(locNav.bldg);
@@ -1008,9 +1021,10 @@ function crumbs(trail) {
 }
 async function showLocations() {
   locNav = { loc: null, bldg: null, room: null }; rackReturn = null; rackOpen = null;
+  if (locView === "3d") return Loc3D.show([]);
   const m = $("main"); m.textContent = "Loading…";
   let r; try { r = await api("/api/ipam/locations"); } catch (e) { m.textContent = e.message; return; }
-  locsCache = r.locations; m.textContent = ""; m.appendChild(listHead("Locations", "+ Location", "newlocation"));
+  locsCache = r.locations; m.textContent = ""; m.appendChild(locListHead(listHead("Locations", "+ Location", "newlocation")));
   m.appendChild(el("p", "muted small pad", "Sites where infrastructure lives — open one to manage its buildings, rooms and racks. "
     + "Every new location starts with a Main Office building, a Data Room, and a Rack 1 (all renamable). Sync adds a location for each UniFi / UISP site."));
   if (!r.locations.length) { m.appendChild(el("p", "muted pad", "No locations yet.")); return; }
@@ -1043,11 +1057,12 @@ function locationDialog(l) {
 // Level 2: a location's buildings
 async function showLocation(loc) {
   locNav = { loc, bldg: null, room: null }; rackReturn = null; rackOpen = null;
+  if (locView === "3d") return Loc3D.show([loc.id]);
   const m = $("main"); m.textContent = "Loading…";
   let r; try { r = await api("/api/ipam/locations/" + loc.id + "/buildings"); } catch (e) { m.textContent = e.message; return; }
   bldgCache = r.buildings; m.textContent = "";
   m.appendChild(crumbs([{ label: "Locations", go: "locback" }, { label: loc.name }]));
-  m.appendChild(listHead("Buildings · " + loc.name, "+ Building", "newbuilding"));
+  m.appendChild(locListHead(listHead("Buildings · " + loc.name, "+ Building", "newbuilding")));
   if (!r.buildings.length) { m.appendChild(el("p", "muted pad", "No buildings yet.")); return; }
   m.appendChild(table(["Building", "Rooms", "Racks", ...(readonly ? [] : [""])], r.buildings, (b) => {
     const row = el("tr");
@@ -1071,11 +1086,12 @@ function buildingDialog(b) {
 // Level 3: a building's rooms
 async function showBuilding(bldg) {
   locNav.bldg = bldg; locNav.room = null; rackReturn = null; rackOpen = null;
+  if (locView === "3d") return Loc3D.show([locNav.loc.id, bldg.id]);
   const m = $("main"); m.textContent = "Loading…";
   let r; try { r = await api("/api/ipam/buildings/" + bldg.id + "/rooms"); } catch (e) { m.textContent = e.message; return; }
   roomCache = r.rooms; m.textContent = "";
   m.appendChild(crumbs([{ label: "Locations", go: "locback" }, { label: locNav.loc.name, go: "bldgback" }, { label: bldg.name }]));
-  m.appendChild(listHead("Rooms · " + bldg.name, "+ Room", "newroom"));
+  m.appendChild(locListHead(listHead("Rooms · " + bldg.name, "+ Room", "newroom")));
   if (!r.rooms.length) { m.appendChild(el("p", "muted pad", "No rooms yet.")); return; }
   m.appendChild(table(["Room", "Racks", "Devices", ...(readonly ? [] : [""])], r.rooms, (rm) => {
     const row = el("tr");
@@ -1099,12 +1115,13 @@ function roomDialog(rm) {
 // Level 4: a room's racks (open a rack to see its elevation)
 async function showRoom(room) {
   locNav.room = room; rackReturn = null; rackOpen = null;
+  if (locView === "3d") return Loc3D.show([locNav.loc.id, locNav.bldg.id, room.id]);
   const m = $("main"); m.textContent = "Loading…";
   let r; try { r = await api("/api/ipam/rooms/" + room.id + "/racks"); } catch (e) { m.textContent = e.message; return; }
   roomRackCache = r.racks; m.textContent = "";
   m.appendChild(crumbs([{ label: "Locations", go: "locback" }, { label: locNav.loc.name, go: "bldgback" },
     { label: locNav.bldg.name, go: "roomback" }, { label: room.name }]));
-  m.appendChild(listHead("Racks · " + room.name, "+ Rack", "newroomrack"));
+  m.appendChild(locListHead(listHead("Racks · " + room.name, "+ Rack", "newroomrack")));
   if (!r.racks.length) { m.appendChild(el("p", "muted pad", "No racks in this room yet.")); return; }
   m.appendChild(table(["Rack", "Size", "Filled", "Devices", ...(readonly ? [] : [""])], r.racks, (k) => {
     const row = el("tr");
@@ -1164,7 +1181,7 @@ function rackElevation(r) {
   tbl.appendChild(tb); wrap.appendChild(tbl); return wrap;
 }
 async function showRack(id) {
-  const m = $("main"); m.textContent = "Loading…";
+  const m = $("main"); m.classList.remove("main-3d"); m.textContent = "Loading…";
   let r; try { r = await api("/api/ipam/racks/" + id); } catch (e) { m.textContent = e.message; return; }
   rackOpen = r.id; m.textContent = "";
   const head = el("div", "main-head");
@@ -1360,6 +1377,12 @@ async function init() {
     if (t.dataset.delrack != null) { if (confirm("Delete this rack? Devices in it are kept but unplaced.")) { await post("/api/ipam/racks/" + t.dataset.delrack + "/delete"); if (locNav.room) await showRoom(locNav.room); else await showRacks(); } return; }
     if (t.dataset.placedev != null) return placeDialog(+t.dataset.placedev);
     if (t.dataset.unplace != null) { await post("/api/ipam/racks/unplace", { device_id: +t.dataset.unplace }); if (rackOpen) await showRack(rackOpen); return; }
+    // Locations: List / 3D switch (both views keep the same level)
+    if (t.dataset.locview != null) {
+      locView = t.dataset.locview; try { localStorage.setItem("tm.ipam.locview", locView); } catch { /* private */ }
+      if (locView === "list") Loc3D.leave();
+      return renderLocNav();
+    }
     // Locations drill-down: Location > Building > Room
     if (t.dataset.openloc != null) return showLocation(locsCache.find((x) => x.id === +t.dataset.openloc) || { id: +t.dataset.openloc, name: "Location" });
     if (t.dataset.openbldg != null) { const b = bldgCache.find((x) => x.id === +t.dataset.openbldg); return showBuilding({ id: +t.dataset.openbldg, name: b?.name || "Building" }); }

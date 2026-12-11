@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="en" data-mode="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IPAM 3D mockup · TikManager</title>
+<!--
+  MOCKUP ONLY - not wired to the app, not served, not released.
+  A look at a 3D drill-down for IPAM > Locations: Locations > Location > Building > Room > Rack > Device.
+  Pure CSS 3D transforms + plain JS, no libraries, demo data. If this graduates into the app it would move to
+  static/ipam3d.js + ipam.css (no inline script/style, per the CSP rules) and read /api/ipam/locations etc.
+-->
+<style>
+:root {
+  --bg: #f2f4f8; --panel: #ffffff; --text: #18202c; --muted: #657083; --border: #e4e7ec;
+  --good: #138a52; --warn: #b5650b; --bad: #c4302b; --info: #2563eb;
+  --accent: #e2462f; --nav-bg: #0c2d5a; --nav-text: #dbe5f3; --nav-muted: #93abcd;
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  --ground: #dfe5ee; --grid: rgba(12,45,90,.07); --stage-a: #e9eef5; --stage-b: #f7f9fc;
+}
+[data-mode="dark"] {
+  --bg: #0f1319; --panel: #171c24; --text: #e6e9ee; --muted: #93a0b3; --border: #283040;
+  --good: #34d399; --warn: #fbbf24; --bad: #f87171; --info: #60a5fa; --nav-bg: #0b1a33;
+  --ground: #1c2430; --grid: rgba(147,171,205,.08); --stage-a: #0c1016; --stage-b: #161d28;
+}
+@media (prefers-color-scheme: dark) { [data-mode="system"] {
+  --bg: #0f1319; --panel: #171c24; --text: #e6e9ee; --muted: #93a0b3; --border: #283040;
+  --good: #34d399; --warn: #fbbf24; --bad: #f87171; --info: #60a5fa; --nav-bg: #0b1a33;
+  --ground: #1c2430; --grid: rgba(147,171,205,.08); --stage-a: #0c1016; --stage-b: #161d28;
+} }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text);
+  height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+button { font: inherit; }
+.btn { border: 1px solid var(--border); background: var(--panel); color: var(--text); padding: 6px 12px; border-radius: 8px; cursor: pointer; }
+.btn:hover { border-color: var(--accent); }
+.btn.tiny { padding: 2px 8px; font-size: 12px; }
+
+/* header + tabs mirror ipam.html */
+.top { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--nav-bg); color: var(--nav-text); flex: none; }
+.top .home { color: var(--nav-text); font-size: 20px; padding: 0 6px; }
+.top .word { font-weight: 800; letter-spacing: .02em; }
+.top .title { font-weight: 700; letter-spacing: .04em; }
+.top .mock { margin-left: 8px; font-size: 11px; padding: 2px 8px; border-radius: 10px; background: rgba(255,255,255,.14); color: var(--nav-muted); }
+.top .search { flex: 1; max-width: 420px; padding: 7px 10px; border-radius: 8px; border: 0; background: rgba(255,255,255,.12); color: #fff; }
+.top .search::placeholder { color: var(--nav-muted); }
+.top .acts { margin-left: auto; display: flex; gap: 8px; }
+.top .acts .btn { background: rgba(255,255,255,.08); color: var(--nav-text); border-color: rgba(255,255,255,.15); }
+.tabs { display: flex; gap: 2px; padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--border); flex: none; align-items: center; }
+.tabs .tab { border: none; background: none; color: var(--muted); padding: 10px 14px; font-size: 14px; border-bottom: 2px solid transparent; }
+.tabs .tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.seg { margin-left: auto; display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--panel); color: var(--muted); padding: 5px 12px; cursor: pointer; font-size: 13px; }
+.seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
+
+.body { flex: 1; display: flex; min-height: 0; }
+.stagewrap { flex: 1; position: relative; min-width: 0; display: flex; flex-direction: column; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 16px; font-size: 13px; border-bottom: 1px solid var(--border); background: var(--panel); }
+.crumbs button { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; }
+.crumbs button:hover { text-decoration: underline; }
+.crumbs .sep { color: var(--muted); }
+.crumbs .cur { color: var(--text); font-weight: 600; }
+.crumbs .lvl { margin-left: auto; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+
+.stage { flex: 1; position: relative; overflow: hidden; cursor: grab; perspective: 1700px; perspective-origin: 50% 35%;
+  background: radial-gradient(ellipse at 50% 30%, var(--stage-b), var(--stage-a)); user-select: none; touch-action: none; }
+.stage.drag { cursor: grabbing; }
+.cam { position: absolute; left: 50%; top: 56%; width: 0; height: 0; transform-style: preserve-3d; transition: transform .6s cubic-bezier(.2,.7,.2,1); }
+.world { position: absolute; width: 0; height: 0; transform-style: preserve-3d; transition: opacity .28s, transform .28s; }
+.world.out { opacity: 0; transform: scale3d(1.25,1.25,1.25); }
+.world.in { opacity: 0; transform: scale3d(.85,.85,.85); }
+.cam.dragging { transition: none; }
+
+/* 3D primitives */
+.box, .face, .lab { position: absolute; left: 0; top: 0; transform-style: preserve-3d; }
+.face { transform-origin: 0 0; backface-visibility: hidden; --c2: var(--c, #8895a8); }
+.face.top    { background: color-mix(in srgb, var(--c2) 82%, #fff); }
+.face.front  { background: color-mix(in srgb, var(--c2) 92%, #000); }
+.face.back   { background: color-mix(in srgb, var(--c2) 70%, #000); }
+.face.right  { background: color-mix(in srgb, var(--c2) 78%, #000); }
+.face.left   { background: color-mix(in srgb, var(--c2) 86%, #000); }
+.box.go { cursor: pointer; }
+.box.go.hi .face, .box.go:hover .face { filter: brightness(1.18) saturate(1.1); }
+.box.hi .face.top { box-shadow: inset 0 0 0 2px var(--accent); }
+.box.sel .face { box-shadow: inset 0 0 0 2px #ffd166; filter: brightness(1.25); }
+.box.dim { opacity: .35; }
+.ground { position: absolute; transform-origin: 0 0; background-color: var(--ground);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 40px 40px; border-radius: 6px; box-shadow: 0 0 0 1px var(--border); }
+.ground.tiles { background-size: 30px 30px; }
+
+/* billboard labels (counter-rotated to face the camera) */
+.lab { pointer-events: none; white-space: nowrap; }
+.lab > div { transform: translate(-50%, -100%); background: var(--panel); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 4px 9px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.18); text-align: center; }
+.lab > div b { display: block; font-size: 13px; }
+.lab > div span { font-size: 11px; color: var(--muted); }
+.lab.small > div { padding: 2px 6px; font-size: 11px; border-radius: 6px; }
+.lab.hi > div { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), 0 4px 14px rgba(0,0,0,.2); }
+.lab .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+
+/* building windows */
+.bldg .face.front, .bldg .face.left, .bldg .face.right, .bldg .face.back {
+  background-image: repeating-linear-gradient(0deg, transparent 0 14px, rgba(255,255,255,.0) 14px 16px),
+    linear-gradient(90deg, transparent 0, transparent 100%);
+  background-image: repeating-linear-gradient(180deg, transparent 0 10px, rgba(170,210,255,.55) 10px 22px, transparent 22px 30px),
+    repeating-linear-gradient(90deg, rgba(0,0,0,.0) 0 10px, rgba(0,0,0,.28) 10px 14px); }
+.bldg .face.top { background-image: linear-gradient(135deg, rgba(255,255,255,.25), transparent 60%); }
+
+/* walls */
+.wall .face { background: color-mix(in srgb, var(--c2) 60%, transparent) !important; }
+
+/* rack cabinet front (room view): a mini elevation */
+.cab .face.front { background: #20262f; border: 2px solid #3a4351; overflow: hidden; }
+.cab .face.top { background: #2b323d; }
+.cab .face.left, .cab .face.right, .cab .face.back { background: #262c35; }
+.cab .slot { position: absolute; left: 3px; right: 3px; border-radius: 1px; background: var(--dc); box-shadow: inset 0 -1px 0 rgba(0,0,0,.35); }
+.cab .fill { position: absolute; left: 4px; right: 4px; bottom: 4px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.15); }
+.cab .fill i { display: block; height: 100%; border-radius: 3px; background: var(--good); }
+.cab .fill i.warm { background: var(--warn); } .cab .fill i.hot { background: var(--bad); }
+.cab .led { position: absolute; right: 5px; width: 4px; height: 4px; border-radius: 50%; background: #3dff9a; box-shadow: 0 0 4px #3dff9a; }
+.cab .led.down { background: #ff4d4d; box-shadow: 0 0 6px #ff4d4d; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: .15; } }
+
+/* big rack (rack view) */
+.frame .face { background: #1f252e !important; }
+.frame.rail .face.front { background: #2c333e !important; color: #8f9aab; font: 9px/1 var(--mono); }
+.rail .u { position: absolute; left: 0; right: 0; text-align: center; border-top: 1px solid rgba(255,255,255,.06); display: flex; align-items: center; justify-content: center; }
+.dev .face.front { display: flex; align-items: center; gap: 8px; padding: 0 8px; color: #fff; font-size: 10px; overflow: hidden;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c) 95%, #fff), color-mix(in srgb, var(--c) 80%, #000)); }
+.dev .face.front .nm { font-weight: 700; font-size: 10px; text-shadow: 0 1px 1px rgba(0,0,0,.4); flex: none; }
+.dev .face.front .ports { flex: 1; height: 60%; max-height: 14px; background: repeating-linear-gradient(90deg, #111 0 5px, #555 5px 7px); border-radius: 1px; opacity: .85; }
+.dev .face.front .pled { width: 5px; height: 5px; border-radius: 50%; background: #3dff9a; box-shadow: 0 0 5px #3dff9a; flex: none; }
+.dev.down .face.front .pled { background: #ff4d4d; box-shadow: 0 0 7px #ff4d4d; animation: blink 1s steps(2) infinite; }
+.dev.warn .face.front .pled { background: #ffc233; box-shadow: 0 0 6px #ffc233; }
+.dev.blank .face.front { background: repeating-linear-gradient(180deg, #2a313c 0 2px, #232932 2px 4px); box-shadow: inset 0 1px 0 #151a21; }
+.dev.blank .face.front .nm { color: #7d8898; font-weight: 500; }
+
+/* side panel */
+.side { width: 340px; flex: none; border-left: 1px solid var(--border); background: var(--panel); overflow-y: auto; display: flex; flex-direction: column; }
+.side .hd { padding: 14px 16px 10px; border-bottom: 1px solid var(--border); }
+.side .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.side h2 { margin: 2px 0 2px; font-size: 18px; }
+.side .sub { color: var(--muted); font-size: 13px; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 12px 16px; }
+.stat { background: var(--bg); border-radius: 8px; padding: 8px 10px; }
+.stat b { display: block; font-size: 18px; }
+.stat span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.sect { padding: 4px 16px 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); display: flex; align-items: center; }
+.sect .btn { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.list { padding: 0 8px 12px; }
+.item { display: flex; align-items: center; gap: 10px; padding: 8px 8px; border-radius: 8px; cursor: pointer; }
+.item:hover, .item.hi { background: var(--accent-soft); }
+.item.sel { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.item .sw { width: 10px; height: 26px; border-radius: 3px; flex: none; }
+.item .tx { flex: 1; min-width: 0; }
+.item .tx b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .tx span { font-size: 12px; color: var(--muted); }
+.item .go { color: var(--muted); }
+.bar { width: 64px; height: 8px; border-radius: 4px; background: var(--bg); overflow: hidden; flex: none; }
+.bar i { display: block; height: 100%; background: var(--good); }
+.bar i.warm { background: var(--warn); } .bar i.hot { background: var(--bad); }
+.status { font-size: 11px; padding: 1px 7px; border-radius: 10px; }
+.status.up { background: color-mix(in srgb, var(--good) 16%, var(--panel)); color: var(--good); }
+.status.down { background: color-mix(in srgb, var(--bad) 16%, var(--panel)); color: var(--bad); }
+.status.warn { background: color-mix(in srgb, var(--warn) 18%, var(--panel)); color: var(--warn); }
+.detail { margin: 4px 16px 14px; border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+.detail h3 { margin: 0 0 8px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.kv { display: grid; grid-template-columns: 96px 1fr; gap: 4px 8px; font-size: 13px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+.detail .acts { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+
+/* overlay controls */
+.hud { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; }
+.hud .btn { background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(4px); }
+.hint { position: absolute; left: 14px; bottom: 12px; font-size: 12px; color: var(--muted); background: color-mix(in srgb, var(--panel) 80%, transparent);
+  padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); }
+.legend { position: absolute; right: 12px; bottom: 46px; justify-content: flex-end; display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--muted);
+  background: color-mix(in srgb, var(--panel) 80%, transparent); padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); max-width: 60%; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.tip { position: fixed; pointer-events: none; z-index: 10; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
+  font-size: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.2); display: none; max-width: 260px; }
+.tip b { display: block; font-size: 13px; }
+
+/* list mode (the existing tables, for comparison) */
+.listview { flex: 1; overflow: auto; padding: 16px 20px; display: none; }
+.listview table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.listview th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.listview td { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.listview a { color: var(--accent); font-weight: 600; cursor: pointer; }
+body.mode-list .stage { display: none; } body.mode-list .listview { display: block; }
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="home">&larr;</span>
+  <span class="word">TikManager</span>
+  <span class="title">IPAM</span>
+  <span class="mock">Mockup · demo data</span>
+  <input class="search" placeholder="Search IP, subnet, host, MAC…" disabled>
+  <div class="acts">
+    <button class="btn" id="modeBtn" type="button">Light / dark</button>
+  </div>
+</header>
+<nav class="tabs">
+  <button class="tab">Dashboard</button><button class="tab">Subnets</button><button class="tab">VLANs</button>
+  <button class="tab">VRFs</button><button class="tab">Devices</button><button class="tab">Racks</button>
+  <button class="tab active">Locations</button>
+  <div class="seg"><button type="button" data-mode="list">List</button><button type="button" data-mode="3d" class="on">3D</button></div>
+</nav>
+<div class="body">
+  <div class="stagewrap">
+    <div class="crumbs" id="crumbs"></div>
+    <div class="stage" id="stage">
+      <div class="cam" id="cam"><div class="world" id="world"></div></div>
+      <div class="legend" id="legend"></div>
+      <div class="hint">Drag to orbit · scroll to zoom · click to drill in · Esc to go up</div>
+      <div class="hud">
+        <button class="btn tiny" id="rotL" type="button" title="Rotate left">⟲</button>
+        <button class="btn tiny" id="rotR" type="button" title="Rotate right">⟳</button>
+        <button class="btn tiny" id="reset" type="button">Reset view</button>
+      </div>
+    </div>
+    <div class="listview" id="listview"></div>
+  </div>
+  <aside class="side" id="side"></aside>
+</div>
+<div class="tip" id="tip"></div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------------------------------------------------------
+// Demo data, shaped like the IPAM tables: ipam_locations > ipam_buildings > ipam_rooms > ipam_racks > ipam_devices
+// ---------------------------------------------------------------------------------------------------------------
+const TYPES = {
+  router:  { label: "Router",       c: "#e2462f", depth: 150 },
+  switch:  { label: "Switch",       c: "#2f7cf6", depth: 130 },
+  gateway: { label: "Gateway",      c: "#8b5cf6", depth: 150 },
+  ap:      { label: "AP controller",c: "#0e9f9a", depth: 110 },
+  server:  { label: "Server",       c: "#5b6b82", depth: 220 },
+  nas:     { label: "NAS",          c: "#7c5a3a", depth: 200 },
+  patch:   { label: "Patch panel",  c: "#8a96a8", depth: 40 },
+  ups:     { label: "UPS",          c: "#b5650b", depth: 190 },
+  pdu:     { label: "PDU",          c: "#3c4656", depth: 60 },
+  fw:      { label: "Firewall",     c: "#c2185b", depth: 150 },
+};
+const CLIENT_COLORS = ["#2f7cf6", "#0e9f9a", "#8b5cf6", "#e8611a", "#2e9d5b"];
+
+let uid = 0;
+function rack(name, size, top, bottom, net, status = {}) {
+  // top: [type, name, height, model] stacked from the top down; bottom: same, stacked from U1 up
+  const devices = []; let u = size; let host = 2;
+  for (const [type, nm, h, model] of top) {
+    u -= h; devices.push({ id: "d" + (++uid), type, name: nm, h, u: u + 1, model, ip: type === "patch" || type === "pdu" ? null : net + "." + (host++), status: status[nm] || "up" });
+    u -= (type === "patch" ? 0 : 0);
+  }
+  let b = 1;
+  for (const [type, nm, h, model] of bottom) {
+    devices.push({ id: "d" + (++uid), type, name: nm, h, u: b, model, ip: type === "ups" ? net + "." + (host++) : null, status: status[nm] || "up" }); b += h;
+  }
+  return { id: "k" + (++uid), name, size, devices };
+}
+const CORE = (pfx) => [["patch", "PP-A 24p", 1, "Cat6 24-port"], ["switch", pfx + "-SW1", 1, "CRS326-24G-2S+"], ["patch", "PP-B 24p", 1, "Cat6 24-port"],
+  ["switch", pfx + "-SW2", 1, "CRS326-24G-2S+"], ["router", pfx + "-RTR1", 1, "CCR2004-16G-2S+"]];
+const POWER = [["ups", "UPS-1", 2, "SMT1500RM2U"], ["pdu", "PDU-1", 1, "Switched PDU 8-outlet"]];
+
+const DATA = [
+  { id: "l1", name: "Harbor Dental", org: "Harbor Dental Group", address: "412 Main St, Galveston TX", buildings: [
+    { id: "b1", name: "Main Office", floors: 2, rooms: [
+      { id: "r1", name: "Data Room", racks: [
+        rack("Rack 1", 42, [...CORE("HD"), ["fw", "HD-FW", 1, "RB5009UPr+S+IN"], ["server", "HD-DC01", 2, "PowerEdge R450"], ["server", "HD-PACS", 2, "PowerEdge R550"], ["nas", "HD-NAS", 2, "RS1221+"]], POWER, "10.20.1"),
+        rack("Rack 2", 24, [["patch", "PP-C 24p", 1, "Cat6 24-port"], ["switch", "HD-SW3-POE", 1, "CRS328-24P-4S+"], ["ap", "HD-WLC", 1, "UniFi Cloud Key G2+"]], [["ups", "UPS-2", 2, "SMT1000RM2U"]], "10.20.2", { "HD-SW3-POE": "warn" }),
+      ] },
+      { id: "r2", name: "Front Desk Closet", racks: [
+        rack("Wall rack", 12, [["patch", "PP-FD 12p", 1, "Cat6 12-port"], ["switch", "HD-SW-FD", 1, "CSS610-8G-2S+"]], [["ups", "UPS-FD", 1, "BR700G"]], "10.20.3"),
+      ] },
+    ] },
+  ] },
+  { id: "l2", name: "Ridgeview Logistics — Plant 2", org: "Ridgeview Logistics", address: "8800 Industrial Pkwy, Fort Worth TX", buildings: [
+    { id: "b2", name: "Warehouse A", floors: 1, rooms: [
+      { id: "r3", name: "MDF", racks: [
+        rack("MDF-1", 42, [...CORE("RV"), ["router", "RV-EDGE2", 1, "CCR2116-12G-4S+"], ["server", "RV-WMS", 2, "ProLiant DL380"], ["server", "RV-HV01", 2, "ProLiant DL380"], ["server", "RV-HV02", 2, "ProLiant DL380"]], POWER, "10.40.1", { "RV-HV02": "down" }),
+        rack("MDF-2", 42, [["patch", "PP-F1 48p", 2, "Fiber LIU"], ["switch", "RV-AGG1", 1, "CRS518-16XS-2XQ"], ["switch", "RV-AGG2", 1, "CRS518-16XS-2XQ"], ["nas", "RV-BACKUP", 4, "RS3621xs+"]], POWER, "10.40.2"),
+        rack("MDF-3", 42, [["patch", "PP-CAM 48p", 2, "Cat6 48-port"], ["switch", "RV-CAM-SW", 1, "CRS354-48P-4S+2Q+"], ["server", "RV-NVR", 2, "NVR 32ch"]], [["ups", "UPS-3", 2, "SMT1500RM2U"]], "10.40.3"),
+      ] },
+      { id: "r4", name: "IDF North", racks: [
+        rack("IDF-N", 18, [["patch", "PP-N 24p", 1, "Cat6 24-port"], ["switch", "RV-SW-N1", 1, "CRS328-24P-4S+"], ["switch", "RV-SW-N2", 1, "CRS328-24P-4S+"]], [["ups", "UPS-N", 2, "SMT1000RM2U"]], "10.40.10", { "RV-SW-N2": "down" }),
+      ] },
+      { id: "r5", name: "IDF South", racks: [
+        rack("IDF-S", 18, [["patch", "PP-S 24p", 1, "Cat6 24-port"], ["switch", "RV-SW-S1", 1, "CRS328-24P-4S+"]], [["ups", "UPS-S", 2, "SMT1000RM2U"]], "10.40.11"),
+      ] },
+    ] },
+    { id: "b3", name: "Office Annex", floors: 2, rooms: [
+      { id: "r6", name: "Server Room", racks: [
+        rack("SR-1", 42, [["patch", "PP-O 24p", 1, "Cat6 24-port"], ["switch", "RV-OFF-SW", 1, "CRS326-24G-2S+"], ["fw", "RV-OFF-FW", 1, "RB5009UG+S+IN"], ["server", "RV-FILES", 2, "PowerEdge R350"]], POWER, "10.41.1"),
+        rack("SR-2", 24, [["ap", "RV-WLC", 1, "UniFi Dream Machine Pro"], ["switch", "RV-POE2", 1, "CRS328-24P-4S+"]], [["ups", "UPS-O2", 2, "SMT1000RM2U"]], "10.41.2"),
+      ] },
+    ] },
+  ] },
+  { id: "l3", name: "Cedar Valley Schools", org: "Cedar Valley ISD", address: "100 School Rd, Weatherford TX", buildings: [
+    { id: "b4", name: "District Office", floors: 2, rooms: [
+      { id: "r7", name: "Data Center", racks: [
+        rack("DC-A1", 42, [...CORE("CV"), ["router", "CV-BORDER", 1, "CCR2216-1G-12XS-2XQ"], ["server", "CV-SIS", 2, "PowerEdge R650"], ["server", "CV-AD1", 1, "PowerEdge R250"], ["server", "CV-AD2", 1, "PowerEdge R250"]], POWER, "10.60.1"),
+        rack("DC-A2", 42, [["patch", "PP-FIB 48p", 2, "Fiber LIU"], ["switch", "CV-CORE1", 1, "CRS518-16XS-2XQ"], ["switch", "CV-CORE2", 1, "CRS518-16XS-2XQ"], ["server", "CV-VM1", 2, "PowerEdge R750"], ["server", "CV-VM2", 2, "PowerEdge R750"], ["nas", "CV-SAN", 4, "PowerVault ME5"]], POWER, "10.60.2", { "CV-CORE2": "warn" }),
+      ] },
+    ] },
+    { id: "b5", name: "Gymnasium", floors: 1, rooms: [
+      { id: "r8", name: "IDF", racks: [
+        rack("IDF-G", 12, [["patch", "PP-G 24p", 1, "Cat6 24-port"], ["switch", "CV-GYM-SW", 1, "CRS328-24P-4S+"]], [["ups", "UPS-G", 1, "BR700G"]], "10.60.20"),
+      ] },
+    ] },
+    { id: "b6", name: "Elementary", floors: 1, rooms: [
+      { id: "r9", name: "MDF", racks: [
+        rack("ELEM-1", 24, [["patch", "PP-E 48p", 2, "Cat6 48-port"], ["switch", "CV-EL-SW1", 1, "CRS354-48P-4S+2Q+"], ["switch", "CV-EL-SW2", 1, "CRS354-48P-4S+2Q+"], ["router", "CV-EL-RTR", 1, "RB5009UG+S+IN"]], [["ups", "UPS-E", 2, "SMT1500RM2U"]], "10.61.1"),
+      ] },
+    ] },
+  ] },
+  { id: "l4", name: "Lakeside Vet Clinic", org: "Lakeside Animal Hospital", address: "27 Shore Dr, Granbury TX", buildings: [
+    { id: "b7", name: "Clinic", floors: 1, rooms: [
+      { id: "r10", name: "Comms Closet", racks: [
+        rack("Wall rack", 12, [["patch", "PP-1 24p", 1, "Cat6 24-port"], ["router", "LV-RTR", 1, "hAP ax³"], ["switch", "LV-SW", 1, "CRS310-8G+2S+"]], [["ups", "UPS-L", 1, "BR700G"]], "10.80.1"),
+      ] },
+    ] },
+  ] },
+];
+
+// derived numbers + parent links
+DATA.forEach((l, i) => {
+  l.color = CLIENT_COLORS[i % CLIENT_COLORS.length];
+  l.buildings.forEach((b) => { b.loc = l; b.rooms.forEach((r) => { r.bldg = b; r.racks.forEach((k) => { k.room = r;
+    k.used = k.devices.reduce((s, d) => s + d.h, 0); k.devices.forEach((d) => (d.rack = k)); }); }); });
+});
+const racksOf = (x) => x.buildings ? x.buildings.flatMap(racksOf) : x.rooms ? x.rooms.flatMap(racksOf) : x.racks;
+const devsOf = (x) => (x.devices ? x.devices : racksOf(x).flatMap((k) => k.devices)).filter((d) => d.type !== "patch" && d.type !== "pdu");
+const downOf = (x) => devsOf(x).filter((d) => d.status === "down").length;
+const warnOf = (x) => devsOf(x).filter((d) => d.status === "warn").length;
+const pct = (k) => Math.round(100 * k.used / k.size);
+const heat = (p) => (p >= 85 ? "hot" : p >= 65 ? "warm" : "");
+
+// ---------------------------------------------------------------------------------------------------------------
+// Tiny CSS-3D scene kit. World axes: x right, y toward the viewer, z up.
+// ---------------------------------------------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const stage = $("stage"), cam = $("cam"), world = $("world"), tip = $("tip");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function div(cls, html) { const d = document.createElement("div"); if (cls) d.className = cls; if (html != null) d.innerHTML = html; return d; }
+function face(cls, w, h, tf) { const f = div("face " + cls); f.style.width = w + "px"; f.style.height = h + "px"; f.style.transform = tf; return f; }
+function box({ x, y, z = 0, w, d, h, cls = "", color, go, tipHtml, hid, sides = "tflrb" }) {
+  const b = div("box " + cls + (go ? " go" : ""));
+  b.style.transform = `translate3d(${x}px,${y}px,${z}px)`;
+  if (color) b.style.setProperty("--c", color);
+  const f = {};
+  if (sides.includes("t")) b.appendChild(f.top = face("top", w, d, `translateZ(${h}px)`));
+  if (sides.includes("f")) b.appendChild(f.front = face("front", w, h, `translate3d(0,${d}px,${h}px) rotateX(-90deg)`));
+  if (sides.includes("b")) b.appendChild(f.back = face("back", w, h, `translate3d(${w}px,0,${h}px) rotateX(-90deg) rotateY(180deg)`));
+  if (sides.includes("r")) b.appendChild(f.right = face("right", d, h, `translate3d(${w}px,${d}px,${h}px) rotateZ(-90deg) rotateX(-90deg)`));
+  if (sides.includes("l")) b.appendChild(f.left = face("left", d, h, `translate3d(0,0,${h}px) rotateZ(90deg) rotateX(-90deg)`));
+  if (go) b.dataset.go = go;
+  if (hid) b.dataset.hid = hid;
+  if (tipHtml) b.dataset.tip = tipHtml;
+  world.appendChild(b); b.faces = f; return b;
+}
+function ground(x, y, w, d, cls = "") { const g = div("ground " + cls); g.style.width = w + "px"; g.style.height = d + "px";
+  g.style.transform = `translate3d(${x}px,${y}px,0)`; world.appendChild(g); return g; }
+const labels = [];
+function label(x, y, z, html, cls = "", hid) { const l = div("lab " + cls); l.appendChild(div("", html)); l.pos = [x, y, z];
+  if (hid) l.dataset.hid = hid; world.appendChild(l); labels.push(l); return l; }
+
+// camera
+const view = { rx: 60, rz: -32, zoom: 1, panZ: 0 };
+let fitZoom = 1;
+function applyCam() {
+  const s = view.zoom * fitZoom;
+  cam.style.transform = `scale(${s}) rotateX(${view.rx}deg) rotateZ(${view.rz}deg) translateZ(${-view.panZ}px)`;
+  for (const l of labels) l.style.transform = `translate3d(${l.pos[0]}px,${l.pos[1]}px,${l.pos[2]}px) rotateZ(${-view.rz}deg) rotateX(${-view.rx}deg) scale(${1 / s})`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Levels
+// ---------------------------------------------------------------------------------------------------------------
+let path = [];      // [location, building, room, rack] as far as we've drilled
+let selDev = null;  // selected device in rack view
+
+function layoutGrid(n, cell, gap, cols) {
+  cols = cols || Math.ceil(Math.sqrt(n)); const rows = Math.ceil(n / cols);
+  const W = cols * cell[0] + (cols - 1) * gap, D = rows * cell[1] + (rows - 1) * gap;
+  return { W, D, at: (i) => ({ x: -W / 2 + (i % cols) * (cell[0] + gap), y: -D / 2 + Math.floor(i / cols) * (cell[1] + gap) }) };
+}
+function bldgFootprint(b) { const n = b.rooms.length; return { w: 120 + 40 * Math.min(n, 3), d: 90 + 20 * n, h: 34 * b.floors + 16 }; }
+
+function sceneLocations() {
+  const g = layoutGrid(DATA.length, [300, 260], 70, 2);
+  ground(-g.W / 2 - 60, -g.D / 2 - 60, g.W + 120, g.D + 120);
+  DATA.forEach((l, i) => {
+    const p = g.at(i);
+    box({ x: p.x, y: p.y, w: 300, d: 260, h: 8, color: l.color, go: "loc:" + l.id, hid: l.id, cls: "pad",
+      tipHtml: `<b>${esc(l.name)}</b>${esc(l.address)}<br>${l.buildings.length} buildings · ${racksOf(l).length} racks · ${devsOf(l).length} devices` });
+    // mini buildings on the pad
+    const n = l.buildings.length, gw = 300 / n;
+    l.buildings.forEach((b, j) => {
+      const fp = bldgFootprint(b), sc = Math.min(0.55, (gw - 24) / fp.w);
+      const w = fp.w * sc, d = fp.d * sc * 1.1, h = fp.h * 0.9;
+      box({ x: p.x + j * gw + (gw - w) / 2, y: p.y + 130 - d / 2, z: 8, w, d, h, color: "#9aa7ba", cls: "bldg", go: "loc:" + l.id, hid: l.id });
+    });
+    const down = downOf(l), warn = warnOf(l);
+    const st = down ? `<span class="dot" style="background:var(--bad)"></span>${down} down` : warn ? `<span class="dot" style="background:var(--warn)"></span>${warn} warning` : `<span class="dot" style="background:var(--good)"></span>all up`;
+    label(p.x + 150, p.y + 130, 60, `<b>${esc(l.name)}</b><span>${racksOf(l).length} rack${racksOf(l).length === 1 ? "" : "s"} · ${st}</span>`, "", l.id);
+  });
+  return { rz: -28, rx: 58, span: Math.max(g.W, g.D) + 200 };
+}
+
+function sceneLocation(l) {
+  const fps = l.buildings.map(bldgFootprint);
+  const W = fps.reduce((s, f) => s + f.w, 0) + 90 * (fps.length - 1);
+  const D = Math.max(...fps.map((f) => f.d));
+  ground(-W / 2 - 110, -D / 2 - 120, W + 220, D + 240);
+  // parking lot / road strip for flavour
+  box({ x: -W / 2 - 110, y: D / 2 + 70, w: W + 220, d: 50, h: 1, color: "#4a5363", sides: "t" });
+  let x = -W / 2;
+  l.buildings.forEach((b, i) => {
+    const f = fps[i];
+    box({ x, y: -f.d / 2, w: f.w, d: f.d, h: f.h, color: "#a9b4c5", cls: "bldg", go: "bldg:" + b.id, hid: b.id,
+      tipHtml: `<b>${esc(b.name)}</b>${b.floors} floor${b.floors > 1 ? "s" : ""} · ${b.rooms.length} rooms · ${racksOf(b).length} racks` });
+    const down = downOf(b);
+    label(x + f.w / 2, 0, f.h + 26, `<b>${esc(b.name)}</b><span>${b.rooms.length} room${b.rooms.length === 1 ? "" : "s"} · ${racksOf(b).length} racks${down ? ` · <span style="color:var(--bad)">${down} down</span>` : ""}</span>`, "", b.id);
+    x += f.w + 90;
+  });
+  return { rz: -30, rx: 60, span: Math.max(W, D) + 260 };
+}
+
+function sceneBuilding(b) {
+  // a floor plan: each room is a walled zone with its racks standing in it
+  const rooms = b.rooms.map((r) => ({ r, w: Math.max(170, 70 + r.racks.length * 52), d: 170 }));
+  const W = rooms.reduce((s, x) => s + x.w, 0) + 12 * (rooms.length - 1) + 40;
+  const D = 250;
+  box({ x: -W / 2, y: -D / 2, w: W, d: D, h: 4, color: "#b9c3d1", sides: "tflrb" });             // slab
+  box({ x: -W / 2, y: -D / 2, z: 4, w: W, d: 6, h: 46, color: "#8d99ab", cls: "wall" });           // outer back wall
+  box({ x: -W / 2, y: -D / 2, z: 4, w: 6, d: D, h: 46, color: "#8d99ab", cls: "wall" });           // outer left wall
+  let x = -W / 2 + 20;
+  rooms.forEach(({ r, w, d }) => {
+    const y = -D / 2 + 20;
+    box({ x, y, z: 4, w, d, h: 2, color: "#d6dde7", go: "room:" + r.id, hid: r.id, cls: "floor",
+      tipHtml: `<b>${esc(r.name)}</b>${r.racks.length} rack${r.racks.length > 1 ? "s" : ""} · ${devsOf(r).length} devices` });
+    box({ x, y, z: 6, w, d: 4, h: 30, color: "#7b8799", cls: "wall" });
+    box({ x, y, z: 6, w: 4, d, h: 30, color: "#7b8799", cls: "wall" });
+    box({ x: x + w - 4, y, z: 6, w: 4, d, h: 30, color: "#7b8799", cls: "wall" });
+    // front wall with a door gap
+    box({ x, y: y + d - 4, z: 6, w: w * 0.35, d: 4, h: 30, color: "#7b8799", cls: "wall" });
+    box({ x: x + w * 0.65, y: y + d - 4, z: 6, w: w * 0.35, d: 4, h: 30, color: "#7b8799", cls: "wall" });
+    r.racks.forEach((k, j) => {
+      const h = k.size * 2.2;
+      box({ x: x + 30 + j * 52, y: y + 40, z: 6, w: 34, d: 50, h, color: "#252b34", go: "room:" + r.id, hid: r.id,
+        tipHtml: `<b>${esc(k.name)}</b>${k.size}U · ${pct(k)}% full` });
+    });
+    const down = downOf(r);
+    label(x + w / 2, y + d / 2, 140, `<b>${esc(r.name)}</b><span>${r.racks.length} rack${r.racks.length === 1 ? "" : "s"}${down ? ` · <span style="color:var(--bad)">${down} down</span>` : ""}</span>`, "", r.id);
+    x += w + 12;
+  });
+  return { rz: -24, rx: 56, span: Math.max(W, D) + 160 };
+}
+
+function rackCabinet(k, x, y, w, d, uh, goKey) {
+  const h = k.size * uh + 10;
+  const p = pct(k), down = k.devices.some((dv) => dv.status === "down");
+  const b = box({ x, y, z: 0, w, d, h, cls: "cab", go: goKey, hid: k.id,
+    tipHtml: `<b>${esc(k.name)}</b>${k.size}U · ${k.used}U used (${p}%) · ${devsOf(k).length} devices${down ? `<br><span style="color:var(--bad)">a device is down</span>` : ""}` });
+  const f = b.faces.front;
+  for (const dv of k.devices) {
+    const s = div("slot"); s.style.setProperty("--dc", TYPES[dv.type].c);
+    s.style.bottom = (5 + (dv.u - 1) * uh) + "px"; s.style.height = Math.max(2, dv.h * uh - 1) + "px"; f.appendChild(s);
+    if (dv.type !== "patch" && dv.type !== "pdu") { const led = div("led" + (dv.status === "down" ? " down" : "")); led.style.bottom = (5 + (dv.u - 1) * uh + dv.h * uh / 2 - 2) + "px"; f.appendChild(led); }
+  }
+  const fill = div("fill", `<i class="${heat(p)}"></i>`); fill.firstChild.style.width = p + "%"; b.faces.top.appendChild(fill);
+  return { b, h };
+}
+
+function sceneRoom(r) {
+  // racks in rows on a raised floor, cold aisle in front
+  const n = r.racks.length, perRow = Math.min(n, 4), rows = Math.ceil(n / perRow);
+  const w = 64, d = 100, gap = 10, aisle = 110;
+  const W = perRow * w + (perRow - 1) * gap, D = rows * d + (rows - 1) * aisle;
+  ground(-W / 2 - 120, -D / 2 - 120, W + 240, D + 260, "tiles");
+  // perimeter low walls
+  box({ x: -W / 2 - 120, y: -D / 2 - 120, w: W + 240, d: 6, h: 40, color: "#8d99ab", cls: "wall" });
+  box({ x: -W / 2 - 120, y: -D / 2 - 120, w: 6, d: D + 260, h: 40, color: "#8d99ab", cls: "wall" });
+  // a CRAC unit + a door, for scale
+  box({ x: W / 2 + 40, y: -D / 2 - 100, w: 60, d: 80, h: 150, color: "#c7ced9", tipHtml: "<b>CRAC unit</b>Cooling (not tracked)" });
+  r.racks.forEach((k, i) => {
+    const row = Math.floor(i / perRow), col = i % perRow;
+    const x = -W / 2 + col * (w + gap), y = -D / 2 + row * (d + aisle);
+    const { h } = rackCabinet(k, x, y, w, d, 5, "rack:" + k.id);
+    const down = k.devices.filter((dv) => dv.status === "down").length;
+    label(x + w / 2, y + d / 2, h + 30, `<b>${esc(k.name)}</b><span>${k.size}U · ${pct(k)}%${down ? ` · <span style="color:var(--bad)">${down} down</span>` : ""}</span>`, "", k.id);
+  });
+  const maxH = Math.max(...r.racks.map((k) => k.size * 5 + 10));
+  return { rz: -22, rx: 62, span: Math.max(W, D, 260, maxH * 1.8) + 280 };
+}
+
+function sceneRack(k) {
+  const W = 220, D = 260, uh = Math.min(20, Math.max(11, 560 / k.size)), H = k.size * uh, base = 16, top = 12;
+  ground(-W / 2 - 160, -D / 2 - 140, W + 320, D + 300, "tiles");
+  const x0 = -W / 2, y0 = -D / 2;
+  // cabinet frame: plinth, roof, side panels, back panel, two front rails (open front, no door)
+  box({ x: x0, y: y0, w: W, d: D, h: base, cls: "frame" });
+  box({ x: x0, y: y0, z: base + H, w: W, d: D, h: top, cls: "frame" });
+  box({ x: x0, y: y0, z: base, w: 8, d: D, h: H, cls: "frame" });
+  box({ x: x0 + W - 8, y: y0, z: base, w: 8, d: D, h: H, cls: "frame" });
+  box({ x: x0 + 8, y: y0, z: base, w: W - 16, d: 6, h: H, cls: "frame" });
+  const railW = 18;
+  const rail = box({ x: x0 + 8, y: y0 + D - 14, z: base, w: railW, d: 8, h: H, cls: "frame rail" });
+  box({ x: x0 + W - 8 - railW, y: y0 + D - 14, z: base, w: railW, d: 8, h: H, cls: "frame rail" });
+  for (let u = 1; u <= k.size; u++) {
+    const t = div("u", String(u)); t.style.bottom = ((u - 1) * uh) + "px"; t.style.height = uh + "px"; rail.faces.front.appendChild(t);
+  }
+  // devices
+  const covered = new Set();
+  for (const dv of k.devices) {
+    for (let u = dv.u; u < dv.u + dv.h; u++) covered.add(u);
+    const T = TYPES[dv.type], dep = Math.min(D - 20, T.depth), hh = dv.h * uh - 1.5;
+    const b = box({ x: x0 + 8 + railW, y: y0 + D - 10 - dep, z: base + (dv.u - 1) * uh + 0.75, w: W - 16 - 2 * railW, d: dep, h: hh,
+      color: T.c, cls: "dev " + (dv.status !== "up" ? dv.status : ""), go: "dev:" + dv.id, hid: dv.id,
+      tipHtml: `<b>${esc(dv.name)}</b>${esc(T.label)} · ${esc(dv.model)}<br>U${dv.u}${dv.h > 1 ? "–" + (dv.u + dv.h - 1) : ""}${dv.ip ? " · " + esc(dv.ip) : ""} · ${dv.status}` });
+    const fr = b.faces.front;
+    fr.innerHTML = `<span class="nm">${esc(dv.name)}</span>` + (dv.type === "patch" || dv.type === "pdu" ? `<span class="ports"></span>` :
+      dv.type === "switch" || dv.type === "router" || dv.type === "fw" ? `<span class="ports"></span><span class="pled"></span>` : `<span style="flex:1"></span><span class="pled"></span>`);
+    if (selDev && selDev.id === dv.id) b.classList.add("sel");
+  }
+  // blanking plates on empty units
+  for (let u = 1; u <= k.size; u++) if (!covered.has(u)) {
+    const b = box({ x: x0 + 8 + railW, y: y0 + D - 12, z: base + (u - 1) * uh, w: W - 16 - 2 * railW, d: 2, h: uh, cls: "dev blank", sides: "f", tipHtml: `<b>U${u} free</b>Drop a device here (in the real thing)` });
+    b.faces.front.innerHTML = `<span class="nm">U${u}</span>`;
+  }
+  label(0, y0 + D, base + H + top + 30, `<b>${esc(k.name)}</b><span>${k.size}U · ${k.used}U used · ${k.size - k.used}U free</span>`);
+  view.panZ = (H + base) / 2;
+  return { rz: -24, rx: 76, span: Math.max(H * 1.55, D + 200), keepPan: true };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Navigation, side panel, breadcrumbs
+// ---------------------------------------------------------------------------------------------------------------
+const LEVELS = ["All locations", "Location", "Building", "Room", "Rack"];
+function current() { return path[path.length - 1] || null; }
+function find(kind, id) {
+  for (const l of DATA) { if (kind === "loc" && l.id === id) return [l];
+    for (const b of l.buildings) { if (kind === "bldg" && b.id === id) return [l, b];
+      for (const r of b.rooms) { if (kind === "room" && r.id === id) return [l, b, r];
+        for (const k of r.racks) { if (kind === "rack" && k.id === id) return [l, b, r, k];
+          for (const d of k.devices) if (kind === "dev" && d.id === id) return [l, b, r, k, d]; } } } }
+  return null;
+}
+
+let busy = false;
+function go(newPath, opts = {}) {
+  if (busy) return;
+  const dir = newPath.length >= path.length ? 1 : -1;
+  path = newPath; if (path.length < 4) selDev = null;
+  if (opts.instant) { render(); return; }
+  busy = true; world.classList.add(dir > 0 ? "out" : "in");
+  setTimeout(() => { render(); world.classList.remove("out", "in"); world.classList.add(dir > 0 ? "in" : "out");
+    requestAnimationFrame(() => requestAnimationFrame(() => { world.classList.remove("in", "out"); busy = false; })); }, 260);
+}
+
+function render() {
+  world.textContent = ""; labels.length = 0; view.panZ = 0;
+  const c = current(); const lvl = path.length;
+  const sc = lvl === 0 ? sceneLocations() : lvl === 1 ? sceneLocation(c) : lvl === 2 ? sceneBuilding(c) : lvl === 3 ? sceneRoom(c) : sceneRack(c);
+  view.rx = sc.rx; view.rz = sc.rz; view.zoom = 1;
+  fitZoom = Math.min(stage.clientWidth, stage.clientHeight * 1.25) / (sc.span * 1.05);
+  stage.style.perspective = lvl === 4 ? "3600px" : "1700px";
+  cam.style.top = lvl === 4 ? "50%" : lvl === 3 ? "64%" : "56%";
+  applyCam(); renderCrumbs(); renderSide(); renderLegend(); renderList();
+}
+
+function renderCrumbs() {
+  const el = $("crumbs"); el.textContent = "";
+  const add = (txt, idx, cur) => { if (idx > 0) el.appendChild(Object.assign(document.createElement("span"), { className: "sep", textContent: "›" }));
+    if (cur) el.appendChild(Object.assign(document.createElement("span"), { className: "cur", textContent: txt }));
+    else { const b = document.createElement("button"); b.textContent = txt; b.onclick = () => go(path.slice(0, idx)); el.appendChild(b); } };
+  add("Locations", 0, path.length === 0);
+  path.forEach((p, i) => add(p.name, i + 1, i === path.length - 1));
+  el.appendChild(Object.assign(document.createElement("span"), { className: "lvl", textContent: LEVELS[path.length] + " view" }));
+}
+
+function renderLegend() {
+  const el = $("legend");
+  if (path.length >= 3) { el.style.display = ""; const used = new Set(racksOf(path.length === 3 ? current() : { racks: [current()] }).flatMap((k) => k.devices.map((d) => d.type)));
+    el.innerHTML = Object.entries(TYPES).filter(([t]) => used.has(t)).map(([, t]) => `<span><i style="background:${t.c}"></i>${esc(t.label)}</span>`).join(""); }
+  else if (path.length === 0) { el.style.display = ""; el.innerHTML = DATA.map((l) => `<span><i style="background:${l.color}"></i>${esc(l.org)}</span>`).join(""); }
+  else el.style.display = "none";
+}
+
+function stat(v, l, cls) { return `<div class="stat"><b${cls ? ` style="color:var(--${cls})"` : ""}>${v}</b><span>${l}</span></div>`; }
+function itemRow({ go: g, hid, color, title, sub, right }) {
+  return `<div class="item" data-go="${g}" data-hid="${hid}"><span class="sw" style="background:${color}"></span><span class="tx"><b>${esc(title)}</b><span>${sub}</span></span>${right || '<span class="go">›</span>'}</div>`;
+}
+function statusPill(s) { return `<span class="status ${s}">${s === "up" ? "Up" : s === "down" ? "Down" : "Warning"}</span>`; }
+
+function renderSide() {
+  const el = $("side"); const c = current(); const lvl = path.length; let h = "";
+  if (lvl === 0) {
+    const all = { buildings: DATA.flatMap((l) => l.buildings) };
+    h += `<div class="hd"><div class="kind">IPAM · Locations</div><h2>All locations</h2><div class="sub">${DATA.length} sites across ${DATA.length} clients</div></div>`;
+    h += `<div class="stats">${stat(racksOf(all).length, "Racks")}${stat(devsOf(all).length, "Devices")}${stat(downOf(all), "Down", "bad")}</div>`;
+    h += `<div class="sect">Locations <button class="btn tiny" type="button">+ Location</button></div><div class="list">`;
+    h += DATA.map((l) => itemRow({ go: "loc:" + l.id, hid: l.id, color: l.color, title: l.name,
+      sub: `${esc(l.org)} · ${l.buildings.length} bldg · ${racksOf(l).length} racks${downOf(l) ? ` · <span style="color:var(--bad)">${downOf(l)} down</span>` : ""}` })).join("");
+    h += `</div>`;
+  } else if (lvl === 1) {
+    h += `<div class="hd"><div class="kind">Location</div><h2>${esc(c.name)}</h2><div class="sub">${esc(c.org)}<br>${esc(c.address)}</div></div>`;
+    h += `<div class="stats">${stat(c.buildings.length, "Buildings")}${stat(racksOf(c).length, "Racks")}${stat(devsOf(c).length, "Devices")}</div>`;
+    h += `<div class="sect">Buildings <button class="btn tiny" type="button">+ Building</button></div><div class="list">`;
+    h += c.buildings.map((b) => itemRow({ go: "bldg:" + b.id, hid: b.id, color: "#a9b4c5", title: b.name, sub: `${b.floors} floor${b.floors > 1 ? "s" : ""} · ${b.rooms.length} room${b.rooms.length === 1 ? "" : "s"} · ${racksOf(b).length} racks` })).join("");
+    h += `</div>`;
+  } else if (lvl === 2) {
+    h += `<div class="hd"><div class="kind">Building · ${esc(c.loc.name)}</div><h2>${esc(c.name)}</h2><div class="sub">${c.floors} floor${c.floors > 1 ? "s" : ""}</div></div>`;
+    h += `<div class="stats">${stat(c.rooms.length, "Rooms")}${stat(racksOf(c).length, "Racks")}${stat(devsOf(c).length, "Devices")}</div>`;
+    h += `<div class="sect">Rooms <button class="btn tiny" type="button">+ Room</button></div><div class="list">`;
+    h += c.rooms.map((r) => itemRow({ go: "room:" + r.id, hid: r.id, color: "#d6dde7", title: r.name, sub: `${r.racks.length} racks · ${devsOf(r).length} devices${downOf(r) ? ` · <span style="color:var(--bad)">${downOf(r)} down</span>` : ""}` })).join("");
+    h += `</div>`;
+  } else if (lvl === 3) {
+    const U = c.racks.reduce((s, k) => s + k.size, 0), used = c.racks.reduce((s, k) => s + k.used, 0);
+    h += `<div class="hd"><div class="kind">Room · ${esc(c.bldg.name)}</div><h2>${esc(c.name)}</h2><div class="sub">${esc(c.bldg.loc.name)}</div></div>`;
+    h += `<div class="stats">${stat(c.racks.length, "Racks")}${stat(`${used}/${U}`, "U used")}${stat(devsOf(c).length, "Devices")}</div>`;
+    h += `<div class="sect">Racks <button class="btn tiny" type="button">+ Rack</button></div><div class="list">`;
+    h += c.racks.map((k) => { const p = pct(k); return itemRow({ go: "rack:" + k.id, hid: k.id, color: "#252b34", title: k.name,
+      sub: `${k.size}U · ${devsOf(k).length} devices${k.devices.some((d) => d.status === "down") ? ' · <span style="color:var(--bad)">down</span>' : ""}`,
+      right: `<span class="bar"><i class="${heat(p)}" style="width:${p}%"></i></span><span class="small" style="width:34px;text-align:right">${p}%</span>` }); }).join("");
+    h += `</div>`;
+  } else {
+    const p = pct(c);
+    h += `<div class="hd"><div class="kind">Rack · ${esc(c.room.name)}</div><h2>${esc(c.name)}</h2><div class="sub">${esc(c.room.bldg.loc.name)} › ${esc(c.room.bldg.name)}</div></div>`;
+    h += `<div class="stats">${stat(c.size + "U", "Size")}${stat(p + "%", "Filled")}${stat(c.size - c.used + "U", "Free")}</div>`;
+    if (selDev) {
+      const d = selDev, T = TYPES[d.type];
+      h += `<div class="detail"><h3><span class="sw" style="display:inline-block;width:10px;height:18px;border-radius:3px;background:${T.c}"></span>${esc(d.name)} ${d.type !== "patch" && d.type !== "pdu" ? statusPill(d.status) : ""}</h3>
+        <dl class="kv"><dt>Type</dt><dd>${esc(T.label)}</dd><dt>Model</dt><dd>${esc(d.model)}</dd>
+        <dt>Position</dt><dd>U${d.u}${d.h > 1 ? "–" + (d.u + d.h - 1) : ""} (${d.h}U)</dd>
+        <dt>Mgmt IP</dt><dd class="mono">${d.ip ? esc(d.ip) : "—"}</dd>
+        <dt>Subnet</dt><dd class="mono">${d.ip ? esc(d.ip.split(".").slice(0, 3).join(".")) + ".0/24" : "—"}</dd></dl>
+        <div class="acts"><button class="btn tiny" type="button">Open device</button>${d.ip ? '<button class="btn tiny" type="button">Show in subnet</button>' : ""}${["router", "switch", "fw"].includes(d.type) ? '<button class="btn tiny" type="button">Open in TikManager</button>' : ""}<button class="btn tiny" type="button">Move…</button></div></div>`;
+    }
+    h += `<div class="sect">Devices, top to bottom <button class="btn tiny" type="button">+ Place device</button></div><div class="list">`;
+    h += [...c.devices].sort((a, b) => b.u - a.u).map((d) => itemRow({ go: "dev:" + d.id, hid: d.id, color: TYPES[d.type].c, title: d.name,
+      sub: `U${d.u}${d.h > 1 ? "–" + (d.u + d.h - 1) : ""} · ${esc(TYPES[d.type].label)}${d.ip ? " · " + esc(d.ip) : ""}`,
+      right: d.type === "patch" || d.type === "pdu" ? "" : statusPill(d.status) })).join("");
+    h += `</div>`;
+  }
+  el.innerHTML = h;
+  el.querySelectorAll(".item").forEach((it) => { if (selDev && it.dataset.hid === selDev.id) it.classList.add("sel"); });
+}
+
+function renderList() {
+  const el = $("listview"); const c = current(); const lvl = path.length;
+  const rows = lvl === 0 ? DATA.map((l) => [`loc:${l.id}`, l.name, l.org, `${l.buildings.length} buildings`, `${racksOf(l).length} racks`])
+    : lvl === 1 ? c.buildings.map((b) => [`bldg:${b.id}`, b.name, `${b.rooms.length} rooms`, `${racksOf(b).length} racks`, ""])
+    : lvl === 2 ? c.rooms.map((r) => [`room:${r.id}`, r.name, `${r.racks.length} racks`, `${devsOf(r).length} devices`, ""])
+    : lvl === 3 ? c.racks.map((k) => [`rack:${k.id}`, k.name, `${k.size}U`, `${pct(k)}% filled`, `${devsOf(k).length} devices`])
+    : [...c.devices].sort((a, b) => b.u - a.u).map((d) => [`dev:${d.id}`, d.name, `U${d.u}`, TYPES[d.type].label, d.ip || ""]);
+  el.innerHTML = `<p style="color:var(--muted);margin:0 0 10px">Today's table view, for comparison. Same breadcrumbs, same drill-down.</p><table><tbody>` +
+    rows.map((r) => `<tr><td><a data-go="${r[0]}">${esc(r[1])}</a></td><td>${esc(r[2])}</td><td>${esc(r[3])}</td><td>${esc(r[4])}</td></tr>`).join("") + `</tbody></table>`;
+}
+
+function activate(key) {
+  const [kind, id] = key.split(":"); const p = find(kind, id); if (!p) return;
+  if (kind === "dev") { selDev = p[4]; if (current() !== p[3]) go(p.slice(0, 4)); else { const v = { ...view }; render(); Object.assign(view, v); applyCam(); } return; }
+  go(p);
+}
+
+// hover sync between 3D and side list
+function hilite(hid, on) {
+  document.querySelectorAll(`[data-hid="${CSS.escape(hid)}"]`).forEach((e) => e.classList.toggle("hi", on));
+}
+$("side").addEventListener("mouseover", (e) => { const it = e.target.closest(".item"); if (it) hilite(it.dataset.hid, true); });
+$("side").addEventListener("mouseout", (e) => { const it = e.target.closest(".item"); if (it) hilite(it.dataset.hid, false); });
+$("side").addEventListener("click", (e) => { const it = e.target.closest("[data-go]"); if (it) activate(it.dataset.go); });
+$("listview").addEventListener("click", (e) => { const it = e.target.closest("[data-go]"); if (it) activate(it.dataset.go); });
+
+// orbit / zoom / click on the stage
+let drag = null, lastHi = null;
+stage.addEventListener("pointerdown", (e) => { if (e.target.closest(".hud")) return; drag = { x: e.clientX, y: e.clientY, rx: view.rx, rz: view.rz, moved: false }; stage.setPointerCapture(e.pointerId); });
+stage.addEventListener("pointermove", (e) => {
+  if (drag) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; stage.classList.add("drag"); cam.classList.add("dragging"); tip.style.display = "none"; }
+    if (drag.moved) { view.rz = drag.rz + dx * 0.35; view.rx = Math.max(15, Math.min(88, drag.rx - dy * 0.3)); applyCam(); }
+    return;
+  }
+  const t = document.elementFromPoint(e.clientX, e.clientY)?.closest(".box[data-tip], .box[data-hid]");
+  const hid = t?.dataset.hid || null;
+  if (hid !== lastHi) { if (lastHi) hilite(lastHi, false); if (hid) hilite(hid, true); lastHi = hid; }
+  if (t && t.dataset.tip) { tip.innerHTML = t.dataset.tip; tip.style.display = "block"; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 14) + "px"; }
+  else tip.style.display = "none";
+});
+stage.addEventListener("pointerup", (e) => {
+  const d = drag; drag = null; stage.classList.remove("drag"); cam.classList.remove("dragging");
+  if (d && !d.moved) {
+    stage.releasePointerCapture(e.pointerId);
+    const t = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-go]");
+    if (t) { tip.style.display = "none"; activate(t.dataset.go); }
+  }
+});
+stage.addEventListener("pointerleave", () => { tip.style.display = "none"; if (lastHi) { hilite(lastHi, false); lastHi = null; } });
+stage.addEventListener("wheel", (e) => { e.preventDefault(); view.zoom = Math.max(0.4, Math.min(3.5, view.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); applyCam(); }, { passive: false });
+document.addEventListener("keydown", (e) => { if ((e.key === "Escape" || e.key === "Backspace") && path.length) { if (selDev) { selDev = null; render(); } else go(path.slice(0, -1)); } });
+$("reset").onclick = () => { const z = view.zoom; render(); };
+$("rotL").onclick = () => { view.rz -= 45; applyCam(); };
+$("rotR").onclick = () => { view.rz += 45; applyCam(); };
+$("modeBtn").onclick = () => { const h = document.documentElement; const dark = getComputedStyle(h).getPropertyValue("--bg").trim() === "#0f1319"; h.dataset.mode = dark ? "light" : "dark"; };
+document.querySelectorAll(".seg button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll(".seg button").forEach((x) => x.classList.toggle("on", x === b)); document.body.classList.toggle("mode-list", b.dataset.mode === "list"); });
+window.addEventListener("resize", () => { const r = view.rz, x = view.rx, z = view.zoom; render(); view.rz = r; view.rx = x; view.zoom = z; applyCam(); });
+
+go([], { instant: true });
+</script>
+</body>
+</html>

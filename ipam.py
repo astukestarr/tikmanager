@@ -761,6 +761,49 @@ class Ipam:
             LEFT JOIN ipam_rooms rm ON rm.id=r.room_id LEFT JOIN ipam_buildings b ON b.id=rm.building_id
             {wsql} ORDER BY r.name""", args)
 
+    def location_tree(self, org_id=None):
+        """The whole Location > Building > Room > Rack > placed device hierarchy in one go, for the Locations tab's 3D
+        view (which draws every level at once, so N per-level requests would be slow). A placed device linked to a
+        managed MikroTik carries that router's online state; others have status None (TikManager can't tell)."""
+        where, args = ("WHERE l.org_id=?", (int(org_id),)) if org_id else ("", ())
+        locs = self.db.q(f"""SELECT l.id, l.name, l.address, l.org_id, o.name AS org FROM ipam_locations l
+            LEFT JOIN orgs o ON o.id=l.org_id {where} ORDER BY l.name""", args)
+        bldgs = self.db.q(f"""SELECT b.id, b.name, b.notes, b.location_id FROM ipam_buildings b
+            JOIN ipam_locations l ON l.id=b.location_id {where} ORDER BY b.name""", args)
+        rooms = self.db.q(f"""SELECT rm.id, rm.name, rm.notes, rm.building_id FROM ipam_rooms rm
+            JOIN ipam_buildings b ON b.id=rm.building_id JOIN ipam_locations l ON l.id=b.location_id {where} ORDER BY rm.name""", args)
+        racks = self.db.q(f"""SELECT k.id, k.name, k.size_u, k.room_id FROM ipam_racks k
+            JOIN ipam_rooms rm ON rm.id=k.room_id JOIN ipam_buildings b ON b.id=rm.building_id
+            JOIN ipam_locations l ON l.id=b.location_id {where} ORDER BY k.name""", args)
+        units = self.db.q(f"""SELECT d.id, d.name, d.rack_id, d.rack_u, d.rack_height, d.management_ip, d.device_id,
+            t.name AS type, t.icon AS type_icon, m.model, m.online, m.state
+            FROM ipam_devices d LEFT JOIN ipam_device_types t ON t.id=d.type_id LEFT JOIN devices m ON m.id=d.device_id
+            JOIN ipam_racks k ON k.id=d.rack_id JOIN ipam_rooms rm ON rm.id=k.room_id JOIN ipam_buildings b ON b.id=rm.building_id
+            JOIN ipam_locations l ON l.id=b.location_id {where + (' AND' if where else 'WHERE')} d.rack_u IS NOT NULL
+            ORDER BY d.rack_u DESC""", args)
+        by = lambda rows, key: {r[key]: [] for r in rows}
+        rack_units = by(racks, "id")
+        for u in units:
+            linked = u["device_id"] and u["state"] == "adopted"
+            rack_units.setdefault(u["rack_id"], []).append({
+                "id": u["id"], "name": u["name"], "rack_u": u["rack_u"], "rack_height": u["rack_height"] or 1,
+                "management_ip": u["management_ip"], "type": u["type"], "icon": u["type_icon"] or "other",
+                "model": u["model"] if linked else None, "device_id": u["device_id"] if linked else None,
+                "status": ("up" if u["online"] else "down") if linked else None})
+        room_racks = by(rooms, "id")
+        for k in racks:
+            us = rack_units.get(k["id"], [])
+            room_racks[k["room_id"]].append({"id": k["id"], "name": k["name"], "size_u": k["size_u"],
+                                             "used_u": sum(u["rack_height"] for u in us), "units": us})
+        bldg_rooms = by(bldgs, "id")
+        for rm in rooms:
+            bldg_rooms[rm["building_id"]].append({"id": rm["id"], "name": rm["name"], "notes": rm["notes"], "racks": room_racks[rm["id"]]})
+        loc_bldgs = by(locs, "id")
+        for b in bldgs:
+            loc_bldgs[b["location_id"]].append({"id": b["id"], "name": b["name"], "notes": b["notes"], "rooms": bldg_rooms[b["id"]]})
+        return [{"id": l["id"], "name": l["name"], "address": l["address"], "org_id": l["org_id"], "org": l["org"],
+                 "buildings": loc_bldgs[l["id"]]} for l in locs]
+
     def all_rooms(self, org_id=None):
         """Every room as a flat list with its full path - for the 'which room' picker in the rack dialog."""
         where = "WHERE l.org_id=?" if org_id else ""
