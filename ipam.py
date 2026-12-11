@@ -834,12 +834,43 @@ class Ipam:
                  "buildings": loc_bldgs[l["id"]]} for l in locs]
 
     def all_rooms(self, org_id=None):
-        """Every room as a flat list with its full path - for the 'which room' picker in the rack dialog."""
+        """Every room as a flat list with its full path - for the 'which room' picker in the rack dialog and the Rooms
+        tab (which also shows its size and how many racks / placed devices it holds)."""
         where = "WHERE l.org_id=?" if org_id else ""
         args = (int(org_id),) if org_id else ()
-        return self.db.q(f"""SELECT rm.id, rm.name AS room, b.name AS building, l.name AS location, l.org_id
+        return self.db.q(f"""SELECT rm.id, rm.name AS room, b.name AS building, l.name AS location, l.org_id,
+            rm.building_id, b.location_id, o.name AS org, rm.notes, rm.width_cm, rm.depth_cm, rm.height_cm,
+            (SELECT COUNT(*) FROM ipam_racks k WHERE k.room_id=rm.id) AS racks,
+            (SELECT COUNT(*) FROM ipam_devices d JOIN ipam_racks k ON k.id=d.rack_id WHERE k.room_id=rm.id AND d.rack_u IS NOT NULL) AS devices
             FROM ipam_rooms rm JOIN ipam_buildings b ON b.id=rm.building_id JOIN ipam_locations l ON l.id=b.location_id
-            {where} ORDER BY l.name, b.name, rm.name""", args)
+            LEFT JOIN orgs o ON o.id=l.org_id {where} ORDER BY l.name, b.name, rm.name""", args)
+
+    def all_buildings(self, org_id=None):
+        """Every building as a flat list (the Buildings tab), with its location and what's in it."""
+        where = "WHERE l.org_id=?" if org_id else ""
+        args = (int(org_id),) if org_id else ()
+        return self.db.q(f"""SELECT b.id, b.name, b.notes, b.location_id, l.name AS location, l.org_id, o.name AS org,
+            (SELECT COUNT(*) FROM ipam_rooms r WHERE r.building_id=b.id) AS rooms,
+            (SELECT COUNT(*) FROM ipam_racks k JOIN ipam_rooms r ON r.id=k.room_id WHERE r.building_id=b.id) AS racks,
+            (SELECT COUNT(*) FROM ipam_devices d JOIN ipam_racks k ON k.id=d.rack_id JOIN ipam_rooms r ON r.id=k.room_id
+               WHERE r.building_id=b.id AND d.rack_u IS NOT NULL) AS devices
+            FROM ipam_buildings b JOIN ipam_locations l ON l.id=b.location_id LEFT JOIN orgs o ON o.id=l.org_id
+            {where} ORDER BY l.name, b.name""", args)
+
+    def counts(self, org_id=None):
+        """How many locations, buildings, rooms, racks and devices there are - the bubbles on the IPAM tabs."""
+        o = int(org_id) if org_id else None
+        loc = "l.org_id=?" if o else "1=1"
+        a = (o,) if o else ()
+        one = lambda sql: (self.db.one(sql, a) or {}).get("n", 0)
+        return {
+            "locations": one(f"SELECT COUNT(*) AS n FROM ipam_locations l WHERE {loc}"),
+            "buildings": one(f"SELECT COUNT(*) AS n FROM ipam_buildings b JOIN ipam_locations l ON l.id=b.location_id WHERE {loc}"),
+            "rooms": one(f"SELECT COUNT(*) AS n FROM ipam_rooms rm JOIN ipam_buildings b ON b.id=rm.building_id "
+                         f"JOIN ipam_locations l ON l.id=b.location_id WHERE {loc}"),
+            "racks": one("SELECT COUNT(*) AS n FROM ipam_racks r WHERE " + ("r.org_id=?" if o else "1=1")),
+            "devices": one("SELECT COUNT(*) AS n FROM ipam_devices d WHERE " + ("d.org_id=?" if o else "1=1")),
+        }
 
     def rack(self, rid):
         r = self.db.one("""SELECT r.*, l.name AS location, o.name AS org, rm.name AS room, b.name AS building,

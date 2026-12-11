@@ -22,7 +22,11 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(body.error || r.statusText);
   return body;
 }
-const post = (path, data = {}) => api(path, { method: "POST", body: JSON.stringify(data) });
+const post = async (path, data = {}) => {
+  const r = await api(path, { method: "POST", body: JSON.stringify(data) });
+  if (/^\/api\/ipam\/(locations|buildings|rooms|racks|devices|import)/.test(path) && typeof countsSoon === "function") countsSoon();
+  return r;
+};
 
 // Help menu (the "?" icon): a small dropdown to the Help Center's Manual and Knowledge Base
 const HELP_ITEMS = [
@@ -563,6 +567,33 @@ function setTab(t) {
   else if (t === "devices") showDevices();
   else if (t === "racks") showRacks();
   else if (t === "locations") showLocations();
+  else if (t === "buildings") showBuildingsList();
+  else if (t === "rooms") showRoomsList();
+  refreshTabCounts();
+}
+// The count bubbles on Locations / Buildings / Rooms / Racks / Devices (for the selected customer)
+async function refreshTabCounts() {
+  let c; try { c = await api("/api/ipam/counts"); } catch { return; }
+  for (const k of ["locations", "buildings", "rooms", "racks", "devices"]) {
+    const b = document.querySelector(`#tabs [data-tab="${k}"]`); if (!b) continue;
+    let n = b.querySelector(".tab-count"); if (!n) { n = el("span", "tab-count"); b.appendChild(n); }
+    n.textContent = String(c[k] ?? 0);
+  }
+}
+let countsTimer = null;   // after any IPAM change, refresh the bubbles (once, even if several saves land together)
+function countsSoon() { clearTimeout(countsTimer); countsTimer = setTimeout(refreshTabCounts, 400); }
+// Open a building or room from the flat Buildings / Rooms tabs inside the Locations hierarchy (its breadcrumbs, + Room ...)
+function openInLocations(loc, bldg, room) {
+  tab = "locations";
+  document.querySelectorAll("#tabs .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "locations"));
+  locNav = { loc, bldg, room: null };
+  return room ? showRoom(room) : showBuilding(bldg);
+}
+// After a building / room is added, edited or deleted: redraw whichever page it was done from
+function afterPlaceChange(fallback) {
+  if (tab === "buildings") return showBuildingsList();
+  if (tab === "rooms") return showRoomsList();
+  return fallback();
 }
 // Jump to a subnet's detail from anywhere (e.g. a dashboard widget): switch to the Subnets tab, then open it.
 function openSubnet(id) {
@@ -1114,11 +1145,13 @@ async function showLocation(loc) {
 function buildingDialog(b) {
   const box = el("div");
   box.appendChild(field("Name", inp("f_name", b?.name || "", "e.g. Main Office")));
+  const pickLoc = !b?.id && !locNav.loc;   // adding from the Buildings tab: say which location it's at
+  if (pickLoc) box.appendChild(field("Location", sel("f_loc", (locsCache || []).map((l) => ({ value: l.id, label: l.name + (l.org ? " · " + l.org : "") })), "")));
   box.appendChild(field("Notes", inp("f_notes", b?.notes || "")));
   if (!b?.id) box.appendChild(el("p", "muted small", "A new building starts with a Data Room and a Rack 1 (both renamable)."));
   openDlg(b?.id ? "Edit building" : "New building", box, async () => {
-    await post("/api/ipam/buildings", { id: b?.id, location_id: locNav.loc?.id, name: $("f_name").value, notes: $("f_notes").value });
-    if (b?.id && locNav.bldg && locNav.bldg.id === b.id) { locNav.bldg.name = $("f_name").value; await renderLocNav(); } else await showLocation(locNav.loc);
+    await post("/api/ipam/buildings", { id: b?.id, location_id: pickLoc ? $("f_loc").value : locNav.loc?.id, name: $("f_name").value, notes: $("f_notes").value });
+    if (b?.id && locNav.bldg && locNav.bldg.id === b.id) { locNav.bldg.name = $("f_name").value; await renderLocNav(); } else await afterPlaceChange(() => showLocation(locNav.loc));
   });
 }
 // Level 3: a building's rooms
@@ -1143,6 +1176,8 @@ async function showBuilding(bldg) {
 function roomDialog(rm) {
   const box = el("div");
   box.appendChild(field("Name", inp("f_name", rm?.name || "", "e.g. Data Room")));
+  const pickBldg = !rm?.id && !locNav.bldg;   // adding from the Rooms tab: say which building it's in
+  if (pickBldg) box.appendChild(field("Building", sel("f_bldg", (bldgCache || []).map((x) => ({ value: x.id, label: x.location + " › " + x.name })), "")));
   const size = el("div", "field-row");
   size.appendChild(field("Width", inp("f_rw", lenValue(rm?.width_cm), lenHint())));
   size.appendChild(field("Length", inp("f_rd", lenValue(rm?.depth_cm), lenHint())));
@@ -1153,9 +1188,9 @@ function roomDialog(rm) {
   box.appendChild(field("Notes", inp("f_notes", rm?.notes || "")));
   if (!rm?.id) box.appendChild(el("p", "muted small", "A new room starts with a Rack 1 (renamable)."));
   openDlg(rm?.id ? "Edit room" : "New room", box, async () => {
-    await post("/api/ipam/rooms", { id: rm?.id, building_id: locNav.bldg?.id, name: $("f_name").value, notes: $("f_notes").value,
+    await post("/api/ipam/rooms", { id: rm?.id, building_id: pickBldg ? $("f_bldg").value : locNav.bldg?.id, name: $("f_name").value, notes: $("f_notes").value,
       width_cm: lenField("f_rw", "Width"), depth_cm: lenField("f_rd", "Length"), height_cm: lenField("f_rh", "Ceiling height") });
-    if (rm?.id && locNav.room && locNav.room.id === rm.id) { locNav.room.name = $("f_name").value; await renderLocNav(); } else await showBuilding(locNav.bldg);
+    if (rm?.id && locNav.room && locNav.room.id === rm.id) { locNav.room.name = $("f_name").value; await renderLocNav(); } else await afterPlaceChange(() => showBuilding(locNav.bldg));
   });
 }
 // Level 4: a room's racks (open a rack to see its elevation)
@@ -1178,6 +1213,51 @@ async function showRoom(room) {
     if (!readonly) row.appendChild((() => { const td = el("td"); td.appendChild(rowActions("editrack", "delrack", k.id)); return td; })());
     return row;
   }));
+}
+
+// ---- flat Buildings / Rooms tabs (every building or room for the selected customer) --------------------------
+async function showBuildingsList() {
+  locNav = { loc: null, bldg: null, room: null }; rackReturn = null; rackOpen = null; Loc3D.leave();
+  const m = $("main"); m.textContent = "Loading…";
+  let r; try { [r, locsCache] = await Promise.all([api("/api/ipam/buildings"), api("/api/ipam/locations").then((x) => x.locations)]); } catch (e) { m.textContent = e.message; return; }
+  bldgCache = r.buildings; m.textContent = "";
+  const head = listHead("Buildings", "+ Building", "newbuilding");
+  if (!locsCache.length) head.querySelector("[data-newbuilding]")?.remove();   // a building needs a location to be at
+  m.appendChild(head);
+  m.appendChild(el("p", "muted small pad", "Every building across all locations. Open one to see its rooms and racks."));
+  if (!r.buildings.length) { m.appendChild(el("p", "muted pad", locsCache.length ? "No buildings yet." : "No buildings yet - add a location first (Locations tab).")); return; }
+  const cols = [
+    { label: "Building", cell: (b) => { const a = el("a", "cidr", b.name); a.dataset.listbldg = b.id; return a; }, sort: (b) => b.name.toLowerCase() },
+    { label: "Location", cell: (b) => b.location || "", sort: (b) => (b.location || "").toLowerCase() },
+    { label: "Client", cell: (b) => b.org || "", sort: (b) => (b.org || "").toLowerCase() },
+    { label: "Rooms", cell: (b) => String(b.rooms), sort: (b) => b.rooms },
+    { label: "Racks", cell: (b) => String(b.racks), sort: (b) => b.racks },
+    { label: "Devices", cell: (b) => String(b.devices), sort: (b) => b.devices },
+  ];
+  if (!readonly) cols.push({ label: "", cell: (b) => rowActions("editbuilding", "delbuilding", b.id) });
+  m.appendChild(sortableTable("buildings", cols, r.buildings));
+}
+async function showRoomsList() {
+  locNav = { loc: null, bldg: null, room: null }; rackReturn = null; rackOpen = null; Loc3D.leave();
+  const m = $("main"); m.textContent = "Loading…";
+  let r; try { [r, bldgCache] = await Promise.all([api("/api/ipam/rooms"), api("/api/ipam/buildings").then((x) => x.buildings)]); } catch (e) { m.textContent = e.message; return; }
+  roomCache = r.rooms.map((x) => ({ ...x, name: x.room })); m.textContent = "";
+  const head = listHead("Rooms", "+ Room", "newroom");
+  if (!bldgCache.length) head.querySelector("[data-newroom]")?.remove();   // a room needs a building to be in
+  m.appendChild(head);
+  m.appendChild(el("p", "muted small pad", "Every room across all buildings. Open one to see its racks; give it a size (Edit) to place racks where they stand in 3D."));
+  if (!roomCache.length) { m.appendChild(el("p", "muted pad", "No rooms yet.")); return; }
+  const cols = [
+    { label: "Room", cell: (x) => { const a = el("a", "cidr", x.name); a.dataset.listroom = x.id; return a; }, sort: (x) => x.name.toLowerCase() },
+    { label: "Building", cell: (x) => x.building || "", sort: (x) => (x.building || "").toLowerCase() },
+    { label: "Location", cell: (x) => x.location || "", sort: (x) => (x.location || "").toLowerCase() },
+    { label: "Client", cell: (x) => x.org || "", sort: (x) => (x.org || "").toLowerCase() },
+    { label: "Size", cell: (x) => (x.width_cm && x.depth_cm ? fmtLen(x.width_cm) + " × " + fmtLen(x.depth_cm) : ""), sort: (x) => (x.width_cm || 0) * (x.depth_cm || 0) },
+    { label: "Racks", cell: (x) => String(x.racks), sort: (x) => x.racks },
+    { label: "Devices", cell: (x) => String(x.devices), sort: (x) => x.devices },
+  ];
+  if (!readonly) cols.push({ label: "", cell: (x) => rowActions("editroom", "delroom", x.id) });
+  m.appendChild(sortableTable("rooms", cols, roomCache));
 }
 
 // ---- racks --------------------------------------------------------------------------------------------------
@@ -1453,6 +1533,8 @@ async function init() {
     }
     // Locations drill-down: Location > Building > Room
     if (t.dataset.openloc != null) return showLocation(locsCache.find((x) => x.id === +t.dataset.openloc) || { id: +t.dataset.openloc, name: "Location" });
+    if (t.dataset.listbldg != null) { const b = bldgCache.find((x) => x.id === +t.dataset.listbldg); if (b) return openInLocations({ id: b.location_id, name: b.location }, { id: b.id, name: b.name }); return; }
+    if (t.dataset.listroom != null) { const r = roomCache.find((x) => x.id === +t.dataset.listroom); if (r) return openInLocations({ id: r.location_id, name: r.location }, { id: r.building_id, name: r.building }, { id: r.id, name: r.name }); return; }
     if (t.dataset.openbldg != null) { const b = bldgCache.find((x) => x.id === +t.dataset.openbldg); return showBuilding({ id: +t.dataset.openbldg, name: b?.name || "Building" }); }
     if (t.dataset.openroom != null) { const r = roomCache.find((x) => x.id === +t.dataset.openroom); return showRoom({ id: +t.dataset.openroom, name: r?.name || "Room" }); }
     if (t.dataset.locback != null) return showLocations();
@@ -1460,10 +1542,10 @@ async function init() {
     if (t.dataset.roomback != null) return showBuilding(locNav.bldg);
     if (t.dataset.newbuilding != null) return buildingDialog(null);
     if (t.dataset.editbuilding != null) return buildingDialog(bldgCache.find((x) => x.id === +t.dataset.editbuilding));
-    if (t.dataset.delbuilding != null) { if (confirm("Delete this building and its rooms? Racks in it keep their data but lose the room.")) { await post("/api/ipam/buildings/" + t.dataset.delbuilding + "/delete"); await showLocation(locNav.loc); } return; }
+    if (t.dataset.delbuilding != null) { if (confirm("Delete this building and its rooms? Racks in it keep their data but lose the room.")) { await post("/api/ipam/buildings/" + t.dataset.delbuilding + "/delete"); await afterPlaceChange(() => showLocation(locNav.loc)); } return; }
     if (t.dataset.newroom != null) return roomDialog(null);
     if (t.dataset.editroom != null) return roomDialog(roomCache.find((x) => x.id === +t.dataset.editroom));
-    if (t.dataset.delroom != null) { if (confirm("Delete this room? Racks in it keep their data but lose the room.")) { await post("/api/ipam/rooms/" + t.dataset.delroom + "/delete"); await showBuilding(locNav.bldg); } return; }
+    if (t.dataset.delroom != null) { if (confirm("Delete this room? Racks in it keep their data but lose the room.")) { await post("/api/ipam/rooms/" + t.dataset.delroom + "/delete"); await afterPlaceChange(() => showBuilding(locNav.bldg)); } return; }
     // Dashboard widgets
     if (t.dataset.gotab != null) return setTab(t.dataset.gotab);
     if (t.dataset.gotabclient != null) { const id = +t.dataset.gotabclient || null; setTab("subnets"); if (id) { current = { kind: "client", id }; renderTree(); showSubnets(); } return; }

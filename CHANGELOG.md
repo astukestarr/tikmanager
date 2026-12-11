@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.25.0-beta.3 - 2026-12-11
+
+- **Buildings and Rooms tabs in IPAM.** Two new tabs list every building and every room across all locations (for the
+  customer picked at the top), with their location, client and what they hold - a room also shows its size. Open one to
+  jump to it under Locations (breadcrumbs, + Room / + Rack, List / 3D); **+ Building** and **+ Room** work from these tabs
+  too, with a picker for where it goes. Edit and Delete work from the lists.
+- **Tabs in hierarchy order, with counts.** The IPAM tabs now run Locations › Buildings › Rooms › Racks › Devices, and
+  each shows a bubble with how many there are for the selected customer, updated as soon as you add or delete one.
+- New read endpoints `GET /api/ipam/buildings` and `GET /api/ipam/counts` (scoped like the other IPAM lists). In-app
+  Manual updated.
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button (no database changes).
+
 ## 4.25.0-beta.2 - 2026-12-11
 
 - **Room sizes and real rack placement (IPAM Locations).** **Edit room** now takes the room's width, length and ceiling

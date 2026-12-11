@@ -22,6 +22,8 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .ipam-tabs .tab { border: none; background: none; color: var(--muted); padding: 10px 14px; cursor: pointer; font-size: 14px; border-bottom: 2px solid transparent; }
 .ipam-tabs .tab:hover { color: var(--text); }
 .ipam-tabs .tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.ipam-tabs .tab-count { display: inline-block; min-width: 18px; margin-left: 6px; padding: 1px 6px; border-radius: 9px; font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; background: color-mix(in srgb, var(--muted) 18%, transparent); color: var(--muted); }
+.ipam-tabs .tab.active .tab-count { background: var(--accent); color: #fff; }
 .ipam-body { display: flex; flex: 1; min-height: 0; position: relative; }
 .ipam-body.no-side .ipam-side { display: none; }
 .ipam-sidetoggle { display: none; font-size: 20px; }   /* mobile only: opens the sections/clients drawer */

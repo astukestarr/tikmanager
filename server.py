@@ -1247,6 +1247,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"racks": ipam.racks(room_id=int(m.group(1)))})
             if path == "/api/ipam/rooms":
                 return self.json({"rooms": ipam.all_rooms(org or q.get("org"))})
+            if path == "/api/ipam/buildings":   # every building (the Buildings tab)
+                return self.json({"buildings": ipam.all_buildings(org or q.get("org"))})
+            if path == "/api/ipam/counts":   # the count bubbles on the IPAM tabs
+                return self.json(ipam.counts(org or q.get("org")))
             if path == "/api/ipam/devices":
                 return self.json({"devices": ipam.devices_list(org or q.get("org"))})
             if path == "/api/ipam/racks":
