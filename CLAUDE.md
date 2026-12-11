@@ -118,7 +118,8 @@ settings working, major = something an administrator has to act on. **Every chan
 new version** - don't push code changes without one. To release:
 1. Bump `__version__` in `version.py` and add a section at the top of `CHANGELOG.md` (newest first, plain English for
    the administrators who'll read it before clicking Upgrade; for a major version, the steps they must take).
-2. Commit, then tag and push: `git tag -a v1.2.0 -m "TikManager 1.2.0" && git push && git push --tags` (optionally also
+2. Commit, then tag and push: `git tag -a v1.2.0 -m "TikManager 1.2.0" && git push && git push origin v1.2.0` - push only the
+   new tag, never `--tags` (that also pushes any stray local tags, and each one gets a GitHub Release) (optionally also
    create a GitHub Release from the tag - its notes are linked from the "What's new" button; `python tools/release_notes.py
    1.2.0` prints that version's changelog section to paste). The newest version is always the highest tag, so a version
    without a Release is still offered.

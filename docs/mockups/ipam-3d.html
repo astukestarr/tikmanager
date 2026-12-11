@@ -267,7 +267,7 @@ const CORE = (pfx) => [["patch", "PP-A 24p", 1, "Cat6 24-port"], ["switch", pfx 
 const POWER = [["ups", "UPS-1", 2, "SMT1500RM2U"], ["pdu", "PDU-1", 1, "Switched PDU 8-outlet"]];
 
 const DATA = [
-  { id: "l1", name: "Harbor Dental", org: "Harbor Dental Group", address: "412 Main St, Galveston TX", buildings: [
+  { id: "l1", name: "Harbor Dental", org: "Harbor Dental Group", address: "412 Example St, Springfield", buildings: [
     { id: "b1", name: "Main Office", floors: 2, rooms: [
       { id: "r1", name: "Data Room", racks: [
         rack("Rack 1", 42, [...CORE("HD"), ["fw", "HD-FW", 1, "RB5009UPr+S+IN"], ["server", "HD-DC01", 2, "PowerEdge R450"], ["server", "HD-PACS", 2, "PowerEdge R550"], ["nas", "HD-NAS", 2, "RS1221+"]], POWER, "10.20.1"),
@@ -278,7 +278,7 @@ const DATA = [
       ] },
     ] },
   ] },
-  { id: "l2", name: "Ridgeview Logistics — Plant 2", org: "Ridgeview Logistics", address: "8800 Industrial Pkwy, Fort Worth TX", buildings: [
+  { id: "l2", name: "Ridgeview Logistics — Plant 2", org: "Ridgeview Logistics", address: "8800 Example Pkwy, Springfield", buildings: [
     { id: "b2", name: "Warehouse A", floors: 1, rooms: [
       { id: "r3", name: "MDF", racks: [
         rack("MDF-1", 42, [...CORE("RV"), ["router", "RV-EDGE2", 1, "CCR2116-12G-4S+"], ["server", "RV-WMS", 2, "ProLiant DL380"], ["server", "RV-HV01", 2, "ProLiant DL380"], ["server", "RV-HV02", 2, "ProLiant DL380"]], POWER, "10.40.1", { "RV-HV02": "down" }),
@@ -299,7 +299,7 @@ const DATA = [
       ] },
     ] },
   ] },
-  { id: "l3", name: "Cedar Valley Schools", org: "Cedar Valley ISD", address: "100 School Rd, Weatherford TX", buildings: [
+  { id: "l3", name: "Cedar Valley Schools", org: "Cedar Valley ISD", address: "100 Example Rd, Springfield", buildings: [
     { id: "b4", name: "District Office", floors: 2, rooms: [
       { id: "r7", name: "Data Center", racks: [
         rack("DC-A1", 42, [...CORE("CV"), ["router", "CV-BORDER", 1, "CCR2216-1G-12XS-2XQ"], ["server", "CV-SIS", 2, "PowerEdge R650"], ["server", "CV-AD1", 1, "PowerEdge R250"], ["server", "CV-AD2", 1, "PowerEdge R250"]], POWER, "10.60.1"),
@@ -317,7 +317,7 @@ const DATA = [
       ] },
     ] },
   ] },
-  { id: "l4", name: "Lakeside Vet Clinic", org: "Lakeside Animal Hospital", address: "27 Shore Dr, Granbury TX", buildings: [
+  { id: "l4", name: "Lakeside Vet Clinic", org: "Lakeside Animal Hospital", address: "27 Example Dr, Springfield", buildings: [
     { id: "b7", name: "Clinic", floors: 1, rooms: [
       { id: "r10", name: "Comms Closet", racks: [
         rack("Wall rack", 12, [["patch", "PP-1 24p", 1, "Cat6 24-port"], ["router", "LV-RTR", 1, "hAP ax³"], ["switch", "LV-SW", 1, "CRS310-8G+2S+"]], [["ups", "UPS-L", 1, "BR700G"]], "10.80.1"),
