@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.25.0-beta.4 - 2026-12-11
+
+- **Fixed: Edit rack didn't open for a wall-mount rack** (since 4.25.0-beta.2). The dialog stopped while filling in the
+  rack's height off the floor; it now opens with everything filled in.
+- **3D view from a rack's elevation.** The rack page where you place devices has a new **3D view** button: it opens that
+  rack in 3D, standing in its room. **Open elevation** in 3D brings you back. In-app Manual updated.
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button (no database changes).
+
 ## 4.25.0-beta.3 - 2026-12-11
 
 - **Buildings and Rooms tabs in IPAM.** Two new tabs list every building and every room across all locations (for the

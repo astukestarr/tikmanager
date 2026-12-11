@@ -1315,6 +1315,9 @@ async function showRack(id) {
   back.dataset.racksback = "1"; head.appendChild(back);
   head.appendChild(el("h1", null, r.name));
   const acts = el("div", "main-head-actions");
+  if (r.room_id && r.loc_id) {   // the same rack, drawn in 3D (Locations › … › rack); "Open elevation" there comes back here
+    const v = el("button", "btn", "3D view"); v.dataset.rack3d = r.id; v.title = "See this rack in 3D, standing in its room"; acts.appendChild(v);
+  }
   if (!readonly) {
     const place = el("button", "btn primary", "+ Place device"); place.dataset.placedev = r.id; acts.appendChild(place);
     const ed = el("button", "btn", "Edit rack"); ed.dataset.editrack = r.id; acts.appendChild(ed);
@@ -1395,10 +1398,12 @@ async function rackDialog(k, fixedRoomId) {
     { value: "wall", label: "Wall-mount rack" }], k?.form || "four_post");
   const encl = sel("f_encl", [{ value: "1", label: "Enclosed cabinet" }, { value: "0", label: "Open frame" }], k ? (k.enclosed ? "1" : "0") : "1");
   const kind = el("div", "field-row"); kind.appendChild(field("Type", form)); kind.appendChild(field("Sides", encl)); box.appendChild(kind);
-  box.appendChild(field("Height off the floor", inp("f_gap", k?.floor_gap_cm ? lenValue(k.floor_gap_cm) : "", lenUnits() === "imperial" ? `0, or e.g. 4' for a wall-mount` : "0, or e.g. 1.2 m for a wall-mount")));
+  const gap = inp("f_gap", k?.floor_gap_cm ? lenValue(k.floor_gap_cm) : "", lenUnits() === "imperial" ? `0, or e.g. 4' for a wall-mount` : "0, or e.g. 1.2 m for a wall-mount");
+  box.appendChild(field("Height off the floor", gap));
+  // (uses the elements themselves, not $(): this first runs before the dialog is on the page)
   const syncForm = () => {
     encl.disabled = form.value === "two_post"; if (form.value === "two_post") encl.value = "0";
-    if (form.value === "wall" && !parseLen($("f_gap").value)) $("f_gap").value = lenValue(lenUnits() === "imperial" ? 121.92 : 120);   // wall-mounts usually hang ~1.2 m up
+    if (form.value === "wall" && !parseLen(gap.value)) gap.value = lenValue(lenUnits() === "imperial" ? 121.92 : 120);   // wall-mounts usually hang ~1.2 m up
   };
   form.addEventListener("change", syncForm); syncForm();
   const pos = el("div", "field-row");
@@ -1524,6 +1529,13 @@ async function init() {
     if (t.dataset.editrack != null) { const k = await api("/api/ipam/racks/" + t.dataset.editrack); return rackDialog(k); }
     if (t.dataset.delrack != null) { if (confirm("Delete this rack? Devices in it are kept but unplaced.")) { await post("/api/ipam/racks/" + t.dataset.delrack + "/delete"); if (locNav.room) await showRoom(locNav.room); else await showRacks(); } return; }
     if (t.dataset.placedev != null) return placeDialog(+t.dataset.placedev);
+    if (t.dataset.rack3d != null) {   // elevation -> the rack in 3D (switches Locations to 3D, which is remembered)
+      const k = await api("/api/ipam/racks/" + t.dataset.rack3d);
+      locView = "3d"; try { localStorage.setItem("tm.ipam.locview", "3d"); } catch { /* private */ }
+      tab = "locations"; document.querySelectorAll("#tabs .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "locations"));
+      rackReturn = null; rackOpen = null;
+      return Loc3D.show([k.loc_id, k.building_id, k.room_id], k.id);
+    }
     if (t.dataset.unplace != null) { await post("/api/ipam/racks/unplace", { device_id: +t.dataset.unplace }); if (rackOpen) await showRack(rackOpen); return; }
     // Locations: List / 3D switch (both views keep the same level)
     if (t.dataset.locview != null) {

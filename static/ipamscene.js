@@ -703,9 +703,9 @@ window.Loc3D = (function () {
   }
   function rerenderReset() { render(); }
 
-  // Open the 3D view at a level: ids = [locationId, buildingId, roomId] (any prefix). Refetches the tree each time, so
-  // it reflects whatever a dialog just saved.
-  async function show(ids) {
+  // Open the 3D view at a level: ids = [locationId, buildingId, roomId] (any prefix), or straight at a rack in that room
+  // (openRackId - from a rack's elevation page). Refetches the tree each time, so it reflects whatever a dialog just saved.
+  async function show(ids, openRackId) {
     const m = document.getElementById("main");
     m.classList.add("main-3d");
     m.textContent = ""; m.appendChild(el("p", "muted pad", "Loading…"));
@@ -716,7 +716,7 @@ window.Loc3D = (function () {
     const kinds = ["loc", "bldg", "room"]; let p = [];
     for (let i = 0; i < (ids || []).length; i++) { const f = ids[i] && find(kinds[i], ids[i]); if (!f) break; p = f; }
     // Back from a rack's elevation, or after editing the rack: return to that rack (and device) rather than its room
-    const rackId = path.length >= 4 && p.length === 3 ? path[3].id : null, devId = selDev?.id;
+    const rackId = openRackId || (path.length >= 4 && p.length === 3 ? path[3].id : null), devId = openRackId ? null : selDev?.id;
     build(m); path = []; selDev = null; arrange = null;
     const rk = rackId ? find("rack", rackId) : null;
     if (rk && rk[2] === p[2]) { selDev = devId ? rk[3].units.find((u) => u.id === devId) || null : null; go(rk, true); }

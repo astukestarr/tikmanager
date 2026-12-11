@@ -21,6 +21,10 @@ _Demo data from a test install - every name and address here is made up._
 
 ![Rack in 3D](@BASE@/rack-3d.jpg)
 
+**From the rack elevation to 3D and back.** The page where you drag devices into units has a **3D view** button; in 3D, **Open elevation** returns you to it.
+
+![Rack elevation with the 3D view button](@BASE@/elevation-3d-button.jpg)
+
 **The building floor plan** - rooms and racks to scale - and **the new Rooms tab**, with a count on each tab.
 
 ![Building floor plan](@BASE@/building-plan.jpg)
