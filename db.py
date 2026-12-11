@@ -502,7 +502,8 @@ CREATE INDEX IF NOT EXISTS ipam_buildings_loc ON ipam_buildings(location_id);
 CREATE TABLE IF NOT EXISTS ipam_rooms (               -- a room in a building; every building gets one ("Data Room") by default
   id INTEGER PRIMARY KEY, name TEXT NOT NULL,
   building_id INTEGER NOT NULL REFERENCES ipam_buildings(id) ON DELETE CASCADE,
-  notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL
+  notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL,
+  width_cm REAL, depth_cm REAL, height_cm REAL          -- floor size (left->right wall, back->front wall) and ceiling; NULL = not measured
 );
 CREATE INDEX IF NOT EXISTS ipam_rooms_bldg ON ipam_rooms(building_id);
 CREATE TABLE IF NOT EXISTS ipam_racks (               -- equipment racks (phpIPAM "Racks"): a frame of N rack units
@@ -510,7 +511,12 @@ CREATE TABLE IF NOT EXISTS ipam_racks (               -- equipment racks (phpIPA
   org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL,
   location_id INTEGER REFERENCES ipam_locations(id) ON DELETE SET NULL,
   room_id INTEGER REFERENCES ipam_rooms(id) ON DELETE SET NULL,   -- which room the rack sits in (location_id kept in step for compat)
-  description TEXT, notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL
+  description TEXT, notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL,
+  form TEXT NOT NULL DEFAULT 'four_post',               -- four_post (floor) | two_post (relay rack, always open) | wall (wall-mount)
+  enclosed INTEGER NOT NULL DEFAULT 1,                  -- 1: cabinet with side panels, 0: open frame
+  floor_gap_cm REAL NOT NULL DEFAULT 0,                 -- floor to the bottom of the rack (e.g. a wall-mount hung at 120 cm)
+  pos_x_cm REAL, pos_y_cm REAL,                         -- the rack's centre on the room floor, from the left / back wall; NULL = not placed
+  facing INTEGER NOT NULL DEFAULT 0                     -- where its front faces: 0 front wall, 90 left wall, 180 back wall, 270 right wall
 );
 CREATE INDEX IF NOT EXISTS ipam_racks_room ON ipam_racks(room_id);
 CREATE TABLE IF NOT EXISTS ipam_devices (             -- IPAM's own inventory of non-managed endpoints (phpIPAM "devices")
@@ -581,6 +587,18 @@ class DB:
                     c.execute(f"ALTER TABLE ipam_devices ADD COLUMN {col} {ddl}")
         if "ipam_racks" in tables and "room_id" not in {r[1] for r in c.execute("PRAGMA table_info(ipam_racks)")}:
             c.execute("ALTER TABLE ipam_racks ADD COLUMN room_id INTEGER REFERENCES ipam_rooms(id) ON DELETE SET NULL")
+        if "ipam_racks" in tables:   # 4.25: rack type, height off the floor and where it stands in its room
+            kcols = {r[1] for r in c.execute("PRAGMA table_info(ipam_racks)")}
+            for col, ddl in (("form", "TEXT NOT NULL DEFAULT 'four_post'"), ("enclosed", "INTEGER NOT NULL DEFAULT 1"),
+                             ("floor_gap_cm", "REAL NOT NULL DEFAULT 0"), ("pos_x_cm", "REAL"), ("pos_y_cm", "REAL"),
+                             ("facing", "INTEGER NOT NULL DEFAULT 0")):
+                if col not in kcols:
+                    c.execute(f"ALTER TABLE ipam_racks ADD COLUMN {col} {ddl}")
+        if "ipam_rooms" in tables:   # 4.25: room size, so racks can be placed in it to scale
+            rcols = {r[1] for r in c.execute("PRAGMA table_info(ipam_rooms)")}
+            for col in ("width_cm", "depth_cm", "height_cm"):
+                if col not in rcols:
+                    c.execute(f"ALTER TABLE ipam_rooms ADD COLUMN {col} REAL")
         if "users" in tables and "entra_oid" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:
             c.execute("ALTER TABLE users ADD COLUMN entra_oid TEXT")
         if "users" in tables and "prefs" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:

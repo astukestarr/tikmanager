@@ -312,6 +312,44 @@ function openDlg(title, bodyEl, onSave) {
 }
 function field(label, input) { const l = el("label", "field", label + " "); l.appendChild(input); return l; }
 function inp(id, val, ph) { const i = el("input"); i.id = id; if (val != null) i.value = val; if (ph) i.placeholder = ph; return i; }
+// ---- lengths (room size, rack position / height off the floor). Stored in cm; shown in each person's units ----
+function lenUnits() { return me?.prefs?.units || (navigator.language === "en-US" ? "imperial" : "metric"); }
+async function setLenUnits(u) {
+  if (!me) return; me.prefs = { ...(me.prefs || {}), units: u };
+  try { await post("/api/me/prefs", { units: u }); } catch { /* still applies for this visit */ }
+}
+// For display: 16′ 5″ or 5.00 m / 120 cm
+function fmtLen(cm) {
+  if (cm == null || cm === "") return "";
+  if (lenUnits() === "imperial") { const i = Math.round(cm / 2.54), f = Math.floor(i / 12), r = i % 12; return f ? f + "′" + (r ? " " + r + "″" : "") : r + "″"; }
+  return cm >= 100 ? (cm / 100).toFixed(2) + " m" : Math.round(cm) + " cm";
+}
+// For an input box: 16' 5" or 5 m - something parseLen() reads back exactly
+function lenValue(cm) {
+  if (cm == null || cm === "") return "";
+  if (lenUnits() === "imperial") { const i = Math.round(cm / 2.54), f = Math.floor(i / 12), r = i % 12; return f ? f + "'" + (r ? " " + r + '"' : "") : r + '"'; }
+  return cm >= 100 ? +(cm / 100).toFixed(2) + " m" : Math.round(cm) + " cm";
+}
+// Read what someone typed: 16' 5", 16ft 5in, 5 in, 5.2 m, 120 cm, 1200 mm, or a bare number (feet / metres). Blank -> null.
+function parseLen(v) {
+  v = String(v == null ? "" : v).trim().toLowerCase().replace(/[′’]/g, "'").replace(/[″”]/g, '"');
+  if (!v) return null;
+  const n = "(\\d+(?:\\.\\d+)?)"; let m;
+  if ((m = v.match(new RegExp("^" + n + "\\s*(?:'|ft|feet|foot)\\s*(?:" + n + "\\s*(?:\"|in|inch|inches)?)?$")))) return (+m[1] * 12 + +(m[2] || 0)) * 2.54;
+  if ((m = v.match(new RegExp("^" + n + "\\s*(?:\"|in|inch|inches)$")))) return +m[1] * 2.54;
+  if ((m = v.match(new RegExp("^" + n + "\\s*cm$")))) return +m[1];
+  if ((m = v.match(new RegExp("^" + n + "\\s*mm$")))) return +m[1] / 10;
+  if ((m = v.match(new RegExp("^" + n + "\\s*m$")))) return +m[1] * 100;
+  if ((m = v.match(new RegExp("^" + n + "$")))) return +m[1] * (lenUnits() === "imperial" ? 30.48 : 100);
+  return NaN;
+}
+function lenField(id, label) {   // read a length input; throws a plain-English error the dialog shows
+  const v = parseLen($(id).value);
+  if (Number.isNaN(v)) throw new Error(label + " isn't a length I can read - try " + (lenUnits() === "imperial" ? `12' 6" or 3 ft` : "3.5 m or 120 cm") + ".");
+  return v == null ? null : Math.round(v * 10) / 10;
+}
+const lenHint = () => (lenUnits() === "imperial" ? `e.g. 16' 5"` : "e.g. 5 m");
+
 function sel(id, opts, val) { const s = el("select"); s.id = id; opts.forEach((o) => { const op = el("option", null, o.label); op.value = o.value; if (String(o.value) === String(val)) op.selected = true; s.appendChild(op); }); return s; }
 
 function sectionDialog(s) {
@@ -1105,10 +1143,18 @@ async function showBuilding(bldg) {
 function roomDialog(rm) {
   const box = el("div");
   box.appendChild(field("Name", inp("f_name", rm?.name || "", "e.g. Data Room")));
+  const size = el("div", "field-row");
+  size.appendChild(field("Width", inp("f_rw", lenValue(rm?.width_cm), lenHint())));
+  size.appendChild(field("Length", inp("f_rd", lenValue(rm?.depth_cm), lenHint())));
+  size.appendChild(field("Ceiling", inp("f_rh", lenValue(rm?.height_cm), lenUnits() === "imperial" ? `e.g. 9'` : "e.g. 2.7 m")));
+  box.appendChild(size);
+  box.appendChild(el("p", "muted small", "Optional. Width runs from the left wall to the right wall, length from the back wall to the front wall "
+    + "(as the 3D view draws the room). With a size set you can place racks exactly - drag them in 3D (Arrange racks) or type their position."));
   box.appendChild(field("Notes", inp("f_notes", rm?.notes || "")));
   if (!rm?.id) box.appendChild(el("p", "muted small", "A new room starts with a Rack 1 (renamable)."));
   openDlg(rm?.id ? "Edit room" : "New room", box, async () => {
-    await post("/api/ipam/rooms", { id: rm?.id, building_id: locNav.bldg?.id, name: $("f_name").value, notes: $("f_notes").value });
+    await post("/api/ipam/rooms", { id: rm?.id, building_id: locNav.bldg?.id, name: $("f_name").value, notes: $("f_notes").value,
+      width_cm: lenField("f_rw", "Width"), depth_cm: lenField("f_rd", "Length"), height_cm: lenField("f_rh", "Ceiling height") });
     if (rm?.id && locNav.room && locNav.room.id === rm.id) { locNav.room.name = $("f_name").value; await renderLocNav(); } else await showBuilding(locNav.bldg);
   });
 }
@@ -1264,11 +1310,33 @@ async function rackDialog(k, fixedRoomId) {
   if (fixedRoomId) roomSel.disabled = true;   // adding inside a room: the room is fixed
   box.appendChild(field("Room", roomSel));
   box.appendChild(el("p", "muted small", "A rack's room sets its location and client. Move it by picking another room here."));
+  // What kind of rack, and how it stands: drives how the 3D view draws it
+  const form = sel("f_form", [{ value: "four_post", label: "4-post floor rack" }, { value: "two_post", label: "2-post relay rack (open)" },
+    { value: "wall", label: "Wall-mount rack" }], k?.form || "four_post");
+  const encl = sel("f_encl", [{ value: "1", label: "Enclosed cabinet" }, { value: "0", label: "Open frame" }], k ? (k.enclosed ? "1" : "0") : "1");
+  const kind = el("div", "field-row"); kind.appendChild(field("Type", form)); kind.appendChild(field("Sides", encl)); box.appendChild(kind);
+  box.appendChild(field("Height off the floor", inp("f_gap", k?.floor_gap_cm ? lenValue(k.floor_gap_cm) : "", lenUnits() === "imperial" ? `0, or e.g. 4' for a wall-mount` : "0, or e.g. 1.2 m for a wall-mount")));
+  const syncForm = () => {
+    encl.disabled = form.value === "two_post"; if (form.value === "two_post") encl.value = "0";
+    if (form.value === "wall" && !parseLen($("f_gap").value)) $("f_gap").value = lenValue(lenUnits() === "imperial" ? 121.92 : 120);   // wall-mounts usually hang ~1.2 m up
+  };
+  form.addEventListener("change", syncForm); syncForm();
+  const pos = el("div", "field-row");
+  pos.appendChild(field("From left wall", inp("f_px", lenValue(k?.pos_x_cm), "not placed")));
+  pos.appendChild(field("From back wall", inp("f_py", lenValue(k?.pos_y_cm), "not placed")));
+  pos.appendChild(field("Front faces", sel("f_face", [{ value: 0, label: "Front wall" }, { value: 90, label: "Left wall" }, { value: 180, label: "Back wall" },
+    { value: 270, label: "Right wall" }], k?.facing || 0)));
+  box.appendChild(pos);
+  box.appendChild(el("p", "muted small", "Where the rack's centre stands in the room. Easier: open the room in 3D and use Arrange racks to drag it into place."));
   box.appendChild(field("Description", inp("f_desc", k?.description || "")));
   box.appendChild(field("Notes", inp("f_notes", k?.notes || "")));
   openDlg(k?.id ? "Edit rack" : "New rack", box, async () => {
-    await post("/api/ipam/racks", { id: k?.id, name: $("f_name").value, size_u: +$("f_size").value,
-      room_id: fixedRoomId || $("f_room").value || "", description: $("f_desc").value, notes: $("f_notes").value });
+    const roomId = fixedRoomId || $("f_room").value || "";
+    const body = { id: k?.id, name: $("f_name").value, size_u: +$("f_size").value, room_id: roomId, description: $("f_desc").value, notes: $("f_notes").value,
+      form: form.value, enclosed: encl.value === "1", floor_gap_cm: lenField("f_gap", "Height off the floor") || 0, facing: +$("f_face").value };
+    // a position only means something in the room it was measured in - moving rooms clears it (the server does that)
+    if (!k?.id || String(roomId) === String(k.room_id || "")) { body.pos_x_cm = lenField("f_px", "From left wall"); body.pos_y_cm = lenField("f_py", "From back wall"); }
+    await post("/api/ipam/racks", body);
     if (rackOpen) await showRack(rackOpen);
     else if (locNav.room) await showRoom(locNav.room);
     else await showRacks();

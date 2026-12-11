@@ -3,6 +3,25 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.25.0-beta.2 - 2026-12-11
+
+- **Room sizes and real rack placement (IPAM Locations).** **Edit room** now takes the room's width, length and ceiling
+  height, and the 3D view draws the room to scale. **Edit rack** adds the rack's **type** (4-post floor rack, 2-post
+  relay rack or wall-mount), **enclosed cabinet or open frame**, its **height off the floor**, and **where it stands**
+  (distance from the left and back walls, and which wall its front faces). Racks are drawn as what they are - a cabinet,
+  an open frame, a 2-post relay rack, or a wall-mount hung at its height - with each device as its own box on the rails,
+  and the building floor plan shows rooms and racks to scale.
+- **Arrange racks.** In a sized room's 3D view, click **Arrange racks** to drag racks into place on the floor (snaps every
+  5 cm / 2 in, stays inside the room; arrow keys nudge, R turns). Wall-mounts stick to the nearest wall; overlapping
+  racks show red and block Save. Saving is audit-logged. Racks not placed yet stand along the back wall.
+- **Feet or metres, per person.** Lengths can be typed as `16' 5"`, `16 ft`, `5.2 m` or `120 cm`; a **ft | m** switch in
+  the 3D bar picks how they're shown and is remembered for your account (default follows your browser's language).
+- New columns on `ipam_rooms` (width / depth / height) and `ipam_racks` (form, enclosed, floor gap, position, facing) -
+  added automatically on upgrade; existing racks become enclosed 4-post racks on the floor, not placed yet. New endpoint
+  `POST /api/ipam/rooms/<id>/layout`. In-app Manual updated.
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button (the new columns add themselves).
+
 ## 4.25.0-beta.1 - 2026-12-11
 
 - **IPAM Locations in 3D.** The **Locations** tab has a new **List / 3D** switch (top right; remembered per browser).

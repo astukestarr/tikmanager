@@ -130,6 +130,8 @@ def user_prefs(user_id) -> dict:
         out["whatsnew"] = p["whatsnew"]
     if isinstance(p.get("dash"), dict):   # the person's "My dashboard" widget layout
         out["dash"] = p["dash"]
+    if p.get("units") in ("metric", "imperial"):   # IPAM measurements: feet and inches or metres (unset = browser's locale)
+        out["units"] = p["units"]
     return out
 
 db = DB(settings.data_dir / "tikmanager.db")
@@ -1307,6 +1309,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"id": ipam.room_save(b, who)})
             if m := re.fullmatch(r"/api/ipam/rooms/(\d+)/delete", path):
                 ipam.room_delete(int(m.group(1))); return self.json({"ok": True})
+            if m := re.fullmatch(r"/api/ipam/rooms/(\d+)/layout", path):   # Arrange racks (3D view): where each rack stands
+                moved = ipam.room_layout(int(m.group(1)), b.get("racks"), who)
+                db.audit(who, "ipam rack layout saved", f"room {m.group(1)}", self.client_ip(), detail=", ".join(moved))
+                return self.json({"ok": True, "racks": len(moved)})
             if path == "/api/ipam/devices":
                 return self.json({"id": ipam.device_save(b, who)})
             if m := re.fullmatch(r"/api/ipam/devices/(\d+)/delete", path):
@@ -2853,6 +2859,8 @@ class Handler(BaseHTTPRequestHandler):
                 prefs["mode"] = b["mode"]
             if "mod" in b and mods.exists(b.get("mod") or ""):   # the active look-and-feel mod (mods.py)
                 prefs["mod"] = b["mod"]
+            if b.get("units") in ("metric", "imperial"):   # how IPAM shows room / rack measurements (stored in cm either way)
+                prefs["units"] = b["units"]
             db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(prefs), s["user_id"]))
             return self.json({"ok": True, "prefs": prefs})
         if path == "/api/mods/import":   # admins add a mod to this install - from the library ({id}) or pasted ({meta, css})
