@@ -519,6 +519,15 @@ CREATE TABLE IF NOT EXISTS ipam_racks (               -- equipment racks (phpIPA
   facing INTEGER NOT NULL DEFAULT 0                     -- where its front faces: 0 front wall, 90 left wall, 180 back wall, 270 right wall
 );
 CREATE INDEX IF NOT EXISTS ipam_racks_room ON ipam_racks(room_id);
+CREATE TABLE IF NOT EXISTS ipam_rack_items (           -- passive gear in a rack (patch panels, blanks, KVM, monitors, ...) - not IPAM devices
+  id INTEGER PRIMARY KEY, rack_id INTEGER NOT NULL REFERENCES ipam_racks(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                                   -- patch | blank | kvm | console | cable | shelf
+  name TEXT, ports INTEGER, media TEXT,                 -- ports: patch panels / KVM switches; media: copper | fiber (patch panels)
+  vented INTEGER NOT NULL DEFAULT 0,                    -- blanking panels: vented (perforated) or solid
+  rack_u INTEGER NOT NULL, rack_height INTEGER NOT NULL DEFAULT 1, notes TEXT,
+  created_by TEXT, created_at REAL NOT NULL, updated_at REAL
+);
+CREATE INDEX IF NOT EXISTS ipam_rack_items_rack ON ipam_rack_items(rack_id);
 CREATE TABLE IF NOT EXISTS ipam_devices (             -- IPAM's own inventory of non-managed endpoints (phpIPAM "devices")
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, type_id INTEGER REFERENCES ipam_device_types(id) ON DELETE SET NULL,
   location_id INTEGER REFERENCES ipam_locations(id) ON DELETE SET NULL, org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL,

@@ -3,6 +3,20 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.25.0-beta.5 - 2026-12-11
+
+- **Patch panels, blanking panels, KVM and monitors in racks.** A rack's elevation page has a new **Panels & accessories**
+  box: drag a ready-made item onto a free unit - 16, 24 and 48-port patch panels (48-port in 1U or 2U), a fiber panel,
+  solid or vented blanking panels (1U / 2U) for airflow, a KVM switch, a rack monitor / KVM console, cable managers and
+  shelves. **+ Custom item** covers anything else (type, ports, copper or fiber, solid or vented, 1-6U, a name and notes).
+  Click an item in the rack to rename, change or move it; × takes it out. Items take up their units (the Filled count
+  includes them, and nothing can be placed on top of them) but don't appear on the Devices tab, as they have no address.
+- **Drawn as what they are in 3D**: patch panels with their ports, perforated vented blanks, KVM consoles, cable managers
+  and shelves; click one for its details. Free units now show as open slots, so only the blanking panels you've recorded
+  are drawn as blanks. In-app Manual updated.
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button (adds one database table automatically).
+
 ## 4.25.0-beta.4 - 2026-12-11
 
 - **Fixed: Edit rack didn't open for a wall-mount rack** (since 4.25.0-beta.2). The dialog stopped while filling in the

@@ -185,7 +185,7 @@ const MANUAL = [
         "**Dashboard** — utilisation, a 30-day trend, and what needs attention.",
         "**Subnets** — grouped into sections and by client, each with a visual IP map; free IPs are shown by absence, never materialised.",
         "**VLANs / VRFs**, **Devices** and **Locations** — auto-populated from your routers, switches (incl. L2 bridge VLANs) and UniFi.",
-        "**Racks** — a visual rack elevation; drag devices from the inventory into rack units.",
+        "**Racks** — a visual rack elevation; drag devices from the inventory into rack units. **Panels & accessories** beside it adds patch panels (16/24/48-port, copper or fiber), solid or vented blanking panels, KVM switches, rack monitors, cable managers and shelves: drag one onto a free unit, click it to change it, × to take it out. They take up units but aren't devices (no address), so they don't show on the Devices tab.",
         "**DNS / PTR**, and add-only **CSV import / export**.",
       ] },
       { h: "Locations: buildings, rooms and racks" },

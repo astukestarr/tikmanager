@@ -1285,9 +1285,29 @@ async function showRacks() {
 }
 // A rack elevation drawn as a table: one row per U (top-numbered down to 1); a device is a cell spanning its height
 // with rowspan, so no dynamic inline styles are needed. Covered units below a device emit no slot cell.
+// ---- rack items: passive gear (patch panels, blanks, KVM, monitors, cable managers, shelves) ---------------------
+const ITEM_KINDS = { patch: "Patch panel", blank: "Blanking panel", kvm: "KVM switch", console: "Rack monitor / KVM console", cable: "Cable manager", shelf: "Shelf" };
+function itemLabel(it) {   // same words as ipam.item_label on the server
+  if (it.kind === "patch") return it.ports ? it.ports + "-port patch panel" + (it.media === "fiber" ? " (fiber)" : "") : "Patch panel";
+  if (it.kind === "kvm") return it.ports ? it.ports + "-port KVM switch" : "KVM switch";
+  if (it.kind === "blank") return it.vented ? "Vented blanking panel" : "Blanking panel";
+  return ITEM_KINDS[it.kind] || "Rack item";
+}
+// The ready-made items in the palette: drag one onto a free unit
+const ITEM_PRESETS = [
+  { kind: "patch", ports: 16, media: "copper", rack_height: 1 }, { kind: "patch", ports: 24, media: "copper", rack_height: 1 },
+  { kind: "patch", ports: 48, media: "copper", rack_height: 1 }, { kind: "patch", ports: 48, media: "copper", rack_height: 2 },
+  { kind: "patch", ports: 24, media: "fiber", rack_height: 1 }, { kind: "blank", rack_height: 1 }, { kind: "blank", rack_height: 2 },
+  { kind: "blank", vented: 1, rack_height: 1 }, { kind: "blank", vented: 1, rack_height: 2 }, { kind: "kvm", ports: 8, rack_height: 1 },
+  { kind: "console", rack_height: 1 }, { kind: "cable", rack_height: 1 }, { kind: "cable", rack_height: 2 },
+  { kind: "shelf", rack_height: 1 }, { kind: "shelf", rack_height: 2 },
+];
+function itemInfo(it) {
+  return [(it.rack_height || 1) + "U", it.name ? itemLabel(it) : "", it.notes || ""].filter(Boolean).join(" · ");
+}
 function rackElevation(r) {
   const byTop = {}, covered = {};
-  (r.units || []).forEach((d) => {
+  [...(r.units || []), ...(r.items || []).map((i) => ({ ...i, item: true }))].forEach((d) => {
     const h = Math.max(1, d.rack_height || 1), top = d.rack_u + h - 1;
     byTop[top] = d; for (let u = d.rack_u; u <= top; u++) covered[u] = d;
   });
@@ -1295,7 +1315,14 @@ function rackElevation(r) {
   for (let u = r.size_u; u >= 1; u--) {
     const tr = el("tr");
     tr.appendChild(el("td", "rack-u", String(u)));
-    if (byTop[u]) {
+    if (byTop[u] && byTop[u].item) {   // a patch panel, blank ... - click to change it, x to take it out
+      const it = byTop[u]; const td = el("td", "rack-item rack-item-" + it.kind + (it.vented ? " vented" : "")); td.rowSpan = Math.max(1, it.rack_height || 1);
+      if (!readonly) { td.dataset.edititem = it.id; td.title = "Click to change"; }
+      td.appendChild(el("span", "rack-dev-name", it.name || itemLabel(it)));
+      td.appendChild(el("span", "rack-dev-info", itemInfo(it)));
+      if (!readonly) { const x = el("button", "rack-remove", "×"); x.dataset.delitem = it.id; x.title = "Take out of the rack"; td.appendChild(x); }
+      tr.appendChild(td);
+    } else if (byTop[u]) {
       const d = byTop[u]; const td = el("td", "rack-dev"); td.rowSpan = Math.max(1, d.rack_height || 1);
       td.appendChild(el("span", "rack-dev-name", d.name));
       td.appendChild(el("span", "rack-dev-info", (d.rack_height || 1) + "U" + (d.type ? " · " + d.type : "") + (d.management_ip ? " · " + d.management_ip : "")));
@@ -1325,7 +1352,7 @@ async function showRack(id) {
   head.appendChild(acts); m.appendChild(head);
   const meta = el("div", "meta-row");
   const chip = (label, val) => { const c = el("span", "chip"); c.appendChild(el("b", null, label + " ")); c.appendChild(document.createTextNode(val)); return c; };
-  const usedU = (r.units || []).reduce((s, d) => s + (d.rack_height || 1), 0);
+  const usedU = [...(r.units || []), ...(r.items || [])].reduce((s, d) => s + (d.rack_height || 1), 0);
   meta.appendChild(chip("Size", r.size_u + "U")); meta.appendChild(chip("Filled", usedU + " / " + r.size_u + "U"));
   if (r.location) meta.appendChild(chip("Location", r.location));
   if (r.org) meta.appendChild(chip("Client", r.org));
@@ -1336,8 +1363,9 @@ async function showRack(id) {
   if (!readonly) { try { avail = (await api("/api/ipam/racks/" + id + "/placeable")).devices; } catch (e) { avail = []; } }
   const layout = el("div", "rack-layout");
   const elev = rackElevation(r); layout.appendChild(elev);
-  if (!readonly) layout.appendChild(devicePalette(avail));
+  if (!readonly) { const side = el("div", "rack-side"); side.appendChild(devicePalette(avail)); side.appendChild(itemPalette(id)); layout.appendChild(side); }
   m.appendChild(layout);
+  rackCache = r;
 
   if (!readonly) {   // drag a device chip from the palette onto a free unit to place it there
     const place = async (deviceId, h, u) => {
@@ -1345,6 +1373,8 @@ async function showRack(id) {
       catch (e) { toast(e.message); }
     };
     layout.addEventListener("dragstart", (e) => {
+      const pre = e.target.closest("[data-preset]");
+      if (pre) { e.dataTransfer.setData("text/plain", JSON.stringify({ preset: +pre.dataset.preset })); e.dataTransfer.effectAllowed = "copy"; return; }
       const grip = e.target.closest(".pal-grip"); if (!grip) return;
       const chip = grip.closest(".pal-dev");
       e.dataTransfer.setData("text/plain", JSON.stringify({ id: +chip.dataset.dev, h: +(chip.querySelector(".pal-h")?.value || 1) }));
@@ -1357,6 +1387,11 @@ async function showRack(id) {
       const s = e.target.closest(".rack-slot[data-dropu]"); if (!s) return;
       e.preventDefault(); s.classList.remove("drop-hi");
       let d; try { d = JSON.parse(e.dataTransfer.getData("text/plain")); } catch (x) { return; }
+      if (d && d.preset != null) {   // a ready-made item from the palette
+        const p = ITEM_PRESETS[d.preset];
+        if (p) post("/api/ipam/racks/items", { ...p, rack_id: id, rack_u: +s.dataset.dropu }).then(() => showRack(id)).catch((x) => toast(x.message));
+        return;
+      }
       if (d && d.id) place(d.id, d.h || 1, +s.dataset.dropu);
     });
   }
@@ -1380,6 +1415,50 @@ function devicePalette(devices) {
     box.appendChild(chip);
   });
   return box;
+}
+// Panels & accessories: ready-made items to drag onto the rack, or "Custom item" for anything else
+function itemPalette(rackId) {
+  const box = el("div", "rack-palette");
+  const hd = el("div", "rack-palette-head", "Panels & accessories");
+  const add = el("button", "btn tiny", "+ Custom item"); add.dataset.newitem = rackId; hd.appendChild(add); box.appendChild(hd);
+  box.appendChild(el("p", "muted small", "Drag one onto a free unit - patch panels, blanking panels for airflow, KVM, monitors. Click it in the rack to change it."));
+  const grid = el("div", "pal-items");
+  ITEM_PRESETS.forEach((p, i) => {
+    const c = el("div", "pal-item rack-item-" + p.kind + (p.vented ? " vented" : "")); c.draggable = true; c.dataset.preset = i;
+    c.title = "Drag onto a free unit";
+    c.appendChild(el("span", "pal-item-sw")); c.appendChild(el("span", "pal-item-name", itemLabel(p)));
+    c.appendChild(el("span", "pal-item-u", p.rack_height + "U")); grid.appendChild(c);
+  });
+  box.appendChild(grid); return box;
+}
+let rackCache = null;   // the rack whose elevation is showing (its items, for the edit dialog)
+function itemDialog(rackId, it) {
+  const box = el("div");
+  const kind = sel("f_ikind", Object.entries(ITEM_KINDS).map(([value, label]) => ({ value, label })), it?.kind || "patch");
+  const row1 = el("div", "field-row"); row1.appendChild(field("Type", kind));
+  const ports = inp("f_iports", it?.ports ?? 24, "e.g. 24"); const portsF = field("Ports", ports); row1.appendChild(portsF);
+  box.appendChild(row1);
+  const row2 = el("div", "field-row");
+  const media = sel("f_imedia", [{ value: "copper", label: "Copper (RJ45)" }, { value: "fiber", label: "Fiber" }], it?.media || "copper");
+  const mediaF = field("Media", media); row2.appendChild(mediaF);
+  const vent = sel("f_ivent", [{ value: "0", label: "Solid" }, { value: "1", label: "Vented (perforated)" }], it?.vented ? "1" : "0");
+  const ventF = field("Panel", vent); row2.appendChild(ventF);
+  box.appendChild(row2);
+  const row3 = el("div", "field-row");
+  row3.appendChild(field("Height", sel("f_ih", [1, 2, 3, 4, 5, 6].map((n) => ({ value: n, label: n + "U" })), it?.rack_height || 1)));
+  row3.appendChild(field("Bottom unit (U)", inp("f_iu", it?.rack_u ?? "", "lowest U it sits in")));
+  box.appendChild(row3);
+  box.appendChild(field("Name", inp("f_iname", it?.name || "", "optional - e.g. PP-A (floor 2 drops)")));
+  box.appendChild(field("Notes", inp("f_inotes", it?.notes || "")));
+  const sync = () => {   // (the elements themselves, not $(): this first runs before the dialog is on the page)
+    portsF.hidden = !["patch", "kvm"].includes(kind.value); mediaF.hidden = kind.value !== "patch"; ventF.hidden = kind.value !== "blank";
+  };
+  kind.addEventListener("change", sync); sync();
+  openDlg(it?.id ? "Change " + itemLabel(it).toLowerCase() : "Add to the rack", box, async () => {
+    await post("/api/ipam/racks/items", { id: it?.id, rack_id: rackId, kind: kind.value, ports: ports.value, media: media.value, vented: vent.value === "1",
+      rack_height: +$("f_ih").value, rack_u: +$("f_iu").value || 0, name: $("f_iname").value, notes: $("f_inotes").value });
+    await showRack(rackId);
+  });
 }
 async function rackDialog(k, fixedRoomId) {
   let rooms = [];
@@ -1519,7 +1598,7 @@ async function init() {
       "newsubnet", "editsubnet", "splitsubnet", "newaddr", "syncorg", "delsubnet", "editaddr", "deladdr",
       "newdevice", "editdevice", "deldevice", "newlocation", "editlocation", "dellocation",
       "newbuilding", "editbuilding", "delbuilding", "newroom", "editroom", "delroom", "newroomrack",
-      "newrack", "editrack", "delrack", "placedev", "unplace"].some((k) => t.dataset[k] != null))) return;
+      "newrack", "editrack", "delrack", "placedev", "unplace", "newitem", "delitem", "edititem"].some((k) => t.dataset[k] != null))) return;
     // Racks
     if (t.dataset.openrack != null) { rackReturn = null; return showRack(+t.dataset.openrack); }
     if (t.dataset.roomrack != null) { rackReturn = { ...locNav }; return showRack(+t.dataset.roomrack); }
@@ -1529,6 +1608,10 @@ async function init() {
     if (t.dataset.editrack != null) { const k = await api("/api/ipam/racks/" + t.dataset.editrack); return rackDialog(k); }
     if (t.dataset.delrack != null) { if (confirm("Delete this rack? Devices in it are kept but unplaced.")) { await post("/api/ipam/racks/" + t.dataset.delrack + "/delete"); if (locNav.room) await showRoom(locNav.room); else await showRacks(); } return; }
     if (t.dataset.placedev != null) return placeDialog(+t.dataset.placedev);
+    if (t.dataset.newitem != null) return itemDialog(+t.dataset.newitem, null);
+    if (t.dataset.delitem != null) { await post("/api/ipam/racks/items/" + t.dataset.delitem + "/delete"); if (rackOpen) await showRack(rackOpen); return; }
+    const ei = t.closest("[data-edititem]");
+    if (ei && !readonly) return itemDialog(rackOpen, (rackCache?.items || []).find((x) => x.id === +ei.dataset.edititem));
     if (t.dataset.rack3d != null) {   // elevation -> the rack in 3D (switches Locations to 3D, which is remembered)
       const k = await api("/api/ipam/racks/" + t.dataset.rack3d);
       locView = "3d"; try { localStorage.setItem("tm.ipam.locview", "3d"); } catch { /* private */ }

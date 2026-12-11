@@ -15,6 +15,10 @@ window.Loc3D = (function () {
     camera: ["#a16207", 30], printer: ["#64748b", 45], phone: ["#0891b2", 15], other: ["#8a96a8", 25],
   };
   const tcol = (u) => (TYPES[u.icon] || TYPES.other)[0];
+  // a short name for the front of an unnamed item in 3D (the full one is in the tooltip and side panel)
+  const shortItem = (it) => ({ patch: (it.ports ? it.ports + "-port " : "") + (it.media === "fiber" ? "fiber PP" : "PP"), kvm: (it.ports ? it.ports + "-port " : "") + "KVM",
+    console: "KVM console", cable: "Cable mgr", shelf: "Shelf" })[it.kind] || it.label;
+  const ITEM_DEPTH = { patch: 12, blank: 1, kvm: 28, console: 62, cable: 8, shelf: 50 };   // cm, front to back
   const tdep = (u) => (TYPES[u.icon] || TYPES.other)[1];
   const ORG_COLORS = ["#2f7cf6", "#0e9f9a", "#8b5cf6", "#e8611a", "#2e9d5b", "#c2185b", "#0891b2", "#a16207"];
   const LEVELS = ["All locations", "Location", "Building", "Room", "Rack"];
@@ -22,7 +26,7 @@ window.Loc3D = (function () {
   const FORM_NAME = { four_post: "4-post", two_post: "2-post relay rack", wall: "Wall-mount" };
   const FACE_NAME = { 0: "front wall", 90: "left wall", 180: "back wall", 270: "right wall" };
 
-  let data = [], path = [], selDev = null, orgColor = {};
+  let data = [], path = [], selDev = null, selItem = null, orgColor = {};   // selItem: a patch panel / blank ... picked in the rack view
   let root, stage, cam, world, side, crumbsBar, legend, tip;
   const view = { rx: 60, rz: -30, zoom: 1, panZ: 0 };
   let fitZoom = 1, labels = [], busy = false, bound = false;
@@ -168,10 +172,26 @@ window.Loc3D = (function () {
       if (u.status) fr.appendChild(el("span", "pled"));
       if (opts.detail && selDev && selDev.id === u.id) b.classList.add("sel");
     }
+    // patch panels, blanking panels, KVM, monitors, cable managers, shelves - each drawn as what it is
+    for (const it of k.items || []) {
+      for (let i = it.rack_u; i < it.rack_u + it.rack_height; i++) covered.add(i);
+      const dep = Math.min(maxDep, ITEM_DEPTH[it.kind] || 10), hk = opts.detail ? key("item", it) : opts.goKey, z = z0 + (it.rack_u - 1) * U_CM;
+      const tp = [it.name || it.label, [it.name ? it.label : "", uSpan(it)].filter(Boolean).join(" · ")];
+      if (it.kind === "shelf") {   // a tray: thin floor at the bottom of its units, a lip at the front
+        B(dx0, yF - dep, z + 0.2, RAIL_W, dep, 0.6, "item shelf", { go: hk, hid: hk, tip: tp });
+        B(dx0, yF - 1, z + 0.2, RAIL_W, 1, Math.min(3, it.rack_height * U_CM - 0.4), "item shelf", { go: hk, hid: hk, tip: tp });
+        continue;
+      }
+      const b = B(dx0 - (it.kind === "cable" ? 2 : 0), yF - dep, z + 0.15, RAIL_W + (it.kind === "cable" ? 4 : 0), dep + (it.kind === "cable" ? 6 : 0),
+        it.rack_height * U_CM - 0.3, "item " + it.kind + (it.vented ? " vented" : "") + (it.kind === "patch" && it.ports > 24 && it.rack_height === 1 ? " dense" : ""),
+        { go: hk, hid: hk, tip: tp });
+      if (opts.detail && U_CM * sc * it.rack_height >= 11 && it.kind !== "blank") b.faces.front.appendChild(el("span", "nm", it.name || shortItem(it)));
+      if (opts.detail && selItem && selItem.id === it.id) b.classList.add("sel");
+    }
     if (opts.detail) {
-      if (k.form !== "two_post" && k.enclosed) for (let u = 1; u <= k.size_u; u++) if (!covered.has(u)) {   // blanking plates
-        const b = B(dx0, yF - 1, z0 + (u - 1) * U_CM, RAIL_W, 1, U_CM, "dev blank", { sides: "f", go: null, hid: null,
-          tip: ["U" + u + " free", readonly ? "" : "Open the elevation to place a device here"] });
+      for (let u = 1; u <= k.size_u; u++) if (!covered.has(u)) {   // free units: an open slot, so real blanking panels stand out
+        const b = B(dx0, yF - 1, z0 + (u - 1) * U_CM, RAIL_W, 1, U_CM, "dev empty", { sides: "f", go: null, hid: null,
+          tip: ["U" + u + " free", readonly ? "" : "Open the elevation to place a device, patch panel or blank here"] });
         if (U_CM * sc >= 11) b.faces.front.appendChild(el("span", "nm", "U" + u));
       }
       const strip = B(dx0 - 4, yF + 0.5, z0, 4, 0.5, units, "rail-nums", { sides: "f", go: null, hid: null });   // U numbers on the left rail
@@ -388,7 +408,8 @@ window.Loc3D = (function () {
       for (const b of l.buildings) { if (kind === "bldg" && b.id === id) return [l, b];
         for (const r of b.rooms) { if (kind === "room" && r.id === id) return [l, b, r];
           for (const k of r.racks) { if (kind === "rack" && k.id === id) return [l, b, r, k];
-            for (const u of k.units) if (kind === "dev" && u.id === id) return [l, b, r, k, u]; } } } }
+            for (const u of k.units) if (kind === "dev" && u.id === id) return [l, b, r, k, u];
+            for (const it of k.items || []) if (kind === "item" && it.id === id) return [l, b, r, k, it]; } } } }
     return null;
   }
   function go(newPath, instant) {
@@ -396,7 +417,7 @@ window.Loc3D = (function () {
     if (arrange && !confirmLeaveArrange()) return;
     arrange = null;
     const deeper = newPath.length >= path.length;
-    path = newPath; if (path.length < 4) selDev = null; syncNav();
+    path = newPath; if (path.length < 4) { selDev = null; selItem = null; } syncNav();
     if (instant) return render();
     busy = true; world.classList.add(deeper ? "out" : "in");
     setTimeout(() => {
@@ -407,8 +428,8 @@ window.Loc3D = (function () {
   function confirmLeaveArrange() { return confirm("Leave Arrange racks without saving the new layout?"); }
   function activate(k) {
     const [kind, id] = k.split(":"), p = find(kind, +id); if (!p) return;
-    if (kind === "dev") {
-      selDev = p[4];
+    if (kind === "dev" || kind === "item") {
+      if (kind === "dev") { selDev = p[4]; selItem = null; } else { selItem = p[4]; selDev = null; }
       if (current() !== p[3]) return go(p.slice(0, 4));
       const v = { ...view }; render(); Object.assign(view, v); applyCam(); return;
     }
@@ -470,7 +491,7 @@ window.Loc3D = (function () {
     const sw = el("span", "sw"); sw.style.background = color; it.appendChild(sw);
     const tx = el("span", "tx"); tx.appendChild(el("b", null, title)); tx.appendChild(el("span", null, sub)); it.appendChild(tx);
     it.appendChild(right || el("span", "chev", "›"));
-    if (selDev && k === key("dev", selDev)) it.classList.add("sel");
+    if ((selDev && k === key("dev", selDev)) || (selItem && k === key("item", selItem))) it.classList.add("sel");
     return it;
   }
   const pill = (s) => el("span", "l3-pill " + s, s === "up" ? "Online" : "Offline");
@@ -537,10 +558,16 @@ window.Loc3D = (function () {
       if (!readonly) acts.appendChild(actBtn("Edit rack", "editrack", c.id));
       stats.appendChild(stat(c.size_u + "U", "Size")); stats.appendChild(stat(pct(c) + "%", "Filled")); stats.appendChild(stat((c.size_u - c.used_u) + "U", "Free"));
       if (selDev) side.appendChild(deviceCard(selDev));
+      if (selItem) side.appendChild(itemCard(selItem));
       side.appendChild(sect("Devices, top to bottom"));
       if (!c.units.length) list.appendChild(el("p", "muted small l3-none", "Nothing placed in this rack yet."));
       c.units.forEach((u) => list.appendChild(row(key("dev", u), tcol(u), u.name,
         [uSpan(u), u.type, u.management_ip].filter(Boolean).join(" · "), u.status ? pill(u.status) : el("span"))));
+      if ((c.items || []).length) {   // patch panels, blanks, KVM ...
+        list.appendChild(el("div", "l3-sect l3-sect-in", "Panels & accessories"));
+        c.items.forEach((it) => list.appendChild(row(key("item", it), "#59616d", it.name || it.label,
+          [uSpan(it), it.name ? it.label : ""].filter(Boolean).join(" · "), el("span"))));
+      }
     }
     if (acts.childNodes.length) hd.appendChild(acts);
     side.appendChild(list);
@@ -583,6 +610,17 @@ window.Loc3D = (function () {
       list.appendChild(it);
     });
     side.appendChild(list);
+  }
+  function itemCard(it) {   // a patch panel, blank ... picked in the rack view
+    const card = el("div", "l3-detail"), h = el("h3"), sw = el("span", "sw");
+    sw.style.background = "#59616d"; h.appendChild(sw); h.appendChild(document.createTextNode(it.name || it.label)); card.appendChild(h);
+    const kv = el("dl", "l3-kv");
+    const add = (k, v) => { if (!v) return; kv.appendChild(el("dt", null, k)); kv.appendChild(el("dd", null, v)); };
+    add("Type", it.label); add("Position", uSpan(it) + " (" + it.rack_height + "U)");
+    if (it.kind === "patch") add("Media", it.media === "fiber" ? "Fiber" : "Copper (RJ45)");
+    card.appendChild(kv);
+    if (!readonly) card.appendChild(el("p", "muted small", "Change or move it from the elevation (Open elevation)."));
+    return card;
   }
   function deviceCard(u) {
     const card = el("div", "l3-detail"), h = el("h3"), sw = el("span", "sw");
@@ -695,7 +733,7 @@ window.Loc3D = (function () {
           return;
         }
         if (e.key !== "Escape") return;
-        if (selDev) { selDev = null; rerenderKeepView(); }
+        if (selDev || selItem) { selDev = null; selItem = null; rerenderKeepView(); }
         else if (path.length) go(path.slice(0, -1));
       });
       window.addEventListener("resize", () => { if (root && root.isConnected) rerenderKeepView(); });
@@ -717,12 +755,12 @@ window.Loc3D = (function () {
     for (let i = 0; i < (ids || []).length; i++) { const f = ids[i] && find(kinds[i], ids[i]); if (!f) break; p = f; }
     // Back from a rack's elevation, or after editing the rack: return to that rack (and device) rather than its room
     const rackId = openRackId || (path.length >= 4 && p.length === 3 ? path[3].id : null), devId = openRackId ? null : selDev?.id;
-    build(m); path = []; selDev = null; arrange = null;
+    build(m); path = []; selDev = null; selItem = null; arrange = null;
     const rk = rackId ? find("rack", rackId) : null;
     if (rk && rk[2] === p[2]) { selDev = devId ? rk[3].units.find((u) => u.id === devId) || null : null; go(rk, true); }
     else go(p, true);
   }
   // Leaving the 3D view (another tab, or the List view): forget the rack we were on so the next visit starts fresh.
-  function leave() { document.getElementById("main").classList.remove("main-3d"); if (tip) tip.hidden = true; path = []; selDev = null; arrange = null; }
+  function leave() { document.getElementById("main").classList.remove("main-3d"); if (tip) tip.hidden = true; path = []; selDev = null; selItem = null; arrange = null; }
   return { show, leave };
 })();

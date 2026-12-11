@@ -1327,6 +1327,14 @@ class Handler(BaseHTTPRequestHandler):
                 ipam.rack_delete(int(m.group(1))); return self.json({"ok": True})
             if path == "/api/ipam/racks/place":
                 return self.json(ipam.rack_place(b))
+            if path == "/api/ipam/racks/items":   # add / change / move a patch panel, blank, KVM ... in a rack
+                iid, label = ipam.rack_item_save(b, who)
+                db.audit(who, "ipam rack item saved", label, self.client_ip(), detail=f"rack item {iid}")
+                return self.json({"ok": True, "id": iid})
+            if m := re.fullmatch(r"/api/ipam/racks/items/(\d+)/delete", path):
+                rid, label = ipam.rack_item_delete(int(m.group(1)))
+                db.audit(who, "ipam rack item removed", label, self.client_ip(), detail=f"rack {rid}")
+                return self.json({"ok": True})
             if path == "/api/ipam/racks/unplace":
                 ipam.rack_unplace(int(b.get("device_id") or 0)); return self.json({"ok": True})
             if path == "/api/ipam/import":
