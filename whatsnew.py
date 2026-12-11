@@ -12,8 +12,8 @@ from pathlib import Path
 
 from version import __version__
 
-RELEASE = "4.12.0"   # the release these slides describe
-SINCE = "4.10.0"     # the full release before it
+RELEASE = "4.25.0"   # the release these slides describe
+SINCE = "4.24.0"     # the full release before it
 
 # id, title, text, screenshot (static/whatsnew/<img>.jpg) or None, where "Show me" goes (a page) or None, who: tech / all
 SLIDES_2_0 = [
@@ -319,12 +319,37 @@ SLIDES_4_12 = [
              "client user whose role includes Troubleshoot (their own routers only). It confirms first, is audited, and a "
              "reboot started this way is recorded as requested, so it no longer trips the 'restarted unexpectedly' alert."},
 ]
-SLIDES = SLIDES_4_12   # the current release line's slides (what's new since the last full release, 4.10.0)
+SLIDES_4_25 = [
+    {"id": "ipam-3d", "title": "IPAM: your sites, rooms and racks in 3D", "img": "ipam-3d-room", "view": None, "who": "tech",
+     "text": "In IPAM > Locations, switch from List to 3D (top right). Walk from a site into its buildings, a to-scale floor "
+             "plan of the rooms, a room with its racks where they really stand, and a single rack with every device in its "
+             "units. Click to open, drag to orbit, scroll to zoom, Esc to go back up. Devices linked to a managed router "
+             "show a green or blinking red light, and offline counts roll up to rooms and sites."},
+    {"id": "ipam-arrange", "title": "Room sizes and Arrange racks", "img": "ipam-3d-arrange", "view": None, "who": "tech",
+     "text": "Edit room takes its width, length and ceiling height; Edit rack takes its type (4-post, 2-post relay rack or "
+             "wall-mount), enclosed or open, height off the floor and which wall it faces. Then click Arrange racks in a "
+             "room's 3D view and drag racks into place - arrow keys nudge, R turns, overlaps show red. Lengths are typed "
+             "and shown in feet or metres (the ft | m switch, remembered for you)."},
+    {"id": "ipam-rack-items", "title": "Patch panels, blanks, KVM and monitors", "img": "ipam-rack-items", "view": None, "who": "tech",
+     "text": "A rack's elevation page has a Panels & accessories box beside Devices: drag 16, 24 or 48-port patch panels, "
+             "fiber panels, solid or vented blanking panels for airflow, KVM switches, rack monitors, cable managers and "
+             "shelves onto free units, or add a custom item. Click one in the rack to change or move it. They take up "
+             "units but aren't devices, so they stay off the Devices tab."},
+    {"id": "ipam-rack-3d", "title": "Every rack, drawn as it is", "img": "ipam-rack-items-3d", "view": None, "who": "tech",
+     "text": "The 3D view button on a rack's elevation page shows it standing in its room - patch panels with their ports, "
+             "vented blanks, cable managers and KVM consoles, with free units as open slots. Click anything for its "
+             "details; Open elevation takes you back."},
+    {"id": "ipam-bldg-rooms", "title": "Buildings and Rooms tabs, with counts", "img": "ipam-rooms-tab", "view": None, "who": "tech",
+     "text": "IPAM's tabs now run Locations > Buildings > Rooms > Racks > Devices, each with a count for the customer picked "
+             "at the top. Buildings and Rooms list everything across your locations; open one to jump to it, or add a "
+             "building or room straight from the tab."},
+]
+SLIDES = SLIDES_4_25   # the current release line's slides (what's new since the last full release, 4.24.0)
 IDS = {s["id"] for s in SLIDES}
 
 # Every release's tour stays here, so Admin > Settings > Version & updates can show past ones. When a new release line
 # starts, add its tour as a new entry (keep its screenshots under their own names) and point RELEASE / SINCE / SLIDES at it.
-TOURS = {"4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
+TOURS = {"4.25.0": {"since": "4.24.0", "slides": SLIDES_4_25}, "4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
          "2.0.0": {"since": "1.46.1", "slides": SLIDES_2_0}, "1.46.0": {"since": "1.45.1", "slides": SLIDES_1_46}}
 CHANGELOG = Path(__file__).resolve().parent / "CHANGELOG.md"
 STABLE = re.compile(r"^## (\d+)\.(\d+)\.(\d+)(?: - (\S+))?\s*$")
