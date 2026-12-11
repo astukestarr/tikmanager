@@ -6,7 +6,8 @@ safely on a schedule, push scripts and run commands, build WireGuard and IPsec t
 on-demand diagnostics, keep them secure and compliant, and give people remote access. On top of that it gives you:
 
 - **IPAM** - a full IP Address Management workspace that **discovers** subnets, live IP usage and VLANs from your
-  managed MikroTiks and UniFi/UISP, with a visual IP map, a capacity dashboard, VLANs, VRFs, devices and more.
+  managed MikroTiks and UniFi/UISP, with a visual IP map, a capacity dashboard, VLANs, VRFs, devices and more - plus
+  your sites, buildings, rooms and racks **in 3D**, drawn to scale, with patch panels, blanks and every device in its units.
 - **Network collectors** - a lightweight agent you push from PowerShell or an RMM to a box at a client that has **no**
   MikroTik or UniFi, so its network (and, over SNMP, its devices and VLANs) still shows up in IPAM.
 - **A global Customer selector** - pick one client and the whole app follows, so you can focus on one at a time.
@@ -478,8 +479,16 @@ devices, locations and racks - and a **visual map of every IP** (used, reserved,
 - **Promote a found IP to a device** in one click - the device-create form opens pre-filled with what's known (name, IP,
   client) and links the address to it.
 - **Overlaps** between a client's own subnets are flagged; the **MikroTik default** (192.168.88.0/24) is marked.
-- VLANs / VRFs / devices / locations / racks tabs, DNS & PTR fields, and **CSV import/export** (phpIPAM-compatible;
-  import only ever adds). Turn on a per-client toggle (Admin > Clients) to let a client see **their own** IPAM, read-only.
+- VLANs / VRFs / locations / buildings / rooms / racks / devices tabs (each with a count), DNS & PTR fields, and **CSV
+  import/export** (phpIPAM-compatible; import only ever adds). Turn on a per-client toggle (Admin > Clients) to let a
+  client see **their own** IPAM, read-only.
+- **Locations in 3D.** Switch Locations from **List** to **3D** to walk from a site into its buildings (a to-scale floor
+  plan), a room with its racks where they really stand, and a single rack. Give rooms a size and racks a type (4-post,
+  2-post, wall-mount; enclosed or open), height off the floor and position, then **Arrange racks** by dragging them on the
+  floor. Devices linked to a managed router show online / offline lights. Lengths in feet or metres, per person.
+- **Rack elevations.** Drag devices into rack units, and from **Panels & accessories** add patch panels (16/24/48-port,
+  copper or fiber), solid or vented blanking panels, KVM switches, rack monitors, cable managers and shelves. **3D view**
+  shows the same rack standing in its room.
 
 ## Network collectors: clients with no MikroTik or UniFi
 

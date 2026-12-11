@@ -3,6 +3,31 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.25.0 - 2026-12-11
+
+Everything from 4.25.0-beta.1 to beta.6 - IPAM locations, buildings, rooms and racks in 3D:
+
+- **Locations in 3D.** The IPAM **Locations** tab has a **List / 3D** switch: sites, buildings, a to-scale floor plan of
+  each building, the racks standing in each room, and a single rack with every device in its units. Click to open, drag
+  to orbit, scroll to zoom, Esc or the breadcrumbs to go back. Devices linked to a managed router show a green (online)
+  or blinking red (offline) light, and offline counts roll up to rooms and sites. Client users with IPAM see it read-only.
+- **Room sizes and real rack placement.** Rooms take a width, length and ceiling height; racks take a type (4-post,
+  2-post relay rack, wall-mount), enclosed or open, height off the floor, and where they stand and face. **Arrange racks**
+  lets you drag them into place on the floor (snapping, arrow keys, R to turn; overlaps block Save).
+- **Feet or metres, per person** - type lengths as `16' 5"`, `5.2 m` or `120 cm`; the **ft | m** switch is remembered
+  for your account.
+- **Buildings and Rooms tabs**, with the IPAM tabs in hierarchy order (Locations › Buildings › Rooms › Racks › Devices)
+  and a count bubble on each.
+- **Patch panels, blanking panels, KVM and monitors in racks.** The rack elevation page has a **Panels & accessories**
+  box (beside Devices): drag 16/24/48-port patch panels, fiber panels, solid or vented blanks, KVM switches, rack
+  monitors, cable managers and shelves onto free units, or add a custom item. They take up units but aren't devices.
+  In 3D they're drawn as what they are, and free units show as open slots.
+- **3D view button** on the rack elevation page, and **Open elevation** in 3D to come back.
+- Fixed in the betas: Edit rack didn't open for wall-mount racks.
+
+Safe to upgrade with the button. New columns on rooms and racks and one new table (rack items) are added automatically;
+existing racks become enclosed 4-post floor racks, not placed yet. See the release notes on GitHub for screenshots.
+
 ## 4.25.0-beta.6 - 2026-12-11
 
 - **Panels & accessories next to Devices.** On a rack's elevation page the Panels & accessories box now sits to the right
