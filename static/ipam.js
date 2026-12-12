@@ -1161,19 +1161,24 @@ function buildingDialog(b) {
   lv.appendChild(field("Floors above ground", inp("f_floors", String(b?.floors || 1))));
   lv.appendChild(field("Basement levels", inp("f_basements", String(b?.basements || 0))));
   box.appendChild(lv);
+  const shaped = !!(b?.outline || b?.shaped);   // an odd-shaped building: its size comes from the outline drawn on the floor plan
   const size = el("div", "field-row");
-  size.appendChild(field("Width", inp("f_bw", lenValue(b?.width_cm), lenUnits() === "imperial" ? `e.g. 120'` : "e.g. 36 m")));
-  size.appendChild(field("Length", inp("f_bd", lenValue(b?.depth_cm), lenUnits() === "imperial" ? `e.g. 80'` : "e.g. 24 m")));
+  if (!shaped) {
+    size.appendChild(field("Width", inp("f_bw", lenValue(b?.width_cm), lenUnits() === "imperial" ? `e.g. 120'` : "e.g. 36 m")));
+    size.appendChild(field("Length", inp("f_bd", lenValue(b?.depth_cm), lenUnits() === "imperial" ? `e.g. 80'` : "e.g. 24 m")));
+  }
   size.appendChild(field("Floor to floor", inp("f_bs", lenValue(b?.storey_cm), lenUnits() === "imperial" ? `e.g. 12'` : "e.g. 3.6 m")));
   box.appendChild(size);
-  box.appendChild(el("p", "muted small", "Optional. Each floor gets its own plan in 3D, where you drag rooms into place (Arrange rooms). "
-    + "With a width and length the building's outline is drawn to scale and rooms stay inside it; floor to floor sets how far apart floors stack."));
+  box.appendChild(el("p", "muted small", shaped
+    ? "This building's shape is drawn on the floor plan (" + fmtLen(b.width_cm) + " × " + fmtLen(b.depth_cm) + " overall) - change it there, under Building outline."
+    : "Optional. A width and length draw the building to scale; for an L, T or other shape, draw its outline on the floor plan (3D view > a floor > Floor plan). "
+      + "Floor to floor sets how far apart floors stack in 3D."));
   box.appendChild(field("Notes", inp("f_notes", b?.notes || "")));
   if (!b?.id) box.appendChild(el("p", "muted small", "A new building starts with a Data Room and a Rack 1 (both renamable)."));
   openDlg(b?.id ? "Edit building" : "New building", box, async () => {
     await post("/api/ipam/buildings", { id: b?.id, location_id: pickLoc ? $("f_loc").value : locNav.loc?.id, name: $("f_name").value, notes: $("f_notes").value,
       floors: $("f_floors").value.trim() || 1, basements: $("f_basements").value.trim() || 0,
-      width_cm: lenField("f_bw", "Width"), depth_cm: lenField("f_bd", "Length"), storey_cm: lenField("f_bs", "Floor to floor") });
+      ...(shaped ? {} : { width_cm: lenField("f_bw", "Width"), depth_cm: lenField("f_bd", "Length") }), storey_cm: lenField("f_bs", "Floor to floor") });
     if (b?.id && locNav.bldg && locNav.bldg.id === b.id) { locNav.bldg.name = $("f_name").value; await renderLocNav(); } else await afterPlaceChange(() => showLocation(locNav.loc));
   });
 }

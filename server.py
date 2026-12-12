@@ -1312,10 +1312,11 @@ class Handler(BaseHTTPRequestHandler):
                 ipam.building_delete(int(m.group(1))); return self.json({"ok": True})
             if path == "/api/ipam/rooms":
                 return self.json({"id": ipam.room_save(b, who)})
-            if m := re.fullmatch(r"/api/ipam/buildings/(\d+)/layout", path):   # Arrange rooms (3D view): where each room sits on its floor
-                moved = ipam.building_layout(int(m.group(1)), b.get("rooms"), who)
-                db.audit(who, "ipam room layout saved", f"building {m.group(1)}", self.client_ip(), detail=", ".join(moved))
-                return self.json({"ok": True, "rooms": len(moved)})
+            if m := re.fullmatch(r"/api/ipam/buildings/(\d+)/plan", path):   # the floor plan editor: rooms drawn, moved, resized
+                created, changed = ipam.building_plan(int(m.group(1)), b.get("floor"), b.get("rooms"), who, b.get("outline"))
+                db.audit(who, "ipam floor plan saved", f"building {m.group(1)}", self.client_ip(),
+                         detail=", ".join(changed) + (f" ({len(created)} new)" if created else ""))
+                return self.json({"ok": True, "created": created})
             if m := re.fullmatch(r"/api/ipam/rooms/(\d+)/delete", path):
                 ipam.room_delete(int(m.group(1))); return self.json({"ok": True})
             if m := re.fullmatch(r"/api/ipam/rooms/(\d+)/layout", path):   # Arrange racks (3D view): where each rack stands

@@ -3,6 +3,21 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.27.0-beta.2 - 2026-12-11
+
+- **Draw your floor plans.** On a building floor in 3D, **Floor plan** opens a top-down plan on a grid, drawn to scale.
+  Drag out a rectangle to draw a new room (just type its name), drag rooms to move them, pull any edge or corner to
+  resize, R turns, or type exact sizes and distances in the side panel. The floor below shows as dashed outlines for
+  lining rooms up. Overlapping rooms, or rooms outside the building, turn red. This replaces 4.27.0-beta.1's Arrange
+  rooms.
+- **Odd-shaped buildings.** Under Building outline, click each corner of the building to draw its shape - an L, a T or
+  anything else - then drag corners, add one on any side, or delete one. 3D draws the building in that shape on every
+  floor, and rooms must stand inside it.
+- In-app Manual updated.
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button (adds an outline column to buildings
+automatically).
+
 ## 4.27.0-beta.1 - 2026-12-11
 
 - **Floors.** Edit building takes how many floors it has above ground and how many basement levels, and each room gets a

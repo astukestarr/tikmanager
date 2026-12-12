@@ -498,7 +498,8 @@ CREATE TABLE IF NOT EXISTS ipam_buildings (           -- a building at a locatio
   location_id INTEGER NOT NULL REFERENCES ipam_locations(id) ON DELETE CASCADE,
   notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL,
   floors INTEGER NOT NULL DEFAULT 1, basements INTEGER NOT NULL DEFAULT 0,   -- floors above ground (1, 2 ...) and below (-1, -2 ...)
-  width_cm REAL, depth_cm REAL, storey_cm REAL          -- footprint (left->right, back->front) and floor-to-floor height; NULL = not measured
+  width_cm REAL, depth_cm REAL, storey_cm REAL,         -- footprint (left->right, back->front) and floor-to-floor height; NULL = not measured
+  outline TEXT                                          -- an odd-shaped building's outline: JSON [[x, y], ...] in cm from the back-left; NULL = a rectangle
 );
 CREATE INDEX IF NOT EXISTS ipam_buildings_loc ON ipam_buildings(location_id);
 CREATE TABLE IF NOT EXISTS ipam_rooms (               -- a room in a building; every building gets one ("Data Room") by default
@@ -631,7 +632,7 @@ class DB:
         if "ipam_buildings" in tables:   # 4.27: floors, basements and the building's footprint
             bcols = {r[1] for r in c.execute("PRAGMA table_info(ipam_buildings)")}
             for col, ddl in (("floors", "INTEGER NOT NULL DEFAULT 1"), ("basements", "INTEGER NOT NULL DEFAULT 0"),
-                             ("width_cm", "REAL"), ("depth_cm", "REAL"), ("storey_cm", "REAL")):
+                             ("width_cm", "REAL"), ("depth_cm", "REAL"), ("storey_cm", "REAL"), ("outline", "TEXT")):
                 if col not in bcols:
                     c.execute(f"ALTER TABLE ipam_buildings ADD COLUMN {col} {ddl}")
         if "users" in tables and "entra_oid" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:
