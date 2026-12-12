@@ -3,6 +3,40 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.27.0 - 2026-12-12
+
+Everything from 4.27.0-beta.1 to beta.6 - whole sites, floors and floor plans, and equipment outside racks, in IPAM's 3D
+Locations:
+
+- **Floors.** A building takes a number of floors and basement levels, and each room says which one it's on. 3D shows the
+  floors stacked; click one to open it.
+- **Floor plans you draw.** **Floor plan** opens a floor on a to-scale grid: drag out new rooms, move, resize and turn them,
+  or type exact sizes. Give the building any outline, not just a rectangle. The **Doors** tool puts doors and entrances
+  where they really are, and a door in a wall two rooms share opens into both.
+- **Site plans and campuses.** A location's **Site plan** lays out all its buildings to scale, with lot lines, fences, lawns,
+  car parks, roads, paths, water and trees. The location's 3D view becomes the whole campus. Each building can have its
+  own street address.
+- **Building shapes from the map.** **Shapes from map** looks up the address and offers the outlines OpenStreetMap has there,
+  for a new building or one you've already made - its rooms, racks and equipment stay and are moved to fit. Nothing is sent
+  until you click, and then only the address and its position.
+- **Equipment that isn't in a rack.** Access points, cameras, fiber ONTs, cell repeaters, access control / alarm / fire
+  panels, mini splits, gates, signs and more, on a wall, the ceiling, the floor or a pole. Add it on the floor plan, the
+  site plan, or right in a room's 3D view with **+ Equipment**. Pick from about 550 Ubiquiti models or type any other, and
+  link a piece to its IPAM device to see its address and whether it's online.
+- **Things on a rack shelf.** Drag small switches, cable modems, media converters and other little boxes onto a shelf, side
+  by side.
+- **Links between switches are right.** Only directly connected neighbours are shown as cabled, and **Hide** removes one
+  that's still wrong. Each cable in a rack is drawn from device to device.
+- **Easier to move around in 3D.** Scrolling zooms in where you point; right-drag, the arrow keys or ▲ ▼ move the view;
+  double-click a device for its properties.
+- Servers, storage and UPSes look more like themselves in racks, and **Drawer** is a new accessory.
+- Fixed: on a brand-new install, Flows could fail until TikManager had been restarted once.
+- A What's new tour of all this after upgrading, for technicians (also under Admin > Settings > Version & updates), and
+  an updated in-app Manual.
+
+Safe to upgrade with the button. New tables and columns are added automatically; existing rooms start on Floor 1, not yet
+placed on a floor plan.
+
 ## 4.27.0-beta.6 - 2026-12-12
 
 - **Add equipment right in a room's 3D view.** Open a room, click **+ Equipment**, pick what it is and click where it

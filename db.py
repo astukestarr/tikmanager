@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS devices (
   vrrp TEXT, vrrp_at REAL,                   -- VRRP (gateway HA) interfaces + state (every ~10 min); for the router HA card + alert
   wifi TEXT, wifi_at REAL,                    -- per-router wireless summary (radios + client counts, every ~12 min); for the fleet WiFi page
   bgp_at REAL,                              -- when the BGP sessions were last read
-  flows_on INTEGER NOT NULL DEFAULT 0, flows_prev TEXT,   -- Flows pilot: on, and the Traffic Flow settings to put back
+  flows_on INTEGER NOT NULL DEFAULT 0, flows_prev TEXT, flows_sample INTEGER NOT NULL DEFAULT 1,   -- Flows pilot: on, and the Traffic Flow settings to put back
   bgp_state TEXT,                           -- BGP peers (JSON {name: {up, remote, as, since, uptime, prefixes}}); NULL = no BGP
   isp_ifaces TEXT, isp_state TEXT,         -- internet links: chosen interfaces (JSON, null = automatic) and their state
   isp_info TEXT,                            -- which ISP each internet link uses (isp.py): {link: {name, asn, cc, ip, how, at}}

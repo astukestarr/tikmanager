@@ -7,8 +7,8 @@ on-demand diagnostics, keep them secure and compliant, and give people remote ac
 
 - **IPAM** - a full IP Address Management workspace that **discovers** subnets, live IP usage and VLANs from your
   managed MikroTiks and UniFi/UISP, with a visual IP map, a capacity dashboard, VLANs, VRFs, devices and more - plus
-  your sites, buildings, rooms and racks **in 3D**, drawn to scale, with patch panels, blanks, gear front and back, and every device in its units -
-  and the cables between devices drawn from rack to rack.
+  your sites, buildings, floors, rooms and racks **in 3D**, drawn to scale: campus site plans, floor plans you draw, every
+  device in its rack units, the cables between them, and the cameras, access points and panels that aren't in a rack.
 - **Network collectors** - a lightweight agent you push from PowerShell or an RMM to a box at a client that has **no**
   MikroTik or UniFi, so its network (and, over SNMP, its devices and VLANs) still shows up in IPAM.
 - **A global Customer selector** - pick one client and the whole app follows, so you can focus on one at a time.
@@ -38,7 +38,7 @@ the roadmap; I just build the changes myself so the auth and router-management c
 - [Install on a server](#install-on-a-server-ubuntu-2604-lts) · [First run](#first-run) ·
   [Microsoft sign-in](#microsoft-sign-in-for-your-technicians) · [What is configured where](#what-is-configured-where)
 - [Updating TikManager](#updating-tikmanager) - what changed in each version: [CHANGELOG.md](CHANGELOG.md)
-- Using it: [Routers](#routers) · [Maps](#maps-where-routers-are-and-whats-behind-them) · [WireGuard port](#changing-the-wireguard-port) · [Winbox](#winbox-through-tikmanager) · [Firewall & NAT](#firewall--nat-rules) · [IPAM](#ipam-ip-address-management) · [Collectors](#network-collectors-clients-with-no-mikrotik-or-unifi) · [Discovered](#discovered-mikrotiks-not-in-tikmanager-yet) · [Security](#security-sign-in-attempts-everywhere) · [Alerts](#alerts-connectwise-tickets-and-teams) · [Clients and their users](#clients-and-their-users) ·
+- Using it: [Routers](#routers) · [Maps](#maps-where-routers-are-and-whats-behind-them) · [WireGuard port](#changing-the-wireguard-port) · [Winbox](#winbox-through-tikmanager) · [Firewall & NAT](#firewall--nat-rules) · [IPAM](#ipam-ip-address-management) ([sites, floors & equipment](#site-plans-floor-plans-and-equipment)) · [Collectors](#network-collectors-clients-with-no-mikrotik-or-unifi) · [Discovered](#discovered-mikrotiks-not-in-tikmanager-yet) · [Security](#security-sign-in-attempts-everywhere) · [Alerts](#alerts-connectwise-tickets-and-teams) · [Clients and their users](#clients-and-their-users) ·
   [Configuration backups](#configuration-backups) · [Router upgrades](#router-upgrades-routeros-and-firmware) ·
   [Site-to-site VPN](#site-to-site-vpn) · [Router Wizard](#router-wizard-wireguard-and-ipsec-tunnels) · [Remote access](#remote-access-wireguard-for-windows) · [Router health](#router-health-dashboard) · [Diagnostics](#diagnostics-traffic-watch-packet-sniffer-link-test) · [Compliance](#compliance) · [Tasks](#tasks-scripts-groups-schedules-automatic-firmware-updates) ·
   [Integrations](#integrations) · [Admin](#admin)
@@ -483,20 +483,41 @@ devices, locations and racks - and a **visual map of every IP** (used, reserved,
 - VLANs / VRFs / locations / buildings / rooms / racks / devices tabs (each with a count), DNS & PTR fields, and **CSV
   import/export** (phpIPAM-compatible; import only ever adds). Turn on a per-client toggle (Admin > Clients) to let a
   client see **their own** IPAM, read-only.
-- **Locations in 3D.** Switch Locations from **List** to **3D** to walk from a site into its buildings (a to-scale floor
-  plan), a room with its racks where they really stand, and a single rack. Give rooms a size and racks a type (4-post,
-  2-post, wall-mount; enclosed or open), height off the floor and position, then **Arrange racks** by dragging them on the
-  floor. Devices linked to a managed router show online / offline lights. Lengths in feet or metres, per person.
+- **Locations in 3D.** Switch Locations from **List** to **3D** to walk from a site into its buildings, a floor,
+  a room with its racks where they really stand, and a single rack. Give rooms a size and racks a type (4-post, 2-post,
+  wall-mount; enclosed or open), height off the floor and position, then **Arrange racks** by dragging them on the
+  floor. Devices linked to a managed router show online / offline lights. Lengths in feet or metres, per person. Scroll
+  zooms in where you point, right-drag or the arrow keys move the view, and double-clicking a device opens its properties.
 - **Rack elevations.** Drag devices into rack units, and from **Panels & accessories** add patch panels (16/24/48-port,
-  copper or fiber), solid or vented blanking panels, KVM switches, rack monitors, cable managers and shelves. **+ New
-  device** creates a device for the rack's client and location, ready to drag in. **3D view** shows the same rack standing
-  in its room.
+  copper or fiber), solid or vented blanking panels, KVM switches, rack monitors, cable managers, drawers and shelves. Small
+  switches, cable modems and other little boxes go side by side **on a shelf**. **+ New device**
+  creates a device for the rack's client and location, ready to drag in. **3D view** shows the same rack standing in its
+  room.
 - **Front and rear.** A 4-post rack has a **Front / Rear** switch: shallow gear (switches, patch panels, blanks) can share a
   unit back-to-back, while full-depth gear (servers, storage, UPS, monitor drawers, shelves) takes the unit on both sides.
   Turn the rack around in 3D to see the back.
 - **Links between devices.** In 3D, pick a device and **+ Link** it to another (ports, copper / fiber / DAC / wireless).
-  Cables run across trays from rack to rack in the room view. Links between managed MikroTiks that see each other as
-  neighbours appear on their own.
+  Cables run across trays from rack to rack in the room view. Links between managed MikroTiks that are directly connected
+  appear on their own; **Hide** removes one that's wrong.
+
+### Site plans, floor plans and equipment
+
+All in **IPAM > Locations > 3D**:
+
+![A campus in 3D](docs/releases/4.27.0/campus.jpg)
+
+- **Site plan** (on a location): drag its buildings to where they stand, turn them, and draw the lot, lawns, car parks, roads,
+  paths, fences, water and trees. **Shapes from map** looks up the address and offers the building outlines
+  [OpenStreetMap](https://www.openstreetmap.org/copyright) has there, for a new building or one you already made (it keeps
+  its rooms and racks). Nothing is sent until you click, and then only the address and its position.
+- **Floors:** Edit building takes the number of floors and basement levels; each room is on one. 3D shows them stacked.
+- **Floor plan** (on a floor): draw rooms to scale, move, resize and turn them, add doors and entrances, and give the
+  building any outline. Racks and equipment move with their room.
+- **Equipment outside racks:** access points, cameras, ONTs, access control / alarm / fire panels, mini splits, gates, signs
+  and more, on a wall, the ceiling, the floor or a pole. Add it on either plan, or in a room's 3D view with
+  **+ Equipment** (the room needs a width and length). Link a piece to its IPAM device to see its address and whether it's online.
+
+![Adding a camera in a room's 3D view](docs/releases/4.27.0/equipment.jpg)
 
 ## Network collectors: clients with no MikroTik or UniFi
 
@@ -912,7 +933,7 @@ change a router, a ticket or a setting.
 | `GET /api/v1/alerts` | alerts | Open alerts (kind, title, detail, device, client, opened time) |
 | `GET /api/v1/locations` | ipam | The physical hierarchy - each location with its address, client, and nested buildings → rooms. Filter: `?client=<id>` |
 | `GET /api/v1/racks` | ipam | Racks with their full path (client, location, building, room), size in U, device count and used U. Filters: `?client=<id>`, `?room=<id>` |
-| `GET /api/v1/racks/{id}` | ipam | One rack, same fields plus `units[]` - each mounted device with its name, type, U position, height and management IP |
+| `GET /api/v1/racks/{id}` | ipam | One rack, same fields plus `units[]` - each mounted device with its name, type, U position, height, management IP and `on_shelf` (it sits on a shelf at that position) |
 
 The `ipam` endpoints let another system (for example a network-monitoring tool) mirror TikManager's rack layout over its API
 key - the rack browser only shares racks with a signed-in browser session, so an API key needs this scope to read them.

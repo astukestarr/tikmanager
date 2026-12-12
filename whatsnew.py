@@ -12,8 +12,8 @@ from pathlib import Path
 
 from version import __version__
 
-RELEASE = "4.26.0"   # the release these slides describe
-SINCE = "4.25.0"     # the full release before it
+RELEASE = "4.27.0"   # the release these slides describe
+SINCE = "4.26.0"     # the full release before it
 
 # id, title, text, screenshot (static/whatsnew/<img>.jpg) or None, where "Show me" goes (a page) or None, who: tech / all
 SLIDES_2_0 = [
@@ -358,12 +358,39 @@ SLIDES_4_26 = [
              "greyed from the other one. Turn the rack around in 3D to see the back. + New device in the Devices box creates "
              "a device for this rack's client and location, ready to drag in."},
 ]
-SLIDES = SLIDES_4_26   # the current release line's slides (what's new since the last full release, 4.25.0)
+SLIDES_4_27 = [
+    {"id": "ipam-campus", "title": "Your whole site in 3D", "img": "ipam-campus", "view": None, "who": "tech",
+     "text": "A location with several buildings - a college, a school, a plant - now shows them where they stand, as tall as their "
+             "floors, with lawns, car parks, roads and trees. Find it in IPAM > Locations > 3D. Click a building to go inside. "
+             "Each building can have its own street address."},
+    {"id": "ipam-siteplan", "title": "Draw the site, or bring it in from the map", "img": "ipam-siteplan", "view": None, "who": "tech",
+     "text": "Open a location in 3D and click Site plan: drag buildings into place, turn them, and draw the lot and grounds. Shapes from map "
+             "looks up the address in OpenStreetMap and offers the real building outlines. Already made the building? Choose it under "
+             "Use it for - it takes the shape and keeps its rooms and racks."},
+    {"id": "ipam-floors", "title": "Buildings with floors", "img": "ipam-floors", "view": None, "who": "tech",
+     "text": "Edit building takes how many floors and basement levels there are, and each room says which one it's on. In 3D "
+             "the floors are stacked: click one, or pick it under Floors, to see just that floor."},
+    {"id": "ipam-floorplan", "title": "Draw your floor plans", "img": "ipam-floorplan", "view": None, "who": "tech",
+     "text": "Open a floor and click Floor plan: drag out a rectangle for a new room, move and resize rooms, and click walls to add "
+             "doors where they really are. Building outline draws any shape, not just a rectangle. Racks move with their room."},
+    {"id": "ipam-equipment", "title": "Cameras, access points and panels too", "img": "ipam-equipment", "view": None, "who": "tech",
+     "text": "Put equipment that isn't in a rack where it hangs: access points, cameras, fiber ONTs, alarm and fire panels, mini "
+             "splits, gates and more. Open a room in 3D, click + Equipment, pick one and click the wall, floor or ceiling. It "
+             "works on the floor plan and site plan too. Give the room a width and length first (Edit room)."},
+    {"id": "ipam-shelf", "title": "Things on a rack shelf", "img": "ipam-shelf", "view": None, "who": "tech",
+     "text": "Add a shelf to a rack, then drag small switches, cable modems and other little boxes onto it, side by side. 3D draws each one "
+             "on the shelf with its cables."},
+    {"id": "ipam-3d-moving", "title": "Easier to get around in 3D", "img": None, "view": None, "who": "tech",
+     "text": "Scrolling zooms in where you point. Right-drag, the arrow keys or the up and down buttons move the view. "
+             "Double-click a device to open its properties. Links between switches now show which ones are really cabled together; "
+             "Hide on a device's card removes one that's wrong."},
+]
+SLIDES = SLIDES_4_27   # the current release line's slides (what's new since the last full release, 4.26.0)
 IDS = {s["id"] for s in SLIDES}
 
 # Every release's tour stays here, so Admin > Settings > Version & updates can show past ones. When a new release line
 # starts, add its tour as a new entry (keep its screenshots under their own names) and point RELEASE / SINCE / SLIDES at it.
-TOURS = {"4.26.0": {"since": "4.25.0", "slides": SLIDES_4_26}, "4.25.0": {"since": "4.24.0", "slides": SLIDES_4_25}, "4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
+TOURS = {"4.27.0": {"since": "4.26.0", "slides": SLIDES_4_27}, "4.26.0": {"since": "4.25.0", "slides": SLIDES_4_26}, "4.25.0": {"since": "4.24.0", "slides": SLIDES_4_25}, "4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
          "2.0.0": {"since": "1.46.1", "slides": SLIDES_2_0}, "1.46.0": {"since": "1.45.1", "slides": SLIDES_1_46}}
 CHANGELOG = Path(__file__).resolve().parent / "CHANGELOG.md"
 STABLE = re.compile(r"^## (\d+)\.(\d+)\.(\d+)(?: - (\S+))?\s*$")
