@@ -1110,12 +1110,12 @@ class Handler(BaseHTTPRequestHandler):
             r = db.one(f"""SELECT {self._RACK_COLS} {self._RACK_FROM} WHERE r.id=?""", (int(m.group(1)),))
             if not r:
                 raise HttpError(404, "No such rack.")
-            units = db.q("""SELECT d.id, d.name, d.rack_u, d.rack_height, d.management_ip, t.name AS type
+            units = db.q("""SELECT d.id, d.name, d.rack_u, d.rack_height, d.shelf_id, d.management_ip, t.name AS type
                             FROM ipam_devices d LEFT JOIN ipam_device_types t ON t.id=d.type_id
                             WHERE d.rack_id=? AND d.rack_u IS NOT NULL ORDER BY d.rack_u DESC""", (r["id"],))
             out = self._api_rack(r)
             out["units"] = [{"id": u["id"], "name": u["name"], "type": u["type"], "u": u["rack_u"],
-                             "height": u["rack_height"], "management_ip": u["management_ip"] or None} for u in units]
+                             "height": u["rack_height"], "on_shelf": bool(u["shelf_id"]), "management_ip": u["management_ip"] or None} for u in units]
             return self.json(out, headers=self.CORS)
         raise HttpError(404, "No such API endpoint. See GET /api/v1 for the list.")
 
@@ -1184,7 +1184,9 @@ class Handler(BaseHTTPRequestHandler):
     _RACK_COLS = ("r.id, r.name, r.size_u, r.org_id, o.name AS org, r.location_id, l.name AS location, "
                   "b.id AS building_id, b.name AS building, r.room_id, rm.name AS room, "
                   "(SELECT COUNT(*) FROM ipam_devices d WHERE d.rack_id=r.id AND d.rack_u IS NOT NULL) AS devices, "
-                  "(SELECT COALESCE(SUM(d.rack_height),0) FROM ipam_devices d WHERE d.rack_id=r.id AND d.rack_u IS NOT NULL) AS used_u")
+                  "(SELECT COALESCE(SUM(d.rack_height),0) FROM ipam_devices d WHERE d.rack_id=r.id AND d.rack_u IS NOT NULL AND d.shelf_id IS NULL) "
+                  "+ (SELECT COALESCE(SUM(s.rack_height),0) FROM ipam_rack_items s WHERE s.rack_id=r.id AND s.kind='shelf' "
+                  "AND EXISTS (SELECT 1 FROM ipam_devices d WHERE d.shelf_id=s.id)) AS used_u")   # devices on a shelf: the shelf's units, once
     _RACK_FROM = ("FROM ipam_racks r LEFT JOIN orgs o ON o.id=r.org_id LEFT JOIN ipam_locations l ON l.id=r.location_id "
                   "LEFT JOIN ipam_rooms rm ON rm.id=r.room_id LEFT JOIN ipam_buildings b ON b.id=rm.building_id")
 
@@ -1308,10 +1310,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ipam/map-shapes":   # only when someone clicks Get shapes: the spot and a radius go to OpenStreetMap
                 return self.json(osmshapes.fetch(b.get("origin"), b.get("around"), b.get("radius")))
             if m := re.fullmatch(r"/api/ipam/locations/(\d+)/site", path):   # the site plan editor: buildings placed, grounds drawn
-                changed = ipam.site_plan(int(m.group(1)), b.get("buildings"), b.get("features"), who,
-                                         b.get("fixtures"), b.get("fixtures_removed"), b.get("origin"))
+                changed, out = ipam.site_plan(int(m.group(1)), b.get("buildings"), b.get("features"), who,
+                                              b.get("fixtures"), b.get("fixtures_removed"), b.get("origin"))
                 db.audit(who, "ipam site plan saved", f"location {m.group(1)}", self.client_ip(), detail=", ".join(changed))
-                return self.json({"ok": True})
+                return self.json({"ok": True, "outside": out})
             if m := re.fullmatch(r"/api/ipam/locations/(\d+)/delete", path):
                 ipam.location_delete(int(m.group(1))); return self.json({"ok": True})
             if path == "/api/ipam/buildings":

@@ -261,7 +261,21 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .rack-item-cable { background-image: repeating-linear-gradient(90deg, transparent 0 9px, color-mix(in srgb, var(--text) 25%, transparent) 9px 12px);
   background-size: 50% 70%; background-position: right 8px center; background-repeat: no-repeat; }
 .rack-item-drawer { background: linear-gradient(var(--muted), var(--muted)) center 80% / 34% 3px no-repeat; }
-.rack-item-shelf { background: linear-gradient(180deg, transparent 70%, color-mix(in srgb, var(--text) 25%, transparent) 70%); }
+.rack-item-shelf { background: var(--panel); }
+/* what stands on a shelf: side by side, each as wide as it really is */
+.shelf-row { display: flex; align-items: stretch; gap: 3px; margin: 3px 14px 2px 0; border-bottom: 3px solid color-mix(in srgb, var(--text) 45%, var(--panel)); }
+.shelf-thing, .shelf-free { flex: 1 1 0; min-width: 0; display: flex; align-items: center; }
+.shelf-thing { position: relative; min-height: 24px; padding: 2px 6px; border: 1px solid var(--accent); border-bottom: none; border-radius: 4px 4px 0 0; background: var(--accent-soft); cursor: pointer; }
+.shelf-thing.gear { border-color: color-mix(in srgb, var(--text) 35%, var(--panel)); background: color-mix(in srgb, var(--muted) 22%, var(--panel)); }
+.shelf-thing:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+.shelf-thing.dragging { opacity: .45; }
+.shelf-name { font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rack-item:hover .shelf-thing .rack-remove { opacity: 0; }
+.rack-item .shelf-thing:hover .rack-remove { opacity: 1; top: 1px; right: 1px; background: var(--panel); border-radius: 3px; }
+.shelf-free { justify-content: center; }
+.shelf-free .btn { white-space: nowrap; }
+.rack-item.drop-hi { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.shelf-head { margin-top: 14px; }
 .rack-col { display: flex; flex-direction: column; gap: 8px; }
 .rack-faces { align-self: flex-start; }
 /* full-depth gear mounted on the other side: it fills the unit, so it shows here too (greyed, not editable from this side) */
@@ -341,6 +355,7 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 @media (prefers-color-scheme: dark) { [data-mode="system"] .l3-stage { --l3-ground: #1c2430; --l3-grid: rgba(147,171,205,.08); } }
 .l3-stage.drag { cursor: grabbing; }
 .l3-cam { position: absolute; left: 50%; top: 56%; width: 0; height: 0; transform-style: preserve-3d; transition: transform .6s cubic-bezier(.2,.7,.2,1); }
+.l3-cam.quick { transition-duration: .15s; }
 .l3-cam.dragging { transition: none; }
 .l3-world { position: absolute; width: 0; height: 0; transform-style: preserve-3d; transition: opacity .28s, transform .28s; }
 .l3-world.out { opacity: 0; transform: scale3d(1.25,1.25,1.25); }
@@ -445,6 +460,14 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .l3-box.item.cable .l3-face.front, .l3-box.item.rear.cable .l3-face.back { background: repeating-linear-gradient(90deg, #15191f 0 6px, #3b434f 6px 9px) right center / 54% 70% no-repeat, #2b313b; }
 .l3-box.item.drawer .l3-face.front, .l3-box.item.rear.drawer .l3-face.back { background: radial-gradient(circle at 94% 50%, #c9d1dc 0 2.5px, transparent 3px), linear-gradient(#7d8695, #7d8695) center 78% / 34% 4px no-repeat, linear-gradient(180deg, #2b313b, #20252d); }
 .l3-box.item.shelf .l3-face { background: #6b7482; }
+/* small gear standing on a shelf */
+.l3-box.item.gear .l3-face { background: #3c4552; } .l3-box.item.gear .l3-face.top { background: #4a5464; }
+.l3-box.item.gear.pale .l3-face { background: #cfd6df; } .l3-box.item.gear.pale .l3-face.top { background: #e3e8ee; }
+.l3-box.item.gear .l3-face.front, .l3-box.item.rear.gear .l3-face.back { background: radial-gradient(circle at calc(100% - 5px) 50%, #3dff9a 0 1.3px, transparent 1.8px), #343c48; padding: 0 9px 0 3px; }
+.l3-box.item.gear.pale .l3-face.front, .l3-box.item.rear.gear.pale .l3-face.back { background: radial-gradient(circle at calc(100% - 5px) 50%, #23a866 0 1.3px, transparent 1.8px), #dde3ea; color: #222a35; }
+.l3-box.item.gear .nm, .l3-box.dev.onshelf .nm { max-width: 100%; flex: 0 1 auto; min-width: 0; }
+.l3-box.item.gear.pale .nm { text-shadow: none; }
+.l3-box.dev.onshelf.full .l3-face.front, .l3-box.dev.onshelf.rear.full .l3-face.back { padding: 0 3px; gap: 3px; justify-content: space-between; }
 .l3-box.item.shelf .l3-face.top { background: #7d8695; }
 .l3-lab.dim > div { padding: 2px 7px; font-size: 12px; background: color-mix(in srgb, var(--panel) 85%, transparent); }
 .l3-lab.dim b { display: inline; font-size: 12px; margin-right: 4px; }
@@ -461,6 +484,11 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .l3-box.slab .l3-face { opacity: .55; }
 .l3-box.slab.hi .l3-face { opacity: .8; box-shadow: inset 0 0 0 2px #ffd166; }
 .l3-note { margin: 0 16px 10px; }
+/* something is being fetched */
+.spin-row { display: flex; align-items: center; gap: 9px; margin: 8px 0; }
+.spinner { width: 16px; height: 16px; flex: none; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
 .l3-note.bad { color: var(--bad); }
 .l3-crumbs .l3-units { margin-left: 10px; }
 .l3-crumbs .l3-units + .seg-toggle { margin-left: 6px; }

@@ -534,11 +534,12 @@ CREATE TABLE IF NOT EXISTS ipam_racks (               -- equipment racks (phpIPA
 CREATE INDEX IF NOT EXISTS ipam_racks_room ON ipam_racks(room_id);
 CREATE TABLE IF NOT EXISTS ipam_rack_items (           -- passive gear in a rack (patch panels, blanks, KVM, monitors, ...) - not IPAM devices
   id INTEGER PRIMARY KEY, rack_id INTEGER NOT NULL REFERENCES ipam_racks(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,                                   -- patch | blank | kvm | console | cable | shelf
+  kind TEXT NOT NULL,                                   -- patch | blank | kvm | console | cable | shelf ..., or (on a shelf) a key of Ipam.GEAR_KINDS
   name TEXT, ports INTEGER, media TEXT,                 -- ports: patch panels / KVM switches; media: copper | fiber (patch panels)
   vented INTEGER NOT NULL DEFAULT 0,                    -- blanking panels: vented (perforated) or solid
   rack_u INTEGER NOT NULL, rack_height INTEGER NOT NULL DEFAULT 1, notes TEXT,
   rack_face TEXT NOT NULL DEFAULT 'front',             -- front or rear rails
+  shelf_id INTEGER, shelf_pos INTEGER, shelf_w REAL,    -- standing on a shelf (another rack item): order from the left, width in cm
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL
 );
 CREATE INDEX IF NOT EXISTS ipam_rack_items_rack ON ipam_rack_items(rack_id);
@@ -571,6 +572,7 @@ CREATE TABLE IF NOT EXISTS ipam_devices (             -- IPAM's own inventory of
   rack_id INTEGER REFERENCES ipam_racks(id) ON DELETE SET NULL,  -- placement: which rack, starting unit, height in U
   rack_u INTEGER, rack_height INTEGER NOT NULL DEFAULT 1,
   rack_face TEXT NOT NULL DEFAULT 'front',             -- mounted on the rack's front or rear rails
+  shelf_id INTEGER, shelf_pos INTEGER, shelf_w REAL,    -- standing on a shelf (a rack item); rack_u / height / face then copy the shelf's
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL
 );
 CREATE TABLE IF NOT EXISTS ipam_addresses (           -- individual host records / the live-usage overlay
@@ -627,11 +629,14 @@ class DB:
         if "ipam_devices" in tables:
             idcols = {r[1] for r in c.execute("PRAGMA table_info(ipam_devices)")}
             for col, ddl in (("rack_id", "INTEGER"), ("rack_u", "INTEGER"), ("rack_height", "INTEGER NOT NULL DEFAULT 1"),
-                             ("rack_face", "TEXT NOT NULL DEFAULT 'front'")):
+                             ("rack_face", "TEXT NOT NULL DEFAULT 'front'"), ("shelf_id", "INTEGER"), ("shelf_pos", "INTEGER"), ("shelf_w", "REAL")):
                 if col not in idcols:
                     c.execute(f"ALTER TABLE ipam_devices ADD COLUMN {col} {ddl}")
-        if "ipam_rack_items" in tables and "rack_face" not in {r[1] for r in c.execute("PRAGMA table_info(ipam_rack_items)")}:
-            c.execute("ALTER TABLE ipam_rack_items ADD COLUMN rack_face TEXT NOT NULL DEFAULT 'front'")   # 4.26: rear-mounted gear
+        if "ipam_rack_items" in tables:   # 4.26: rear-mounted gear; 4.27: things standing on a shelf
+            icols = {r[1] for r in c.execute("PRAGMA table_info(ipam_rack_items)")}
+            for col, ddl in (("rack_face", "TEXT NOT NULL DEFAULT 'front'"), ("shelf_id", "INTEGER"), ("shelf_pos", "INTEGER"), ("shelf_w", "REAL")):
+                if col not in icols:
+                    c.execute(f"ALTER TABLE ipam_rack_items ADD COLUMN {col} {ddl}")
         if "ipam_racks" in tables and "room_id" not in {r[1] for r in c.execute("PRAGMA table_info(ipam_racks)")}:
             c.execute("ALTER TABLE ipam_racks ADD COLUMN room_id INTEGER REFERENCES ipam_rooms(id) ON DELETE SET NULL")
         if "ipam_racks" in tables:   # 4.25: rack type, height off the floor and where it stands in its room

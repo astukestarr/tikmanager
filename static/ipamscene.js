@@ -20,6 +20,10 @@ window.Loc3D = (function () {
     console: "KVM console", cable: "Cable mgr", shelf: "Shelf", drawer: "Drawer" })[it.kind] || it.label;
   const ITEM_DEPTH = { patch: 12, blank: 1, kvm: 28, console: 62, cable: 8, shelf: 50, drawer: 45 };   // cm, front to back
   const tdep = (u) => (TYPES[u.icon] || TYPES.other)[1];
+  // things on a shelf: how tall they are (cm; a shelf with less room above squashes them), and gear's depth and look
+  const SHELF_H = { switch: 3.5, router: 3.5, ap: 4, gateway: 4, firewall: 4, server: 16, storage: 18, ups: 14 };
+  const GEAR_3D = { modem: [4.5, 15], ont: [4, 14, "pale"], ispgw: [5, 18], miniswitch: [3, 12], ata: [3, 11], converter: [2.6, 10], recorder: [5, 24], hub: [3, 12, "pale"],
+    minipc: [5, 18], strip: [4, 5, "pale"], gear: [6, 15] };
   const ORG_COLORS = ["#2f7cf6", "#0e9f9a", "#8b5cf6", "#e8611a", "#2e9d5b", "#c2185b", "#0891b2", "#a16207"];
   const LEVELS = ["All locations", "Location", "Building", "Room", "Rack"];
   const U_CM = 4.445, RAIL_W = 48;          // one rack unit; the 19" mounting width (cm)
@@ -28,7 +32,7 @@ window.Loc3D = (function () {
 
   let data = [], links = [], path = [], selDev = null, selItem = null, orgColor = {};   // links: cables between placed devices   // selItem: a patch panel / blank ... picked in the rack view
   let root, left, stage, cam, world, side, crumbsBar, legend, tip, planHost = null;
-  const view = { rx: 60, rz: -30, zoom: 1, panZ: 0 };
+  const view = { rx: 60, rz: -30, zoom: 1, panZ: 0, px: 0, py: 0 };   // px, py: the picture slid across the screen (px)
   let fitZoom = 1, labels = [], busy = false, bound = false;
   let arrange = null;   // Arrange racks (room view): { room, W, D, items: {rackId: {x, y, facing}}, sel, els: {rackId: group} }
   let floorSel = {};    // building id -> the floor its view shows (null / absent = all floors, stacked)
@@ -40,6 +44,7 @@ window.Loc3D = (function () {
   const pct = (k) => (k.size_u ? Math.round(100 * k.used_u / k.size_u) : 0);
   const heat = (p) => (p >= 85 ? "hot" : p >= 65 ? "warm" : "");
   const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+  const uAt = (u) => (u.shelf_id ? "on the shelf at " : "") + uSpan(u);
   const uSpan = (u) => "U" + u.rack_u + (u.rack_height > 1 ? "–" + (u.rack_u + u.rack_height - 1) : "");
   const key = (kind, o) => kind + ":" + o.id;
   const measured = (r) => !!(r.width_cm && r.depth_cm);
@@ -145,8 +150,25 @@ window.Loc3D = (function () {
   }
   function applyCam() {
     const s = view.zoom * fitZoom;
-    cam.style.transform = `scale(${s}) rotateX(${view.rx}deg) rotateZ(${view.rz}deg) translateZ(${-view.panZ}px)`;
+    const w = stage.clientWidth / 2 * Math.max(1, view.zoom), h = stage.clientHeight / 2 * Math.max(1, view.zoom);   // never slid right out of sight
+    view.px = Math.max(-w, Math.min(w, view.px)); view.py = Math.max(-h, Math.min(h, view.py));
+    cam.style.transform = `translate(${view.px}px,${view.py}px) scale(${s}) rotateX(${view.rx}deg) rotateZ(${view.rz}deg) translateZ(${-view.panZ}px)`;
     for (const l of labels) l.style.transform = `translate3d(${l.pos[0]}px,${l.pos[1]}px,${l.pos[2]}px) rotateZ(${-view.rz}deg) rotateX(${-view.rx}deg) scale(${1 / s})`;
+  }
+  // Zoom by k keeping what's at (x, y) on the screen where it is; no point given: the middle of the view
+  function zoomAt(k, x, y) {
+    const r = stage.getBoundingClientRect(), z = Math.max(0.4, Math.min(8, view.zoom * k)), f = z / view.zoom;
+    const cx = (x ?? r.left + r.width / 2) - r.left - cam.offsetLeft, cy = (y ?? r.top + r.height / 2) - r.top - cam.offsetTop;
+    view.px = cx - (cx - view.px) * f; view.py = cy - (cy - view.py) * f; view.zoom = z; applyCam();
+  }
+  function slide(dx, dy) { view.px += dx; view.py += dy; applyCam(); }
+  function props(k) {   // a device's or panel's properties (someone who can't edit has them on the card already)
+    const [kind, id] = k.split(":"); if (!readonly && path[3]) openProps(kind, +id, path[3].id);
+  }
+  function showPicked() {   // zoomed in, and the thing picked in the list is elsewhere: bring it to the middle
+    const b = view.zoom > 1.15 && world.querySelector(".l3-box.sel .l3-face.front"); if (!b) return;
+    cam.classList.add("dragging"); const q = b.getBoundingClientRect(), r = stage.getBoundingClientRect(); cam.classList.remove("dragging");
+    slide(r.left + r.width / 2 - q.left - q.width / 2, r.top + r.height / 2 - q.top - q.height / 2);
   }
   function grid(n, cell, gap, cols) {
     cols = cols || Math.max(1, Math.ceil(Math.sqrt(n))); const rows = Math.max(1, Math.ceil(n / cols));
@@ -200,7 +222,31 @@ window.Loc3D = (function () {
     const covered = new Set();   // units taken at the front (rear gear only counts when it's full depth)
     // gear on the rear rails (4-post racks) hangs from the back, its face toward the back of the rack
     const yR = k.form === "four_post" ? 8 : null, rear = (x) => yR != null && x.rack_face === "rear";
+    // Things standing on shelves, side by side: "dev:id" / "item:id" -> where (left edge, front, floor) and how big
+    const spots = {};
+    for (const s of (k.items || []).filter((i) => i.kind === "shelf")) {
+      const on = [...k.units.map((x) => ({ x, id: "dev:" + x.id, dev: true })), ...k.items.map((x) => ({ x, id: "item:" + x.id }))].filter((q) => q.x.shelf_id === s.id).sort((a, b) => a.x.shelf_pos - b.x.shelf_pos);
+      const gap = Math.max(0, RAIL_W - 2 - on.reduce((n, q) => n + (q.x.shelf_w || 20), 0)) / (on.length + 1), room = s.rack_height * U_CM - 1.2, sd = Math.min(maxDep, ITEM_DEPTH.shelf);
+      let x = 1 + gap;
+      for (const q of on) {
+        const w = q.x.shelf_w || 20, [h, dp] = q.dev ? [SHELF_H[q.x.icon] || 4, Math.min(tdep(q.x), 24)] : GEAR_3D[q.x.kind] || GEAR_3D.gear, d = Math.min(dp, sd - 2);
+        // (seen from behind, a rear shelf's left end is on the right)
+        spots[q.id] = { x: rear(s) ? dx0 + RAIL_W - x - w : dx0 + x, w, d, h: Math.min(h, room), y: rear(s) ? yR + 1.2 : yF - 1.2 - d, z: z0 + (s.rack_u - 1) * U_CM + 0.9, shelf: s.id };
+        x += w + gap;
+      }
+    }
     for (const u of k.units) {
+      const at = spots["dev:" + u.id];
+      if (at) {   // no rack ears: standing on a shelf
+        const hk = opts.detail ? key("dev", u) : opts.goKey;
+        const b = B(at.x, at.y, at.z, at.w, at.d, at.h, "dev onshelf" + (opts.detail ? " full" : "") + (u.status ? " " + u.status : "") + (rear(u) ? " rear" : ""), { color: tcol(u), go: hk, hid: hk,
+          tip: [u.name, [u.type, u.model].filter(Boolean).join(" · "), [k.name + " " + uAt(u) + (rear(u) ? " (rear)" : ""), u.management_ip, u.status === "down" ? "offline" : u.status === "up" ? "online" : ""].filter(Boolean).join(" · ")] });
+        const fr = rear(u) ? b.faces.back : b.faces.front;
+        if (opts.detail) fr.appendChild(el("span", "nm", u.name));
+        if (u.status) fr.appendChild(el("span", "pled"));
+        if (opts.detail && selDev && selDev.id === u.id) b.classList.add("sel");
+        continue;
+      }
       if (!rear(u) || u.full_depth) for (let i = u.rack_u; i < u.rack_u + u.rack_height; i++) covered.add(i);
       const dep = Math.min(maxDep, tdep(u)), hk = opts.detail ? key("dev", u) : opts.goKey;
       const b = B(dx0, rear(u) ? yR : yF - dep, z0 + (u.rack_u - 1) * U_CM + 0.15, RAIL_W, dep, u.rack_height * U_CM - 0.3, "dev" + (opts.detail ? " full" : "") + (u.status ? " " + u.status : "") + (rear(u) ? " rear" : ""),
@@ -216,12 +262,20 @@ window.Loc3D = (function () {
     }
     // patch panels, blanking panels, KVM, monitors, cable managers, shelves - each drawn as what it is
     for (const it of k.items || []) {
+      const at = spots["item:" + it.id];
+      if (at) {   // a cable modem, ONT, small switch ... on a shelf
+        const hk = opts.detail ? key("item", it) : opts.goKey;
+        const b = B(at.x, at.y, at.z, at.w, at.d, at.h, "item gear" + ((GEAR_3D[it.kind] || [])[2] ? " pale" : "") + (rear(it) ? " rear" : ""), { go: hk, hid: hk, tip: [it.name || it.label, [it.name ? it.label : "", uAt(it)].filter(Boolean).join(" · ")] });
+        if (opts.detail && U_CM * sc >= 11) (rear(it) ? b.faces.back : b.faces.front).appendChild(el("span", "nm", it.name || it.label));
+        if (opts.detail && selItem && selItem.id === it.id) b.classList.add("sel");
+        continue;
+      }
       if (!rear(it) || it.full_depth) for (let i = it.rack_u; i < it.rack_u + it.rack_height; i++) covered.add(i);
       const dep = Math.min(maxDep, ITEM_DEPTH[it.kind] || 10), hk = opts.detail ? key("item", it) : opts.goKey, z = z0 + (it.rack_u - 1) * U_CM;
       const tp = [it.name || it.label, [it.name ? it.label : "", uSpan(it) + (rear(it) ? " (rear)" : "")].filter(Boolean).join(" · ")];
       if (it.kind === "shelf") {   // a tray: thin floor at the bottom of its units, a lip at the front (or back, on the rear rails)
         B(dx0, rear(it) ? yR : yF - dep, z + 0.2, RAIL_W, dep, 0.6, "item shelf", { go: hk, hid: hk, tip: tp });
-        B(dx0, rear(it) ? yR : yF - 1, z + 0.2, RAIL_W, 1, Math.min(3, it.rack_height * U_CM - 0.4), "item shelf", { go: hk, hid: hk, tip: tp });
+        B(dx0, rear(it) ? yR : yF - 1, z + 0.2, RAIL_W, 1, Object.values(spots).some((q) => q.shelf === it.id) ? 0.9 : Math.min(3, it.rack_height * U_CM - 0.4), "item shelf", { go: hk, hid: hk, tip: tp });
         continue;
       }
       const b = B(dx0 - (it.kind === "cable" ? 2 : 0), rear(it) ? yR - (it.kind === "cable" ? 6 : 0) : yF - dep, z + 0.15, RAIL_W + (it.kind === "cable" ? 4 : 0), dep + (it.kind === "cable" ? 6 : 0),
@@ -237,28 +291,39 @@ window.Loc3D = (function () {
       const at = placed(), inRack = links.filter((l) => at[l.a]?.k === k && at[l.b]?.k === k), away = links.filter((l) => (at[l.a]?.k === k) !== (at[l.b]?.k === k) && at[l.a] && at[l.b]);
       const base = (u) => z0 + (u.rack_u - 1) * U_CM, plug = (l, u) => {   // the height of link l's plug on device u: upward cables leave from the top half
         const height = (q) => { const o = at[q.a === u.id ? q.b : q.a]; return o.k === k ? o.u.rack_u : 1000; };
-        const mine = [...inRack, ...away].filter((q) => q.a === u.id || q.b === u.id).sort((p, q) => height(p) - height(q));
+        const mine = [...inRack, ...away].filter((q) => q.a === u.id || q.b === u.id).sort((p, q) => height(p) - height(q)), on = spots["dev:" + u.id];
+        if (on) return on.z + on.h * (mine.indexOf(l) + 1) / (mine.length + 1) - 0.45;
         return base(u) + u.rack_height * U_CM * (mine.indexOf(l) + 1) / (mine.length + 1) - 0.45;
       };
       const lanes = [];
-      const runs = inRack.map((l) => { const za = plug(l, at[l.a].u), zb = plug(l, at[l.b].u); return { l, za, zb, lo: Math.min(za, zb), hi: Math.max(za, zb) }; }).sort((p, q) => (p.hi - p.lo) - (q.hi - q.lo));
+      // where a cable's plug sits, left to right: at the right-hand side, or on its own little box on a shelf
+      const plugX = (u) => { const on = spots["dev:" + u.id]; return on ? on.x + on.w * 0.75 : dx0 + RAIL_W - 6; };
+      const mates = (l) => { const a = spots["dev:" + l.a], b = spots["dev:" + l.b]; return a && b && a.shelf === b.shelf; };
+      inRack.filter(mates).forEach((l, i) => {   // neighbours on one shelf: straight across
+        const za = plug(l, at[l.a].u), zb = plug(l, at[l.b].u), xa = plugX(at[l.a].u), xb = plugX(at[l.b].u), y = yF + 0.6 + (i % 4) * 0.5;
+        const ex = { go: null, hid: "link:" + links.indexOf(l), tip: linkTip(l, at) }, c = "cable " + (l.media || "copper") + (l.auto ? " auto" : "");
+        B(Math.min(xa, xb), y, za, Math.abs(xa - xb) + 0.9, 0.9, 0.9, c, ex);
+        if (Math.abs(za - zb) > 0.1) B(xb, y, Math.min(za, zb), 0.9, 0.9, Math.abs(za - zb) + 0.9, c, ex);
+      });
+      const runs = inRack.filter((l) => !mates(l)).map((l) => { const za = plug(l, at[l.a].u), zb = plug(l, at[l.b].u); return { l, za, zb, lo: Math.min(za, zb), hi: Math.max(za, zb) }; }).sort((p, q) => (p.hi - p.lo) - (q.hi - q.lo));
       runs.forEach((q) => { let n = 0; while ((lanes[n] = lanes[n] || []).some(([a, b]) => a < q.hi + 0.5 && b > q.lo - 0.5)) n++; lanes[n].push([q.lo, q.hi]); q.lane = n; });
       runs.forEach(({ l, za, zb, lo, lane }) => {
+        const pa = plugX(at[l.a].u), pb = plugX(at[l.b].u);
         const x = dx0 + RAIL_W - 2 + Math.min(lane, 7) * 1.6, y = yF + 0.6 + Math.min(lane, 7) * 0.5;
         const ex = { go: null, hid: "link:" + links.indexOf(l), tip: linkTip(l, at) }, c = "cable " + (l.media || "copper") + (l.auto ? " auto" : "");
         B(x, y, lo, 0.9, 0.9, Math.abs(za - zb) + 0.9, c, ex);
-        B(dx0 + RAIL_W - 6, y, za, x - (dx0 + RAIL_W - 6) + 0.9, 0.9, 0.9, c, ex);
-        B(dx0 + RAIL_W - 6, y, zb, x - (dx0 + RAIL_W - 6) + 0.9, 0.9, 0.9, c, ex);
+        B(pa, y, za, x - pa + 0.9, 0.9, 0.9, c, ex);
+        B(pb, y, zb, x - pb + 0.9, 0.9, 0.9, c, ex);
       });
       // cables to other racks: from the device up the right-hand side and out through the top
       const top = z0 + units + 6;
       away.forEach((l, i) => {
         const mine = at[l.a].k === k ? at[l.a] : at[l.b], far = mine === at[l.a] ? at[l.b] : at[l.a], z = plug(l, mine.u);
-        const x = dx0 + RAIL_W - 2 + (Math.min(lanes.length, 8) + 1 + (i % 4)) * 1.6, y = yF + 0.6 + (i % 4) * 0.5;
+        const px = plugX(mine.u), x = dx0 + RAIL_W - 2 + (Math.min(lanes.length, 8) + 1 + (i % 4)) * 1.6, y = yF + 0.6 + (i % 4) * 0.5;
         const ex = { go: null, hid: "link:" + links.indexOf(l), tip: [...linkTip(l, at), "to " + far.k.name + (far.r !== mine.r ? " (" + far.r.name + ")" : "")] };
         const c = "cable " + (l.media || "copper") + (l.auto ? " auto" : "");
         B(x, y, z, 0.9, 0.9, top - z, c, ex);
-        B(dx0 + RAIL_W - 6, y, z, x - (dx0 + RAIL_W - 6) + 0.9, 0.9, 0.9, c, ex);
+        B(px, y, z, x - px + 0.9, 0.9, 0.9, c, ex);
       });
       for (let u = 1; u <= k.size_u; u++) if (!covered.has(u)) {   // free units: an open slot, so real blanking panels stand out
         const b = B(dx0, yF - 1, z0 + (u - 1) * U_CM, RAIL_W, 1, U_CM, "dev empty", { sides: "f", go: null, hid: null,
@@ -768,13 +833,13 @@ window.Loc3D = (function () {
     world.textContent = ""; labels = []; view.panZ = 0;
     const c = current(), lvl = path.length;
     const sc = lvl === 0 ? sceneLocations() : lvl === 1 ? sceneLocation(c) : lvl === 2 ? sceneBuilding(c) : lvl === 3 ? sceneRoom(c) : sceneRack(c);
-    view.rx = sc.rx; view.rz = sc.rz; view.zoom = 1;
+    view.rx = sc.rx; view.rz = sc.rz; view.zoom = 1; view.px = view.py = 0;
     fitZoom = Math.min(stage.clientWidth, stage.clientHeight * 1.25) / (sc.span * 1.05) || 1;
     stage.style.perspective = sc.persp || "1700px";
     cam.style.top = sc.top || "56%";
     root.classList.toggle("arranging", !!arrange);
     const empty = stage.querySelector(".l3-empty"); empty.textContent = sc.empty || ""; empty.hidden = !sc.empty;
-    applyCam(); renderCrumbs(); renderSide(); renderLegend();
+    cam.classList.remove("quick"); applyCam(); renderCrumbs(); renderSide(); renderLegend();
   }
   function rerenderKeepView() { const v = { ...view }; render(); Object.assign(view, v); applyCam(); }
 
@@ -928,11 +993,11 @@ window.Loc3D = (function () {
       side.appendChild(sect("Devices, top to bottom"));
       if (!c.units.length) list.appendChild(el("p", "muted small l3-none", "Nothing placed in this rack yet."));
       c.units.forEach((u) => list.appendChild(row(key("dev", u), tcol(u), u.name,
-        [uSpan(u) + (u.rack_face === "rear" ? " rear" : ""), u.type, u.management_ip].filter(Boolean).join(" · "), u.status ? pill(u.status) : el("span"))));
+        [uAt(u) + (u.rack_face === "rear" ? " rear" : ""), u.type, u.management_ip].filter(Boolean).join(" · "), u.status ? pill(u.status) : el("span"))));
       if ((c.items || []).length) {   // patch panels, blanks, KVM ...
         list.appendChild(el("div", "l3-sect l3-sect-in", "Panels & accessories"));
         c.items.forEach((it) => list.appendChild(row(key("item", it), "#59616d", it.name || it.label,
-          [uSpan(it) + (it.rack_face === "rear" ? " rear" : ""), it.name ? it.label : ""].filter(Boolean).join(" · "), el("span"))));
+          [uAt(it) + (it.rack_face === "rear" ? " rear" : ""), it.name ? it.label : ""].filter(Boolean).join(" · "), el("span"))));
       }
     }
     if (acts.childNodes.length) hd.appendChild(acts);
@@ -985,10 +1050,10 @@ window.Loc3D = (function () {
     sw.style.background = "#59616d"; h.appendChild(sw); h.appendChild(document.createTextNode(it.name || it.label)); card.appendChild(h);
     const kv = el("dl", "l3-kv");
     const add = (k, v) => { if (!v) return; kv.appendChild(el("dt", null, k)); kv.appendChild(el("dd", null, v)); };
-    add("Type", it.label); add("Position", uSpan(it) + " (" + it.rack_height + "U)" + (it.rack_face === "rear" ? " · rear rails" : ""));
+    add("Type", it.label); add("Position", it.shelf_id ? uAt(it) : uSpan(it) + " (" + it.rack_height + "U)" + (it.rack_face === "rear" ? " · rear rails" : ""));
     if (it.kind === "patch") add("Media", it.media === "fiber" ? "Fiber" : "Copper (RJ45)");
     card.appendChild(kv);
-    if (!readonly) card.appendChild(el("p", "muted small", "Change or move it from the elevation (Open elevation)."));
+    if (!readonly) { const a = el("div", "l3-acts"); a.appendChild(actBtn("Properties", "l3props", key("item", it))); card.appendChild(a); }
     return card;
   }
   function deviceCard(u) {
@@ -998,13 +1063,13 @@ window.Loc3D = (function () {
     card.appendChild(h);
     const kv = el("dl", "l3-kv");
     const add = (k, v, mono) => { if (!v) return; kv.appendChild(el("dt", null, k)); kv.appendChild(el("dd", mono ? "mono" : null, v)); };
-    add("Type", u.type || "Other"); add("Model", u.model); add("Position", uSpan(u) + " (" + u.rack_height + "U)" + (u.rack_face === "rear" ? " · rear rails" : ""));
+    add("Type", u.type || "Other"); add("Model", u.model); add("Position", u.shelf_id ? uAt(u) : uSpan(u) + " (" + u.rack_height + "U)" + (u.rack_face === "rear" ? " · rear rails" : ""));
     add("Mgmt IP", u.management_ip, true);
     add("Status", u.status ? (u.status === "up" ? "Online (managed router)" : "Offline (managed router)") : "Not linked to a managed router");
     card.appendChild(kv);
     const a = el("div", "l3-acts");
     if (u.device_id) { const link = el("a", "btn tiny", "Open router"); link.href = "/#router/" + u.device_id; a.appendChild(link); }
-    if (!readonly) a.appendChild(actBtn("+ Link", "newlink", u.id));
+    if (!readonly) { a.appendChild(actBtn("Properties", "l3props", key("dev", u))); a.appendChild(actBtn("+ Link", "newlink", u.id)); }
     if (a.childNodes.length) card.appendChild(a);
     const mine = linksOf(u), at = placed();
     if (mine.length) {   // its cables: where each one goes
@@ -1046,9 +1111,9 @@ window.Loc3D = (function () {
     stage = el("div", "l3-stage"); cam = el("div", "l3-cam"); world = el("div", "l3-world"); cam.appendChild(world); stage.appendChild(cam);
     legend = el("div", "l3-legend");
     const empty = el("div", "l3-empty"); empty.hidden = true;
-    const hint = el("div", "l3-hint", "Drag to orbit · scroll to zoom · click to open · Esc to go up");
+    const hint = el("div", "l3-hint", "Drag to turn · scroll to zoom in where you point · right-drag or arrow keys to move · click to open, double-click a device for its properties · Esc to go up");
     const hud = el("div", "l3-hud");
-    [["⟲", "Rotate left", "rotl"], ["⟳", "Rotate right", "rotr"], ["Reset view", "Reset the camera", "reset"]].forEach(([t, ti, a]) => {
+    [["▲", "Look higher (arrow key up)", "up"], ["▼", "Look lower (arrow key down)", "down"], ["+", "Zoom in", "in"], ["−", "Zoom out", "out"], ["⟲", "Rotate left", "rotl"], ["⟳", "Rotate right", "rotr"], ["Reset view", "Reset the camera", "reset"]].forEach(([t, ti, a]) => {
       const b = el("button", "btn tiny", t); b.type = "button"; b.title = ti; b.dataset.l3cam = a; hud.appendChild(b);
     });
     [legend, empty, hint, hud].forEach((x) => stage.appendChild(x));
@@ -1061,8 +1126,14 @@ window.Loc3D = (function () {
       if (planHost) return;   // the floor plan editor handles its own clicks (Cancel leaves it)
       const c = e.target.closest("[data-l3crumb]"); if (c) return go(path.slice(0, +c.dataset.l3crumb));
       const cb = e.target.closest("[data-l3cam]");
-      if (cb) { if (cb.dataset.l3cam === "reset") rerenderReset(); else { view.rz += cb.dataset.l3cam === "rotl" ? -45 : 45; applyCam(); } return; }
+      if (cb) {
+        const a = cb.dataset.l3cam, n = stage.clientHeight / 4;
+        if (a === "reset") rerenderReset(); else if (a === "in" || a === "out") zoomAt(a === "in" ? 1.35 : 1 / 1.35); else if (a === "up" || a === "down") slide(0, a === "up" ? n : -n);
+        else { view.rz += a === "rotl" ? -45 : 45; applyCam(); }
+        return;
+      }
       const un = e.target.closest("[data-l3units]"); if (un) { await setLenUnits(un.dataset.l3units); return rerenderKeepView(); }
+      const pr = e.target.closest("[data-l3props]"); if (pr) return props(pr.dataset.l3props);
       if (e.target.closest("[data-l3arrange]")) return startArrange();
       if (e.target.closest("[data-l3plan]")) return openPlan();
       if (e.target.closest("[data-l3site]")) return openSite();
@@ -1070,13 +1141,27 @@ window.Loc3D = (function () {
       if (e.target.closest("[data-l3cancel]")) return stopArrange();
       const rt = e.target.closest("[data-l3rot]"); if (rt) return rotateSel(+rt.dataset.l3rot);
       const pk = e.target.closest("[data-l3pick]"); if (pk) { arrange.sel = +pk.dataset.l3pick; return arrangeChanged(); }
-      const it = e.target.closest(".l3-item[data-go3]"); if (it) activate(it.dataset.go3);
+      const it = e.target.closest(".l3-item[data-go3]"); if (it) { activate(it.dataset.go3); if (/^(dev|item):/.test(it.dataset.go3)) showPicked(); }
     });
     side.addEventListener("mouseover", (e) => { const it = e.target.closest(".l3-item"); if (it?.dataset.hid) hilite(it.dataset.hid, true); });
     side.addEventListener("mouseout", (e) => { const it = e.target.closest(".l3-item"); if (it?.dataset.hid) hilite(it.dataset.hid, false); });
 
-    let drag = null, lastHi = null;
+    let drag = null, lastHi = null, lastPick = null;   // lastPick: what was clicked last and when (the click redraws it, so there's no dblclick to rely on)
+    const touches = new Map();   // two fingers: pinch to zoom, move together to slide
+    const spread = () => { const [a, b] = [...touches.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; };
+    const lift = (e) => { touches.delete(e.pointerId); };
+    stage.addEventListener("pointerup", lift); stage.addEventListener("pointercancel", (e) => { lift(e); drag = null; stage.classList.remove("drag"); cam.classList.remove("dragging"); });
+    stage.addEventListener("contextmenu", (e) => e.preventDefault());   // the right button slides the view
     stage.addEventListener("pointerdown", (e) => {
+      if (e.target.closest(".l3-hud")) return;
+      if (e.pointerType === "touch") {
+        if (e.isPrimary) touches.clear();
+        touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (touches.size > 1) { drag = { pinch: true, moved: true }; cam.classList.add("dragging"); tip.hidden = true; return; }
+      }
+      if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey && !arrange)) {
+        e.preventDefault(); drag = { slide: true, x: e.clientX, y: e.clientY, px: view.px, py: view.py, moved: false, id: e.pointerId }; return;
+      }
       if (e.button !== 0 || e.target.closest(".l3-hud")) return;
       const g = arrange && e.target.closest("[data-arr]");
       if (g) {   // Arrange: pick up this rack / room
@@ -1088,10 +1173,16 @@ window.Loc3D = (function () {
       drag = { x: e.clientX, y: e.clientY, rx: view.rx, rz: view.rz, moved: false, id: e.pointerId };
     });
     stage.addEventListener("pointermove", (e) => {
+      if (touches.has(e.pointerId)) {
+        const was = touches.size === 2 && spread(); touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (was && drag?.pinch) { const now = spread(); view.px += now.x - was.x; view.py += now.y - was.y; zoomAt(now.d / was.d, now.x, now.y); }
+      }
+      if (drag?.pinch) return;
       if (drag) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; stage.setPointerCapture(drag.id); stage.classList.add("drag"); cam.classList.add("dragging"); tip.hidden = true; }
         if (!drag.moved) return;
+        if (drag.slide) { view.px = drag.px + dx; view.py = drag.py + dy; applyCam(); return; }
         if (drag.rack) {
           const f = screenToFloor(dx, dy), step = snapStep(), it = arrange.items[drag.rack.id];
           it.x = Math.round((drag.ox + f.x) / step) * step; it.y = Math.round((drag.oy + f.y) / step) * step;
@@ -1107,12 +1198,17 @@ window.Loc3D = (function () {
       if (t && t._tip && !arrange) showTip(t._tip, e); else tip.hidden = true;
     });
     stage.addEventListener("pointerup", (e) => {
+      if (drag?.pinch && touches.size) return;   // one finger still down: not a turn or a click
       const d = drag; drag = null; stage.classList.remove("drag"); cam.classList.remove("dragging");
       if (d && d.rack) { renderSide(); return; }
-      if (d && !d.moved && !arrange) { const t = e.target.closest("[data-go3]"); if (t) { tip.hidden = true; activate(t.dataset.go3); } }
+      if (d && !d.moved && !d.slide && !arrange) { const t = e.target.closest("[data-go3]"); if (t) {
+        const k = t.dataset.go3, twice = lastPick && lastPick.k === k && e.timeStamp - lastPick.at < 450; lastPick = { k, at: e.timeStamp }; tip.hidden = true;
+        if (twice && /^(dev|item):/.test(k)) { lastPick = null; return props(k); }
+        activate(k);
+      } }
     });
     stage.addEventListener("pointerleave", () => { tip.hidden = true; if (lastHi) { hilite(lastHi, false); lastHi = null; } });
-    stage.addEventListener("wheel", (e) => { e.preventDefault(); view.zoom = Math.max(0.4, Math.min(3.5, view.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); applyCam(); }, { passive: false });
+    stage.addEventListener("wheel", (e) => { e.preventDefault(); cam.classList.add("quick"); zoomAt(Math.exp(-Math.max(-100, Math.min(100, e.deltaY * (e.deltaMode ? 30 : 1))) * 0.0014), e.clientX, e.clientY); }, { passive: false });
 
     if (!bound) {
       bound = true;
@@ -1127,6 +1223,8 @@ window.Loc3D = (function () {
           else if (e.key === "Escape") stopArrange();
           return;
         }
+        const mv = { ArrowUp: [0, 60], ArrowDown: [0, -60], ArrowLeft: [60, 0], ArrowRight: [-60, 0] }[e.key];
+        if (mv && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.closest?.("input, select, textarea")) { e.preventDefault(); cam.classList.add("quick"); return slide(...mv); }
         if (e.key !== "Escape") return;
         if (selDev || selItem) { selDev = null; selItem = null; rerenderKeepView(); }
         else if (path.length === 2 && multiLevel(current()) && shownFloor(current()) != null) { floorSel[current().id] = null; go(path.slice(), true); }

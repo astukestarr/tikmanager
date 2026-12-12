@@ -1334,7 +1334,16 @@ async function showRacks() {
 // with rowspan, so no dynamic inline styles are needed. Covered units below a device emit no slot cell.
 // ---- rack items: passive gear (patch panels, blanks, KVM, monitors, cable managers, shelves) ---------------------
 const ITEM_KINDS = { patch: "Patch panel", blank: "Blanking panel", kvm: "KVM switch", console: "Rack monitor / KVM console", cable: "Cable manager", shelf: "Shelf", drawer: "Drawer" };
+// Small gear that stands on a shelf: kind -> [what it is, usual width in cm]. Same list as Ipam.GEAR_KINDS on the server.
+const GEAR = { modem: ["Cable modem", 14], ont: ["Fiber ONT", 15], ispgw: ["ISP router / gateway", 22], miniswitch: ["Small switch", 22], ata: ["Phone adapter (ATA)", 12],
+  converter: ["Media converter", 8], recorder: ["Camera recorder", 30], hub: ["Controller / hub", 12], minipc: ["Mini PC", 18], strip: ["Power strip", 30], gear: ["Other gear", 20] };
+const SHELF_CM = 46;
+const shelvesOf = (r) => (r?.items || []).filter((i) => i.kind === "shelf");
+// what stands on a shelf, left to right: devices and gear together (gear: true)
+const onShelf = (r, sid) => [...(r.units || []), ...(r.items || []).map((i) => ({ ...i, gear: true }))].filter((x) => x.shelf_id === sid).sort((a, b) => a.shelf_pos - b.shelf_pos);
+const shelfLabel = (s) => (s.name || "Shelf") + " at U" + s.rack_u;
 function itemLabel(it) {   // same words as ipam.item_label on the server
+  if (GEAR[it.kind]) return GEAR[it.kind][0];
   if (it.kind === "patch") return it.ports ? it.ports + "-port patch panel" + (it.media === "fiber" ? " (fiber)" : "") : "Patch panel";
   if (it.kind === "kvm") return it.ports ? it.ports + "-port KVM switch" : "KVM switch";
   if (it.kind === "blank") return it.vented ? "Vented blanking panel" : "Blanking panel";
@@ -1357,7 +1366,7 @@ let rackFace = "front";
 const faceOf = (d) => d.rack_face || "front";
 function rackElevation(r) {
   const face = r.form === "four_post" ? rackFace : "front", byTop = {}, covered = {}, behind = {};
-  [...(r.units || []), ...(r.items || []).map((i) => ({ ...i, item: true }))].forEach((d) => {
+  [...(r.units || []), ...(r.items || []).map((i) => ({ ...i, item: true }))].filter((d) => !d.shelf_id).forEach((d) => {
     const h = Math.max(1, d.rack_height || 1), top = d.rack_u + h - 1;
     if (faceOf(d) === face) { byTop[top] = d; for (let u = d.rack_u; u <= top; u++) covered[u] = d; }
     else if (d.full_depth) { byTop[top] = { ...d, ghost: true }; for (let u = d.rack_u; u <= top; u++) covered[u] = d; }   // fills the unit to this side too
@@ -1377,6 +1386,7 @@ function rackElevation(r) {
       if (!readonly) { td.dataset.edititem = it.id; td.title = "Click to change"; }
       td.appendChild(el("span", "rack-dev-name", it.name || itemLabel(it)));
       td.appendChild(el("span", "rack-dev-info", itemInfo(it)));
+      if (it.kind === "shelf") td.appendChild(shelfRow(r, it, td));
       if (!readonly) { const x = el("button", "rack-remove", "×"); x.dataset.delitem = it.id; x.title = "Take out of the rack"; td.appendChild(x); }
       tr.appendChild(td);
     } else if (byTop[u]) {
@@ -1395,6 +1405,29 @@ function rackElevation(r) {
     tb.appendChild(tr);
   }
   tbl.appendChild(tb); wrap.appendChild(tbl); return wrap;
+}
+// What stands on a shelf, side by side and as wide as it is. Drop small gear or a device here; drag a piece to move it along.
+function shelfRow(r, s, td) {
+  const row = el("div", "shelf-row"), on = onShelf(r, s.id);
+  td.dataset.shelf = s.id;
+  on.forEach((x) => {
+    const c = el("div", "shelf-thing" + (x.gear ? " gear" : "")); c.style.flexGrow = x.shelf_w || 20;
+    const name = x.name || itemLabel(x);
+    c.title = [name, x.gear ? (x.name ? itemLabel(x) : "") : x.type, x.management_ip, x.notes].filter(Boolean).join(" · ") + (readonly ? "" : " - click to change, drag to move");
+    c.appendChild(el("span", "shelf-name", name));
+    if (!readonly) {
+      c.draggable = true; c.dataset.shelfthing = (x.gear ? "gear:" : "dev:") + x.id;
+      const del = el("button", "rack-remove", "×"); del.title = "Take off the shelf"; if (x.gear) del.dataset.delitem = x.id; else del.dataset.unplace = x.id; c.appendChild(del);
+    }
+    row.appendChild(c);
+  });
+  const left = SHELF_CM - on.reduce((n, x) => n + (x.shelf_w || 20), 0);
+  if (left >= 2) {   // the room that's left, to scale
+    const free = el("div", "shelf-free"); free.style.flexGrow = left;
+    if (!readonly) { const b = el("button", "btn tiny", on.length ? "+" : "+ Put something on it"); b.type = "button"; b.dataset.addgear = s.id; b.title = fmtLen(left) + " of width left"; free.appendChild(b); }
+    row.appendChild(free);
+  }
+  return row;
 }
 async function showRack(id) {
   const m = $("main"); m.classList.remove("main-3d"); m.textContent = "Loading…";
@@ -1427,7 +1460,7 @@ async function showRack(id) {
   const layout = el("div", "rack-layout");
   const col = el("div", "rack-col");
   if (r.form === "four_post") {   // Front / Rear: which rails the elevation shows, and where new gear goes
-    const n = (f) => [...(r.units || []), ...(r.items || [])].filter((d) => faceOf(d) === f).length;
+    const n = (f) => [...(r.units || []), ...(r.items || [])].filter((d) => !d.shelf_id && faceOf(d) === f).length;
     const seg = el("div", "seg-toggle rack-faces");
     [["front", "Front"], ["rear", "Rear"]].forEach(([v, t]) => {
       const b = el("button", v === rackFace ? "on" : null, t + (n(v) ? " (" + n(v) + ")" : "")); b.type = "button"; b.dataset.rackface = v;
@@ -1436,7 +1469,7 @@ async function showRack(id) {
     col.appendChild(seg);
   }
   const elev = rackElevation(r); col.appendChild(elev); layout.appendChild(col);
-  if (!readonly) { const side = el("div", "rack-side"); side.appendChild(devicePalette(avail)); side.appendChild(itemPalette(id)); layout.appendChild(side); }
+  if (!readonly) { const side = el("div", "rack-side"); side.appendChild(devicePalette(avail)); side.appendChild(itemPalette(id, shelvesOf(r).length)); layout.appendChild(side); }
   m.appendChild(layout);
   rackCache = r;
 
@@ -1448,18 +1481,38 @@ async function showRack(id) {
     layout.addEventListener("dragstart", (e) => {
       const pre = e.target.closest("[data-preset]");
       if (pre) { e.dataTransfer.setData("text/plain", JSON.stringify({ preset: +pre.dataset.preset })); e.dataTransfer.effectAllowed = "copy"; return; }
+      const gp = e.target.closest("[data-gearpreset]"), st = e.target.closest("[data-shelfthing]");
+      if (gp) { e.dataTransfer.setData("text/plain", JSON.stringify({ newgear: gp.dataset.gearpreset })); e.dataTransfer.effectAllowed = "copy"; return; }
+      if (st) {   // already on a shelf: along it, to another shelf, or (a device) onto the rails
+        const [k, n] = st.dataset.shelfthing.split(":");
+        e.dataTransfer.setData("text/plain", JSON.stringify(k === "dev" ? { id: +n, h: 1 } : { gear: +n })); e.dataTransfer.effectAllowed = "move"; st.classList.add("dragging"); return;
+      }
       const grip = e.target.closest(".pal-grip"); if (!grip) return;
       const chip = grip.closest(".pal-dev");
       e.dataTransfer.setData("text/plain", JSON.stringify({ id: +chip.dataset.dev, h: +(chip.querySelector(".pal-h")?.value || 1) }));
       e.dataTransfer.effectAllowed = "move"; chip.classList.add("dragging");
     });
-    layout.addEventListener("dragend", (e) => { const chip = e.target.closest(".pal-dev"); if (chip) chip.classList.remove("dragging"); });
-    elev.addEventListener("dragover", (e) => { const s = e.target.closest(".rack-slot[data-dropu]"); if (s) { e.preventDefault(); s.classList.add("drop-hi"); } });
-    elev.addEventListener("dragleave", (e) => { const s = e.target.closest(".rack-slot[data-dropu]"); if (s) s.classList.remove("drop-hi"); });
+    layout.addEventListener("dragend", (e) => { const chip = e.target.closest(".pal-dev, .shelf-thing"); if (chip) chip.classList.remove("dragging"); });
+    const target = (e) => e.target.closest(".rack-slot[data-dropu], .rack-item[data-shelf]");
+    const putOnShelf = async (d, s, x) => {   // where along the shelf: before the first thing whose middle is right of the cursor
+      const things = [...s.querySelectorAll(".shelf-thing:not(.dragging)")];
+      const at = things.filter((t) => { const q = t.getBoundingClientRect(); return q.left + q.width / 2 < x; }).length, on = { shelf_id: +s.dataset.shelf, shelf_pos: at };
+      try {
+        if (d.id) await post("/api/ipam/racks/place", { rack_id: id, device_id: d.id, ...on });
+        else if (d.newgear) await post("/api/ipam/racks/items", { rack_id: id, kind: d.newgear, ...on });
+        else if (d.gear) await post("/api/ipam/racks/items", { id: d.gear, ...on });
+        else return toast("That mounts on the rails - drop it on a free unit.");
+        await showRack(id);
+      } catch (e) { toast(e.message); }
+    };
+    elev.addEventListener("dragover", (e) => { const s = target(e); if (s) { e.preventDefault(); s.classList.add("drop-hi"); } });
+    elev.addEventListener("dragleave", (e) => { const s = target(e); if (s && !s.contains(e.relatedTarget)) s.classList.remove("drop-hi"); });
     elev.addEventListener("drop", (e) => {
-      const s = e.target.closest(".rack-slot[data-dropu]"); if (!s) return;
+      const s = target(e); if (!s) return;
       e.preventDefault(); s.classList.remove("drop-hi");
       let d; try { d = JSON.parse(e.dataTransfer.getData("text/plain")); } catch (x) { return; }
+      if (s.dataset.shelf) return d && putOnShelf(d, s, e.clientX);
+      if (d && (d.newgear || d.gear)) return toast("That has no rack ears - drop it on a shelf.");
       if (d && d.preset != null) {   // a ready-made item from the palette
         const p = ITEM_PRESETS[d.preset];
         if (p) post("/api/ipam/racks/items", { ...p, rack_id: id, rack_u: +s.dataset.dropu, rack_face: curFace(r) }).then(() => showRack(id)).catch((x) => toast(x.message));
@@ -1479,7 +1532,7 @@ function devicePalette(devices) {
     box.appendChild(el("p", "muted small", "No unplaced devices for this rack. Click + New device to add one, or assign existing devices to this rack's client."));
     return box;
   }
-  box.appendChild(el("p", "muted small", "Drag a device onto a free unit. Set its height first if it's taller than 1U."));
+  box.appendChild(el("p", "muted small", "Drag a device onto a free unit, or onto a shelf if it has no rack ears. Set its height first if it's taller than 1U."));
   devices.forEach((d) => {
     const chip = el("div", "pal-dev"); chip.dataset.dev = d.id;
     const grip = el("span", "pal-grip", "⠿"); grip.draggable = true; grip.title = "Drag onto the rack"; chip.appendChild(grip);
@@ -1516,7 +1569,7 @@ function linkDialog(fromId, l) {
   });
 }
 // Panels & accessories: ready-made items to drag onto the rack, or "Custom item" for anything else
-function itemPalette(rackId) {
+function itemPalette(rackId, shelves) {
   const box = el("div", "rack-palette");
   const hd = el("div", "rack-palette-head", "Panels & accessories");
   const add = el("button", "btn tiny", "+ Custom item"); add.dataset.newitem = rackId; hd.appendChild(add); box.appendChild(hd);
@@ -1528,12 +1581,66 @@ function itemPalette(rackId) {
     c.appendChild(el("span", "pal-item-sw")); c.appendChild(el("span", "pal-item-name", itemLabel(p)));
     c.appendChild(el("span", "pal-item-u", p.rack_height + "U")); grid.appendChild(c);
   });
-  box.appendChild(grid); return box;
+  box.appendChild(grid);
+  box.appendChild(el("div", "rack-palette-head shelf-head", "On a shelf"));
+  box.appendChild(el("p", "muted small", shelves ? "Small gear with no rack ears: drag it onto a shelf. Something with an address, like a managed switch, is better added under Devices and dragged onto the shelf from there."
+    : "Cable modems, small switches and other gear with no rack ears stand on a shelf. Drag a Shelf into the rack first."));
+  if (shelves) {
+    const g2 = el("div", "pal-items");
+    Object.entries(GEAR).forEach(([kind, [label, w]]) => {
+      const c = el("div", "pal-item"); c.draggable = true; c.dataset.gearpreset = kind; c.title = "Drag onto a shelf";
+      c.appendChild(el("span", "pal-item-sw")); c.appendChild(el("span", "pal-item-name", label)); c.appendChild(el("span", "pal-item-u", fmtLen(w))); g2.appendChild(c);
+    });
+    box.appendChild(g2);
+  }
+  return box;
+}
+// Something standing on a shelf: x = a device or gear already there, or null to add gear to shelf `sid`
+function shelfDialog(sid, x, after) {
+  const r = rackCache, box = el("div"), gear = !x || x.gear, shelves = shelvesOf(r);
+  const kind = sel("f_gkind", Object.entries(GEAR).map(([value, [label]]) => ({ value, label })), x?.gear ? x.kind : "modem");
+  let exact = x ? x.shelf_w : GEAR.modem[1], shown = lenValue(exact);   // the box shows whole inches: untouched, the exact width is kept
+  const width = inp("f_gw", shown);
+  if (gear) {
+    const r1 = el("div", "field-row"); r1.appendChild(field("What it is", kind)); r1.appendChild(field("Name", inp("f_gname", x?.name || "", "optional - e.g. ISP modem"))); box.appendChild(r1);
+    kind.addEventListener("change", () => { if (width.value !== shown) return; exact = GEAR[kind.value][1]; width.value = shown = lenValue(exact); });   // a width you typed stays
+  }
+  const where = sel("f_gshelf", shelves.map((s) => ({ value: s.id, label: shelfLabel(s) })), x?.shelf_id || sid);
+  const spot = sel("f_gpos", [], ""), n = (id) => onShelf(r, +id).filter((y) => !(x && y.id === x.id && !!y.gear === !!x.gear));
+  const spots = () => {   // "Left end", "After <name>" ...
+    spot.textContent = ""; const others = n(where.value);
+    [["Left end", 0], ...others.map((o, i) => ["After " + (o.name || itemLabel(o)), i + 1])].forEach(([t, v]) => { const o = el("option", null, t); o.value = v; spot.appendChild(o); });
+    spot.value = x && +where.value === x.shelf_id ? x.shelf_pos : others.length;
+  };
+  where.addEventListener("change", spots); spots();
+  const r2 = el("div", "field-row"); r2.appendChild(field("Shelf", where)); r2.appendChild(field("Position", spot)); r2.appendChild(field("Width", width)); box.appendChild(r2);
+  if (gear) box.appendChild(field("Notes", inp("f_gnotes", x?.notes || "", "optional - e.g. account or circuit number")));
+  if (!x) box.appendChild(el("p", "muted small", "To put a device from the IPAM list here, drag it onto the shelf or use + Place device."));
+  openDlg(x ? "Change " + (x.name || itemLabel(x)) : "Put on the shelf", box, async () => {
+    const at = { shelf_id: +where.value, shelf_pos: +spot.value, shelf_w: width.value === shown ? exact : lenField("f_gw", "Width") };
+    if (gear) await post("/api/ipam/racks/items", { id: x?.id, rack_id: r.id, kind: kind.value, name: $("f_gname").value, notes: $("f_gnotes").value, ...at });
+    else await post("/api/ipam/racks/place", { rack_id: r.id, device_id: x.id, ...at });
+    await (after ? after() : showRack(r.id));
+  });
 }
 let rackCache = null;   // the rack whose elevation is showing (its items, for the edit dialog)
 const faceSel = (id, v) => sel(id, [{ value: "front", label: "Front" }, { value: "rear", label: "Rear" }], v || "front");
 const curFace = (r) => (r.form === "four_post" ? rackFace : "front");
-function itemDialog(rackId, it) {
+// Double-click (or Properties) in the 3D rack view: the dialog for that device, panel or piece of gear, then back to 3D
+async function openProps(kind, id, rackId) {
+  const back = () => Loc3D.show(Loc3D.here());
+  try {
+    if (kind === "dev") {
+      const d = ((await api("/api/ipam/devices")).devices || []).find((x) => x.id === id);
+      return d ? deviceDialog(d, null, back) : toast("That device isn't in IPAM any more.");
+    }
+    rackCache = await api("/api/ipam/racks/" + rackId);
+    const it = rackCache.items.find((x) => x.id === id);
+    if (!it) return toast("That isn't in the rack any more.");
+    return it.shelf_id ? shelfDialog(it.shelf_id, { ...it, gear: true }, back) : itemDialog(rackId, it, back);
+  } catch (e) { toast(e.message); }
+}
+function itemDialog(rackId, it, after) {
   const box = el("div");
   const kind = sel("f_ikind", Object.entries(ITEM_KINDS).map(([value, label]) => ({ value, label })), it?.kind || "patch");
   const row1 = el("div", "field-row"); row1.appendChild(field("Type", kind));
@@ -1560,7 +1667,7 @@ function itemDialog(rackId, it) {
     await post("/api/ipam/racks/items", { id: it?.id, rack_id: rackId, kind: kind.value, ports: ports.value, media: media.value, vented: vent.value === "1",
       rack_height: +$("f_ih").value, rack_u: +$("f_iu").value || 0, name: $("f_iname").value, notes: $("f_inotes").value,
       rack_face: $("f_iface") ? $("f_iface").value : "front" });
-    await showRack(rackId);
+    await (after ? after() : showRack(rackId));
   });
 }
 async function rackDialog(k, fixedRoomId) {
@@ -1615,10 +1722,15 @@ async function placeDialog(rackId) {
   if (!avail.length) { box.appendChild(el("p", "muted small", "No unplaced devices for this rack. Add devices on the Devices tab first (or assign them to this rack's client).")); openDlg("Place device", box, null); return; }
   const devOpts = avail.map((d) => ({ value: d.id, label: d.name + (d.type ? " (" + d.type + ")" : "") }));
   box.appendChild(field("Device", sel("f_dev", devOpts, "")));
-  box.appendChild(field("Bottom unit (U)", inp("f_u", "1", "lowest U it occupies")));
-  box.appendChild(field("Height (U)", inp("f_h", "1", "how many U tall")));
-  if (rackCache?.form === "four_post") box.appendChild(field("Side", faceSel("f_face", rackFace)));
+  const shelves = shelvesOf(rackCache), where = sel("f_where", [{ value: "", label: "On the rails" }, ...shelves.map((s) => ({ value: s.id, label: "On " + shelfLabel(s) }))], "");
+  if (shelves.length) box.appendChild(field("Where", where));
+  const rails = el("div"); box.appendChild(rails);
+  rails.appendChild(field("Bottom unit (U)", inp("f_u", "1", "lowest U it occupies")));
+  rails.appendChild(field("Height (U)", inp("f_h", "1", "how many U tall")));
+  if (rackCache?.form === "four_post") rails.appendChild(field("Side", faceSel("f_face", rackFace)));
+  where.addEventListener("change", () => { rails.hidden = !!where.value; });
   openDlg("Place device", box, async () => {
+    if (where.value) { await post("/api/ipam/racks/place", { rack_id: rackId, device_id: +$("f_dev").value, shelf_id: +where.value }); return showRack(rackId); }
     await post("/api/ipam/racks/place", { rack_id: rackId, device_id: +$("f_dev").value, rack_u: +$("f_u").value, rack_height: +$("f_h").value,
       rack_face: $("f_face") ? $("f_face").value : "front" });
     await showRack(rackId);
@@ -1703,7 +1815,7 @@ async function init() {
       "newsubnet", "editsubnet", "splitsubnet", "newaddr", "syncorg", "delsubnet", "editaddr", "deladdr",
       "newdevice", "editdevice", "deldevice", "newlocation", "editlocation", "dellocation",
       "newbuilding", "editbuilding", "delbuilding", "newroom", "editroom", "delroom", "newroomrack",
-      "newrack", "editrack", "delrack", "placedev", "unplace", "newitem", "delitem", "edititem", "newrackdev", "newlink", "editlink", "dellink", "hidelink", "rackface"].some((k) => t.dataset[k] != null))) return;
+      "newrack", "editrack", "delrack", "placedev", "unplace", "newitem", "delitem", "edititem", "addgear", "newrackdev", "newlink", "editlink", "dellink", "hidelink", "rackface"].some((k) => t.dataset[k] != null))) return;
     // Racks
     if (t.dataset.openrack != null) { rackReturn = null; return showRack(+t.dataset.openrack); }
     if (t.dataset.roomrack != null) { rackReturn = { ...locNav }; return showRack(+t.dataset.roomrack); }
@@ -1731,8 +1843,18 @@ async function init() {
       const k = rackCache;
       return deviceDialog(null, { org_id: k.org_id, location_id: k.location_id || k.loc_id }, () => showRack(k.id));
     }
-    if (t.dataset.delitem != null) { await post("/api/ipam/racks/items/" + t.dataset.delitem + "/delete"); if (rackOpen) await showRack(rackOpen); return; }
-    const ei = t.closest("[data-edititem]");
+    if (t.dataset.addgear != null) return shelfDialog(+t.dataset.addgear, null);
+    if (t.dataset.delitem != null) {
+      const on = onShelf(rackCache || {}, +t.dataset.delitem);
+      if (on.length && !confirm("Take this shelf out? " + on.map((x) => x.name || itemLabel(x)).join(", ") + (on.length > 1 ? " are" : " is") + " on it. IPAM devices go back to the Devices list; the rest is removed with the shelf.")) return;
+      await post("/api/ipam/racks/items/" + t.dataset.delitem + "/delete"); if (rackOpen) await showRack(rackOpen); return;
+    }
+    const st = t.dataset.unplace == null && t.closest("[data-shelfthing]");
+    if (st && !readonly) {
+      const [k, n] = st.dataset.shelfthing.split(":"), from = k === "gear" ? rackCache.items : rackCache.units, x = from.find((y) => y.id === +n);
+      return x && shelfDialog(x.shelf_id, k === "gear" ? { ...x, gear: true } : x);
+    }
+    const ei = t.dataset.unplace == null && t.closest("[data-edititem]");
     if (ei && !readonly) return itemDialog(rackOpen, (rackCache?.items || []).find((x) => x.id === +ei.dataset.edititem));
     if (t.dataset.rack3d != null) {   // elevation -> the rack in 3D (switches Locations to 3D, which is remembered)
       const k = await api("/api/ipam/racks/" + t.dataset.rack3d);

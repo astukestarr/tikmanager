@@ -3,6 +3,27 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.27.0-beta.5 - 2026-12-12
+
+- **Put things on a shelf.** Cable modems, fiber ONTs, 5- and 8-port switches and other gear with no rack ears can now
+  stand on a shelf in a rack, several side by side. Drag them from the new **On a shelf** list, or drag an IPAM device
+  onto the shelf. Click one to set its name, width and position; drag it to move it along or to another shelf. They show
+  in 3D too, and cables run to the device itself.
+- Moving a shelf moves what's on it. Taking a shelf out puts its devices back in the unplaced list.
+- **Give a building you already made its real shape.** With **Shapes from map**, pick your building under **Use it for**
+  and it takes the shape from the map, keeping its rooms, racks and equipment. They move together to fit; any room that
+  still doesn't fit is named so you can move it, where saving used to be refused. Doors in the outside wall need placing
+  again.
+- **Move around in 3D.** Scrolling now zooms in on whatever the mouse points at, and you can slide the view up, down and
+  sideways: right-drag, the arrow keys, or the new ▲ ▼ buttons. Zoomed in on a rack, picking a device in the list brings
+  it to the middle. You can zoom in further, and on a phone or tablet pinch and two-finger drag work.
+- **Double-click a device in the 3D rack** to open its properties (or use **Properties** on its card). Works for patch
+  panels and things on a shelf too.
+- **Shapes from map** shows a spinner while it waits for OpenStreetMap.
+- In the API, `units[]` of a rack says whether a device stands on a shelf (`on_shelf`).
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button.
+
 ## 4.27.0-beta.4 - 2026-12-12
 
 - **Equipment that isn't in a rack.** The floor plan and the site plan have a new **Equipment** tool: access points,

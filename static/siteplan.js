@@ -43,6 +43,18 @@ window.SitePlan = (function () {
     const ring = box ? [[0, 0], [w, 0], [w, d], [0, d]] : Q.map(([x, y]) => [r1(x - x1), r1(y - y1)]);
     return { ring, w, d, cx: mx * c - my * s, cy: mx * s + my * c, turn: (ang + 360) % 360, shape: box ? { width_cm: r1(w), depth_cm: r1(d) } : { outline: ring } };
   }
+  // The same footprint on the same spot, its plan turned a quarter at a time, to lie the way building b's own plan does:
+  // wide where it was wide, its front towards the same side.
+  function likePlan(f, b) {
+    const ways = [f];
+    for (let i = 0; i < 3; i++) {
+      const p = ways[i], ring = p.ring.map(([x, y]) => [r1(y), r1(p.w - x)]);
+      ways.push({ ...p, ring, w: p.d, d: p.w, turn: (p.turn + 90) % 360, shape: p.shape.outline ? { outline: ring } : { width_cm: p.shape.depth_cm, depth_cm: p.shape.width_cm } });
+    }
+    const off = (a) => { const q = Math.abs(a - (b.turn || 0)) % 360; return Math.min(q, 360 - q); }, long = (x) => (x.w > x.d * 1.1 ? 1 : x.d > x.w * 1.1 ? -1 : 0);
+    const same = ways.filter((x) => !b.w || !long(b) || !long(x) || long(x) === long(b));
+    return same.sort((x, y) => off(x.turn) - off(y.turn))[0];
+  }
 
   let st = null;   // the open editor (see open())
 
@@ -300,7 +312,9 @@ window.SitePlan = (function () {
   function mapSide(S) {
     const c = el("div", "l3-detail fp-card"), btn = (t, k, v, p) => { const b = el("button", "btn tiny" + (p ? " primary" : ""), t); b.type = "button"; b.dataset[k] = v; b.disabled = !!st.busy; return b; };
     c.appendChild(el("h3", null, "Shapes from the map"));
-    if (st.busy) c.appendChild(el("p", "small", st.busy));
+    if (st.busy) {   // looking something up: a spinner, so it's plain that it's still going
+      const p = el("div", "spin-row small"); p.setAttribute("role", "status"); p.appendChild(el("span", "spinner")); p.appendChild(el("span", null, st.busy)); c.appendChild(p);
+    }
     if (!st.origin) {
       const q = el("input"); q.value = st.q ?? st.loc.address ?? ""; q.dataset.spq = "1"; c.appendChild(fieldRow("Address", q));
       const a = el("div", "l3-acts"); a.appendChild(btn("Look up", "splook", "1", !st.found)); c.appendChild(a);
@@ -318,10 +332,15 @@ window.SitePlan = (function () {
       const f = shapeOf(m.pts);
       c.appendChild(el("h3", null, m.name || m.address || "Building"));
       c.appendChild(el("p", "muted small", [fmtLen(f.w) + " × " + fmtLen(f.d), fmtArea(areaOf(f.ring)), m.floors ? m.floors + (m.floors > 1 ? " floors" : " floor") : ""].filter(Boolean).join(" · ")));
-      const s = el("select"); s.dataset.spas = "1"; [["", "A new building"], ...st.bldgs.filter((b) => !b.shape).map((b) => [b.id, "The shape of " + b.name])].forEach(([v, t]) => { const o = el("option", null, t); o.value = v; s.appendChild(o); });
-      const first = st.bldgs.find((b) => !b.placed && !b.touched); if (first) s.value = String(first.id);
-      c.appendChild(fieldRow("Use it as", s));
-      const n = el("input"); n.dataset.spnew = "1"; n.value = m.name || m.address || "Building " + (st.bldgs.length + 1); c.appendChild(fieldRow("Name (new building)", n));
+      const s = el("select"); s.dataset.spas = "1"; [...st.bldgs.filter((b) => b.id > 0 || !b.shape).map((b) => [b.id, b.name + " - the building you already have"]), ["", "A new building"]].forEach(([v, t]) => { const o = el("option", null, t); o.value = v; s.appendChild(o); });
+      // most likely: one that isn't on the plan yet, the one standing about here, or the only one there is
+      const free = st.bldgs.filter((b) => b.id > 0 && !b.shape), guess = free.find((b) => !b.placed && !b.touched) || free.find((b) => Math.hypot(b.cx - f.cx, b.cy - f.cy) < Math.max(f.w, f.d) / 2) || (free.length === 1 && st.bldgs.length === 1 ? free[0] : null);
+      s.value = guess ? String(guess.id) : "";
+      c.appendChild(fieldRow("Use it for", s));
+      const n = el("input"); n.dataset.spnew = "1"; n.value = m.name || m.address || "Building " + (st.bldgs.length + 1);
+      const nf = fieldRow("Name", n), keep = el("p", "muted small", "Its rooms, racks and equipment stay in it, moved together to fit the new shape. Doors in its outside wall need placing again.");
+      const which = () => { nf.hidden = !!s.value; keep.hidden = !s.value; }; s.addEventListener("change", which); which();
+      c.appendChild(nf); c.appendChild(keep);
       const a = el("div", "l3-acts"); a.appendChild(btn("Use this shape", "spuse", "1", true)); c.appendChild(a);
     } else if (st.map) c.appendChild(el("p", "muted small", st.map.buildings.length ? "Found " + st.map.buildings.length + (st.map.buildings.length > 1 ? " buildings" : " building") + " (blue). Click one on the plan to use it." : "No buildings drawn there on OpenStreetMap - draw the outline on the building's floor plan instead."));
     c.appendChild(el("p", "muted small", "Building shapes © OpenStreetMap contributors (ODbL). Only the address and its spot on the map are sent, when you click."));
@@ -351,10 +370,11 @@ window.SitePlan = (function () {
     });
   }
   function useShape() {
-    const m = st.map.buildings[st.cand], as = st.side.querySelector("[data-spas]").value, name = st.side.querySelector("[data-spnew]").value.trim(), f = shapeOf(m.pts);
-    let b = as ? st.bldgs.find((x) => x.id === +as) : null;
+    const m = st.map.buildings[st.cand], as = st.side.querySelector("[data-spas]").value, name = st.side.querySelector("[data-spnew]").value.trim();
+    let f = shapeOf(m.pts), b = as ? st.bldgs.find((x) => x.id === +as) : null;
     if (!b) { if (!name) return toast("Give the new building a name."); b = { id: -(++st.newB), name, address: m.address }; st.bldgs.push(b); }
     const held = b.ring ? Fixtures.hold(st.gear.list, b, 60) : [];
+    if (b.ring) f = likePlan(f, b);
     Object.assign(b, f, { sized: true, touched: true, shape: { ...f.shape, floors: m.floors || 1 } });
     Fixtures.carry(held, b); st.moved.add(b.id); m.used = true; st.cand = null; st.dirty = true; draw(); side();
   }
@@ -531,9 +551,9 @@ window.SitePlan = (function () {
       site_x_cm: r1(b.cx), site_y_cm: r1(b.cy), site_turn: r1(b.turn) })), ...st.gear.body() };
     if (st.newOrigin) body.origin = st.origin;
     if (st.featsChanged) body.features = st.feats.map((f) => ({ kind: f.kind, name: f.name || "", pts: f.pts.map(([x, y]) => [r1(x), r1(y)]), ...(isLine(f.kind) ? { width: r1(f.width) } : {}) }));
-    try { await post("/api/ipam/locations/" + st.loc.id + "/site", body); }
+    let r; try { r = await post("/api/ipam/locations/" + st.loc.id + "/site", body); }
     catch (e) { toast(e.message); return; }
-    toast("Site plan saved.");
+    toast("Site plan saved." + (r.outside?.length ? " These rooms don't fit the new shape - move them on the building's Floor plan: " + r.outside.join(", ") + "." : ""));
     close(true);
   }
   function drop() { st = null; }
