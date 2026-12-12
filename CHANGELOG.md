@@ -3,6 +3,25 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.26.0 - 2026-12-11
+
+- **Links between devices, drawn in 3D.** In a rack's 3D view, pick a device and click **+ Link** to record a cable to
+  another placed device - its port, the other end's port, and copper, fiber, DAC or wireless. In the room view cables rise
+  out of the racks and run across a cable tray at the right height; in the rack view they run down the side of the rails,
+  and cables to other racks leave through the roof. Each device lists its links (Edit / ×). Links between managed
+  MikroTiks that see each other as neighbours (MNDP / LLDP, matched by management IP or name) appear on their own.
+- **Gear on the back of a rack.** A 4-post rack's elevation page has a **Front / Rear** switch, and new devices and panels go
+  on the side you're looking at. Shallow gear (switches, patch panels, blanks, PDUs) can share a unit with something on the
+  other side; full-depth gear (servers, storage, UPS, rack monitor drawers, shelves) fills the unit front to back and shows
+  greyed on the other side. Free units say what's behind them. In 3D, rear gear hangs from the rear rails, and a cabinet's
+  back door is see-through up close. **Filled** counts each unit once, whichever side it's used on.
+- **+ New device on the rack page.** The Devices box has a **+ New device** button that creates a device for the rack's
+  client and location, so it lands in the list ready to drag in.
+- In-app Manual updated.
+
+Safe to upgrade with the button (adds one table and a column on rack devices and rack items automatically; everything
+already in a rack stays on the front). Same as 4.26.0-beta.1.
+
 ## 4.26.0-beta.1 - 2026-12-11
 
 - **Links between devices, drawn in 3D.** In a rack's 3D view, pick a device and click **+ Link** to record a cable to

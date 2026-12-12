@@ -7,7 +7,8 @@ on-demand diagnostics, keep them secure and compliant, and give people remote ac
 
 - **IPAM** - a full IP Address Management workspace that **discovers** subnets, live IP usage and VLANs from your
   managed MikroTiks and UniFi/UISP, with a visual IP map, a capacity dashboard, VLANs, VRFs, devices and more - plus
-  your sites, buildings, rooms and racks **in 3D**, drawn to scale, with patch panels, blanks and every device in its units.
+  your sites, buildings, rooms and racks **in 3D**, drawn to scale, with patch panels, blanks, gear front and back, and every device in its units -
+  and the cables between devices drawn from rack to rack.
 - **Network collectors** - a lightweight agent you push from PowerShell or an RMM to a box at a client that has **no**
   MikroTik or UniFi, so its network (and, over SNMP, its devices and VLANs) still shows up in IPAM.
 - **A global Customer selector** - pick one client and the whole app follows, so you can focus on one at a time.
@@ -487,8 +488,15 @@ devices, locations and racks - and a **visual map of every IP** (used, reserved,
   2-post, wall-mount; enclosed or open), height off the floor and position, then **Arrange racks** by dragging them on the
   floor. Devices linked to a managed router show online / offline lights. Lengths in feet or metres, per person.
 - **Rack elevations.** Drag devices into rack units, and from **Panels & accessories** add patch panels (16/24/48-port,
-  copper or fiber), solid or vented blanking panels, KVM switches, rack monitors, cable managers and shelves. **3D view**
-  shows the same rack standing in its room.
+  copper or fiber), solid or vented blanking panels, KVM switches, rack monitors, cable managers and shelves. **+ New
+  device** creates a device for the rack's client and location, ready to drag in. **3D view** shows the same rack standing
+  in its room.
+- **Front and rear.** A 4-post rack has a **Front / Rear** switch: shallow gear (switches, patch panels, blanks) can share a
+  unit back-to-back, while full-depth gear (servers, storage, UPS, monitor drawers, shelves) takes the unit on both sides.
+  Turn the rack around in 3D to see the back.
+- **Links between devices.** In 3D, pick a device and **+ Link** it to another (ports, copper / fiber / DAC / wireless).
+  Cables run across trays from rack to rack in the room view. Links between managed MikroTiks that see each other as
+  neighbours appear on their own.
 
 ## Network collectors: clients with no MikroTik or UniFi
 
