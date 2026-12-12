@@ -492,7 +492,8 @@ CREATE TABLE IF NOT EXISTS ipam_device_types (        -- catalog of IPAM device 
 CREATE TABLE IF NOT EXISTS ipam_locations (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, address TEXT, lat REAL, lon REAL,
   org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL, notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL,
-  site TEXT                                             -- the site plan's grounds: JSON [{kind: lawn|parking|plaza|water|road|path, name, pts: [[x, y] cm], width}]
+  site TEXT,                                            -- the site plan's grounds: JSON [{kind: lot|lawn|parking|plaza|water|trees|road|path|fence, name, pts: [[x, y] cm], width}]
+  site_lat REAL, site_lon REAL                          -- where the site plan's 0, 0 is on the map (set when shapes were taken from OpenStreetMap)
 );
 CREATE TABLE IF NOT EXISTS ipam_buildings (           -- a building at a location; every location gets one ("Main Office") by default
   id INTEGER PRIMARY KEY, name TEXT NOT NULL,
@@ -541,11 +542,22 @@ CREATE TABLE IF NOT EXISTS ipam_rack_items (           -- passive gear in a rack
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL
 );
 CREATE INDEX IF NOT EXISTS ipam_rack_items_rack ON ipam_rack_items(rack_id);
+CREATE TABLE IF NOT EXISTS ipam_fixtures (             -- equipment that isn't in a rack: on a wall, ceiling, pole or the ground (cameras, ONTs, panels, signs ...)
+  id INTEGER PRIMARY KEY, location_id INTEGER NOT NULL REFERENCES ipam_locations(id) ON DELETE CASCADE,
+  building_id INTEGER REFERENCES ipam_buildings(id) ON DELETE CASCADE, floor INTEGER,   -- NULL: outdoors, on the location's site plan
+  kind TEXT NOT NULL, name TEXT, model TEXT,            -- kind: a key of KINDS in static/fixtures.js
+  mount TEXT NOT NULL DEFAULT 'wall',                   -- wall | ceiling | floor | pole
+  x_cm REAL NOT NULL, y_cm REAL NOT NULL,               -- on the building's floor plan, or the site plan
+  z_cm REAL NOT NULL DEFAULT 0, turn REAL NOT NULL DEFAULT 0, width_cm REAL,   -- height off the floor; facing (0 = towards the front); width when not the usual
+  device_id INTEGER REFERENCES ipam_devices(id) ON DELETE SET NULL,   -- optional: the same thing in the IPAM device list
+  notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL
+);
+CREATE INDEX IF NOT EXISTS ipam_fixtures_loc ON ipam_fixtures(location_id);
 CREATE TABLE IF NOT EXISTS ipam_links (                -- a cable between two IPAM devices (switch uplinks, router to switch ...), drawn in 3D
   id INTEGER PRIMARY KEY,
   a_id INTEGER NOT NULL REFERENCES ipam_devices(id) ON DELETE CASCADE, a_port TEXT,
   b_id INTEGER NOT NULL REFERENCES ipam_devices(id) ON DELETE CASCADE, b_port TEXT,
-  media TEXT NOT NULL DEFAULT 'copper',                 -- copper | fiber | dac | wireless
+  media TEXT NOT NULL DEFAULT 'copper',                 -- copper | fiber | dac | wireless | none (a found link that isn't real)
   notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL
 );
 CREATE INDEX IF NOT EXISTS ipam_links_a ON ipam_links(a_id);
@@ -642,8 +654,11 @@ class DB:
                              ("address", "TEXT"), ("site_x_cm", "REAL"), ("site_y_cm", "REAL"), ("site_turn", "REAL NOT NULL DEFAULT 0")):
                 if col not in bcols:
                     c.execute(f"ALTER TABLE ipam_buildings ADD COLUMN {col} {ddl}")
-        if "ipam_locations" in tables and "site" not in {r[1] for r in c.execute("PRAGMA table_info(ipam_locations)")}:   # 4.27: site plan grounds
-            c.execute("ALTER TABLE ipam_locations ADD COLUMN site TEXT")
+        if "ipam_locations" in tables:   # 4.27: site plan grounds and where the plan is on the map
+            lcols = {r[1] for r in c.execute("PRAGMA table_info(ipam_locations)")}
+            for col, ddl in (("site", "TEXT"), ("site_lat", "REAL"), ("site_lon", "REAL")):
+                if col not in lcols:
+                    c.execute(f"ALTER TABLE ipam_locations ADD COLUMN {col} {ddl}")
         if "users" in tables and "entra_oid" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:
             c.execute("ALTER TABLE users ADD COLUMN entra_oid TEXT")
         if "users" in tables and "prefs" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:

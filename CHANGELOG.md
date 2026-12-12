@@ -3,6 +3,31 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.27.0-beta.4 - 2026-12-12
+
+- **Equipment that isn't in a rack.** The floor plan and the site plan have a new **Equipment** tool: access points,
+  cameras, fiber ONTs, cable modems, cell repeaters, access control / alarm / fire panels, door readers, mini splits,
+  ground bars, battery backups and more - on a wall, the ceiling, the floor or a pole, at the height you set. Outdoors:
+  gates, LED signs, light poles, EV chargers, utility boxes. Wall-mounted things jump onto the nearest wall, cameras
+  show which way they look, and moving a room or building takes its equipment along. Type any make and model, or pick
+  from 550 Ubiquiti ones. Link a piece to its IPAM device to see its address and whether it's online.
+- **Building shapes from the map.** On the site plan, **Shapes from map** looks up the address and offers the building
+  outlines, roads, paths and car parks OpenStreetMap has there. Click one to use its shape. Nothing is sent until you
+  click, and then only the address and its position.
+- **Lot lines and fences.** Draw the property line, or type the lot's width and depth; its area shows in the list.
+- **Doors go through shared walls.** Put two rooms side by side and a door in one opens into the other. Rooms now snap
+  against each other when you drag or resize them.
+- **Links between switches are right.** MikroTik discovery is passed on by switches, so every device on a flat network
+  appeared to be cabled to every other one. TikManager now works out which are directly connected from the ports they're
+  seen on. **Hide** on a device's card removes one it still gets wrong. In a rack, each cable is drawn as its own loop
+  from device to device.
+- **Racks look more like racks.** Servers and storage show drive bays, a UPS its vents and display, and **Drawer** is a
+  new accessory.
+- In-app Manual updated.
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button (adds an equipment table and map position
+columns automatically).
+
 ## 4.27.0-beta.3 - 2026-12-11
 
 - **Doors where they really are.** On the floor plan, the new **Doors** tool adds a door wherever you click a room's

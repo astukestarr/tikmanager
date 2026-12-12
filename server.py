@@ -37,6 +37,7 @@ from vpn import VpnError, Vpns
 from wgbuild import WgBuilds, WgError
 from diagnostics import Diagnostics
 import diagbundle
+import osmshapes
 from ipam import Ipam, IpamError
 from ipsecbuild import IpsecBuilds, IpsecError
 from mplsbuild import MplsBuilds, MplsCores, MplsError
@@ -1304,8 +1305,11 @@ class Handler(BaseHTTPRequestHandler):
                 ipam.vrf_delete(int(m.group(1))); return self.json({"ok": True})
             if path == "/api/ipam/locations":
                 return self.json({"id": ipam.location_save(b, who)})
+            if path == "/api/ipam/map-shapes":   # only when someone clicks Get shapes: the spot and a radius go to OpenStreetMap
+                return self.json(osmshapes.fetch(b.get("origin"), b.get("around"), b.get("radius")))
             if m := re.fullmatch(r"/api/ipam/locations/(\d+)/site", path):   # the site plan editor: buildings placed, grounds drawn
-                changed = ipam.site_plan(int(m.group(1)), b.get("buildings"), b.get("features"), who)
+                changed = ipam.site_plan(int(m.group(1)), b.get("buildings"), b.get("features"), who,
+                                         b.get("fixtures"), b.get("fixtures_removed"), b.get("origin"))
                 db.audit(who, "ipam site plan saved", f"location {m.group(1)}", self.client_ip(), detail=", ".join(changed))
                 return self.json({"ok": True})
             if m := re.fullmatch(r"/api/ipam/locations/(\d+)/delete", path):
@@ -1317,7 +1321,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ipam/rooms":
                 return self.json({"id": ipam.room_save(b, who)})
             if m := re.fullmatch(r"/api/ipam/buildings/(\d+)/plan", path):   # the floor plan editor: rooms drawn, moved, resized
-                created, changed = ipam.building_plan(int(m.group(1)), b.get("floor"), b.get("rooms"), who, b.get("outline"), b.get("entrances"))
+                created, changed = ipam.building_plan(int(m.group(1)), b.get("floor"), b.get("rooms"), who, b.get("outline"), b.get("entrances"),
+                                                      b.get("fixtures"), b.get("fixtures_removed"))
                 db.audit(who, "ipam floor plan saved", f"building {m.group(1)}", self.client_ip(),
                          detail=", ".join(changed) + (f" ({len(created)} new)" if created else ""))
                 return self.json({"ok": True, "created": created})

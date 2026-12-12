@@ -17,8 +17,8 @@ window.Loc3D = (function () {
   const tcol = (u) => (TYPES[u.icon] || TYPES.other)[0];
   // a short name for the front of an unnamed item in 3D (the full one is in the tooltip and side panel)
   const shortItem = (it) => ({ patch: (it.ports ? it.ports + "-port " : "") + (it.media === "fiber" ? "fiber PP" : "PP"), kvm: (it.ports ? it.ports + "-port " : "") + "KVM",
-    console: "KVM console", cable: "Cable mgr", shelf: "Shelf" })[it.kind] || it.label;
-  const ITEM_DEPTH = { patch: 12, blank: 1, kvm: 28, console: 62, cable: 8, shelf: 50 };   // cm, front to back
+    console: "KVM console", cable: "Cable mgr", shelf: "Shelf", drawer: "Drawer" })[it.kind] || it.label;
+  const ITEM_DEPTH = { patch: 12, blank: 1, kvm: 28, console: 62, cable: 8, shelf: 50, drawer: 45 };   // cm, front to back
   const tdep = (u) => (TYPES[u.icon] || TYPES.other)[1];
   const ORG_COLORS = ["#2f7cf6", "#0e9f9a", "#8b5cf6", "#e8611a", "#2e9d5b", "#c2185b", "#0891b2", "#a16207"];
   const LEVELS = ["All locations", "Location", "Building", "Room", "Rack"];
@@ -209,7 +209,7 @@ window.Loc3D = (function () {
       const fr = rear(u) ? b.faces.back : b.faces.front;
       if (opts.detail) {
         fr.appendChild(el("span", "nm", u.name));
-        fr.appendChild(el("span", ["router", "switch", "firewall", "gateway"].includes(u.icon) ? "ports" : "gap"));
+        fr.appendChild(el("span", ["router", "switch", "firewall", "gateway"].includes(u.icon) ? "ports" : ["server", "storage"].includes(u.icon) ? "bays" + (u.rack_height > 1 ? " tall" : "") : u.icon === "ups" ? "grille" : "gap"));
       }
       if (u.status) fr.appendChild(el("span", "pled"));
       if (opts.detail && selDev && selDev.id === u.id) b.classList.add("sel");
@@ -232,9 +232,19 @@ window.Loc3D = (function () {
       if (opts.detail && selItem && selItem.id === it.id) b.classList.add("sel");
     }
     if (opts.detail) {   // cables between devices in this rack: down the right-hand side, with a stub into each device
-      const at = placed(), mid = (u) => z0 + (u.rack_u - 1 + u.rack_height / 2) * U_CM;
-      links.filter((l) => at[l.a]?.k === k && at[l.b]?.k === k).forEach((l, i) => {
-        const za = mid(at[l.a].u), zb = mid(at[l.b].u), lo = Math.min(za, zb), x = dx0 + RAIL_W + 0.6 + (i % 4) * 1.1, y = yF + 0.6 + (i % 4) * 0.5;
+      // Each is its own loop from one device to the next: short ones nearest the rack, and two that pass each other get
+      // lanes of their own, so they never look like one trunk. Plugs on a device are spread over its height for the same reason.
+      const at = placed(), inRack = links.filter((l) => at[l.a]?.k === k && at[l.b]?.k === k), away = links.filter((l) => (at[l.a]?.k === k) !== (at[l.b]?.k === k) && at[l.a] && at[l.b]);
+      const base = (u) => z0 + (u.rack_u - 1) * U_CM, plug = (l, u) => {   // the height of link l's plug on device u: upward cables leave from the top half
+        const height = (q) => { const o = at[q.a === u.id ? q.b : q.a]; return o.k === k ? o.u.rack_u : 1000; };
+        const mine = [...inRack, ...away].filter((q) => q.a === u.id || q.b === u.id).sort((p, q) => height(p) - height(q));
+        return base(u) + u.rack_height * U_CM * (mine.indexOf(l) + 1) / (mine.length + 1) - 0.45;
+      };
+      const lanes = [];
+      const runs = inRack.map((l) => { const za = plug(l, at[l.a].u), zb = plug(l, at[l.b].u); return { l, za, zb, lo: Math.min(za, zb), hi: Math.max(za, zb) }; }).sort((p, q) => (p.hi - p.lo) - (q.hi - q.lo));
+      runs.forEach((q) => { let n = 0; while ((lanes[n] = lanes[n] || []).some(([a, b]) => a < q.hi + 0.5 && b > q.lo - 0.5)) n++; lanes[n].push([q.lo, q.hi]); q.lane = n; });
+      runs.forEach(({ l, za, zb, lo, lane }) => {
+        const x = dx0 + RAIL_W - 2 + Math.min(lane, 7) * 1.6, y = yF + 0.6 + Math.min(lane, 7) * 0.5;
         const ex = { go: null, hid: "link:" + links.indexOf(l), tip: linkTip(l, at) }, c = "cable " + (l.media || "copper") + (l.auto ? " auto" : "");
         B(x, y, lo, 0.9, 0.9, Math.abs(za - zb) + 0.9, c, ex);
         B(dx0 + RAIL_W - 6, y, za, x - (dx0 + RAIL_W - 6) + 0.9, 0.9, 0.9, c, ex);
@@ -242,9 +252,9 @@ window.Loc3D = (function () {
       });
       // cables to other racks: from the device up the right-hand side and out through the top
       const top = z0 + units + 6;
-      links.filter((l) => (at[l.a]?.k === k) !== (at[l.b]?.k === k) && at[l.a] && at[l.b]).forEach((l, i) => {
-        const mine = at[l.a].k === k ? at[l.a] : at[l.b], far = mine === at[l.a] ? at[l.b] : at[l.a], z = mid(mine.u);
-        const x = dx0 + RAIL_W + 4.6 + (i % 4) * 1.1, y = yF + 0.6 + (i % 4) * 0.5;
+      away.forEach((l, i) => {
+        const mine = at[l.a].k === k ? at[l.a] : at[l.b], far = mine === at[l.a] ? at[l.b] : at[l.a], z = plug(l, mine.u);
+        const x = dx0 + RAIL_W - 2 + (Math.min(lanes.length, 8) + 1 + (i % 4)) * 1.6, y = yF + 0.6 + (i % 4) * 0.5;
         const ex = { go: null, hid: "link:" + links.indexOf(l), tip: [...linkTip(l, at), "to " + far.k.name + (far.r !== mine.r ? " (" + far.r.name + ")" : "")] };
         const c = "cable " + (l.media || "copper") + (l.auto ? " auto" : "");
         B(x, y, z, 0.9, 0.9, top - z, c, ex);
@@ -306,25 +316,31 @@ window.Loc3D = (function () {
     const c = Math.cos(it.turn * Math.PI / 180), s = Math.sin(it.turn * Math.PI / 180);
     return it.ring.map(([x, y]) => { const u = x - it.w / 2, v = y - it.d / 2; return [it.cx + u * c - v * s, it.cy + u * s + v * c]; });
   };
-  const KIND_NAME = { lawn: "Lawn", parking: "Car park", plaza: "Plaza", water: "Water", trees: "Trees", road: "Road", path: "Path" };
-  const SITE_COLOR = { lawn: "#9cc58a", parking: "#8c939e", plaza: "#d9d2c3", water: "#8fbfe0", trees: "#7fae73", road: "#5b6270", path: "#cfc6b4" };
+  const KIND_NAME = { lot: "Lot", fence: "Fence", lawn: "Lawn", parking: "Car park", plaza: "Plaza", water: "Water", trees: "Trees", road: "Road", path: "Path" };
+  const SITE_COLOR = { lot: "#dbe6d1", fence: "#6d7683", lawn: "#9cc58a", parking: "#8c939e", plaza: "#d9d2c3", water: "#8fbfe0", trees: "#7fae73", road: "#5b6270", path: "#cfc6b4" };
   function subgroup(parent, x, y, z, rot, w, d) { const g = el("div", "l3-grp"); placeGroup(g, x, y, z, rot, w, d); parent.appendChild(g); return g; }
   function sceneLocation(l) {
-    if (!l.buildings.length && !(l.site || []).length) { ground(-260, -180, 520, 360); return { rx: 60, rz: -30, span: 700, empty: "No buildings at this location yet." }; }
+    const outside = (l.fixtures || []).filter((f) => !f.building_id);
+    if (!l.buildings.length && !(l.site || []).length && !outside.length) { ground(-260, -180, 520, 360); return { rx: 60, rz: -30, span: 700, empty: "No buildings at this location yet." }; }
     const items = siteLayout(l), feats = l.site || [];
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     const take = ([x, y]) => { x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y); };
-    items.forEach((it) => footOn(it).forEach(take)); feats.forEach((f) => f.pts.forEach(take));
+    items.forEach((it) => footOn(it).forEach(take)); feats.forEach((f) => f.pts.forEach(take)); outside.forEach((f) => take([f.x_cm, f.y_cm]));
     const E = Math.max(x2 - x1, y2 - y1, 2000), bs = Math.min(0.4, 1100 / E), mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
     const P = ([x, y]) => [(x - mx) * bs, (y - my) * bs];   // site cm -> scene px, centred
     const m = 120, gx = (x1 - mx) * bs - m, gy = (y1 - my) * bs - m, gw = (x2 - x1) * bs + 2 * m, gd = (y2 - y1) * bs + 2 * m;
     ground(gx, gy, gw, gd, "site");
     // grounds: areas, then roads and paths over them
-    feats.filter((f) => !(f.kind === "road" || f.kind === "path")).forEach((f) => {
+    const isLine = (f) => f.kind === "road" || f.kind === "path" || f.kind === "fence";
+    feats.filter((f) => !isLine(f)).sort((a, b) => (b.kind === "lot") - (a.kind === "lot")).forEach((f) => {
       const Q = f.pts.map(P), fx = Math.min(...Q.map((q) => q[0])), fy = Math.min(...Q.map((q) => q[1]));
       const w = Math.max(1, Math.max(...Q.map((q) => q[0])) - fx), d = Math.max(1, Math.max(...Q.map((q) => q[1])) - fy);
-      const a = box({ x: fx, y: fy, z: 0.5, w, d, h: 0.5, color: SITE_COLOR[f.kind], cls: "site-area", sides: "t", tip: f.name ? [f.name, KIND_NAME[f.kind]] : [KIND_NAME[f.kind]] });
+      const a = box({ x: fx, y: fy, z: f.kind === "lot" ? 0.2 : 0.6, w, d, h: 0.4, color: SITE_COLOR[f.kind], cls: "site-area", sides: "t", tip: f.name ? [f.name, KIND_NAME[f.kind]] : [KIND_NAME[f.kind]] });
       a.faces.top.style.clipPath = "polygon(" + Q.map(([x, y]) => (x - fx) + "px " + (y - fy) + "px").join(",") + ")";
+      if (f.kind === "lot") Q.forEach((p, i) => {   // the property line
+        const q = Q[(i + 1) % Q.length], len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        box({ x: 0, y: 0, w: len, d: 2.5, h: 1, color: "#c8442d", sides: "t", parent: group((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, 0.8, Math.atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI, len, 2.5) });
+      });
       if (f.kind === "trees") {   // a few trees, on a grid inside the area
         const step = Math.max(Math.sqrt(w * d / 30), 900 * bs), loc = f.pts.map(([x, y]) => [x, y]);
         for (let ty = fy + step / 2; ty < fy + d; ty += step) for (let tx = fx + step / 2; tx < fx + w; tx += step) {
@@ -335,12 +351,12 @@ window.Loc3D = (function () {
       }
       if (f.name) label(fx + w / 2, fy + d / 2, 4, f.name, [], null, "dim flat");
     });
-    feats.filter((f) => f.kind === "road" || f.kind === "path").forEach((f) => {
-      const Q = f.pts.map(P), wd = Math.max(2, (f.width || 500) * bs);
+    feats.filter(isLine).forEach((f) => {
+      const fence = f.kind === "fence", Q = f.pts.map(P), wd = fence ? 1.5 : Math.max(2, (f.width || 500) * bs);
       for (let i = 0; i + 1 < Q.length; i++) {
         const a = Q[i], b = Q[i + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1]) + wd;   // overlapping at the joins
         const g = group((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, f.kind === "road" ? 1.2 : 1.6, Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI, len, wd);
-        box({ x: 0, y: 0, w: len, d: wd, h: 0.5, color: SITE_COLOR[f.kind], cls: "site-" + f.kind, sides: "t", parent: g, tip: f.name ? [f.name, KIND_NAME[f.kind]] : [KIND_NAME[f.kind]] });
+        box({ x: 0, y: 0, w: len, d: wd, h: fence ? Math.max(7, 180 * bs) : 0.5, color: SITE_COLOR[f.kind], cls: "site-" + f.kind, sides: fence ? "tfb" : "t", parent: g, tip: f.name ? [f.name, KIND_NAME[f.kind]] : [KIND_NAME[f.kind]] });
       }
       if (f.name && Q.length > 1) { const k = Math.floor((Q.length - 1) / 2), a = Q[k], b = Q[k + 1]; label((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 4, f.name, [], null, "dim flat"); }
     });
@@ -364,7 +380,60 @@ window.Loc3D = (function () {
       }
       label(cx, cy, h + 26, b.name, [b.address || "", plural(b.rooms.length, "room"), plural(racksOf(b).length, "rack"), statusPart(b)].filter(Boolean), k);
     });
+    outside.forEach((f) => { const [x, y] = P([f.x_cm, f.y_cm]); drawFixture(f, x, y, 0, bs); });
     return { rx: 58, rz: -28, span: Math.max(gw, gd) + 160 };
+  }
+
+  // ---- equipment outside racks (fixtures.js): to scale, but never too small to see or click -----------------------------
+  let selFix = null;
+  function drawFixture(f, px, py, z, bs, turn = f.turn) {
+    const K = Fixtures.size(f), k = key("fix", f), min = bs < 0.2 ? 7 : bs < 0.8 ? 6 : 4, w = Math.max(K.w * bs, min), d = Math.max(K.d * bs, Math.min(min, w)), h = Math.max(K.h * bs, Math.min(min, w));
+    const up = f.kind === "pole" || f.kind === "light_pole" ? 0 : f.z_cm * bs, g = group(px, py, z, turn, w, d), P = { parent: g, go: k, hid: k };
+    const ex = { ...P, tip: [Fixtures.title(f), [K.label, f.name && f.model, f.device ? f.device + (f.status ? (f.status === "up" ? " - online" : " - offline") : "") : "",
+      Fixtures.MOUNTS[f.mount].toLowerCase() + (f.z_cm ? ", " + fmtLen(f.z_cm) + " up" : "")].filter(Boolean).join(" · "), f.notes || ""].filter(Boolean) };
+    if (f.kind === "camera") {   // roughly what it sees, on the floor
+      const R = 750 * bs, v = box({ x: w / 2 - R, y: d / 2, z: 2.5, w: 2 * R, d: R, h: 0.3, sides: "t", cls: "fixview", parent: g });
+      v.faces.top.style.clipPath = "polygon(50% 0, 14.6% 70.7%, 30.9% 92.4%, 50% 100%, 69.1% 92.4%, 85.4% 70.7%)";
+    }
+    if (up > 6 && f.mount !== "ceiling") {   // its pole, or a thin line down the wall, so you can tell where it stands
+      const pole = f.mount === "pole", t = pole ? Math.max(1.5, 12 * bs) : 1;
+      box({ x: w / 2 - t / 2, y: pole ? d / 2 - t / 2 : 0, z: 0, w: t, d: t, h: up, color: pole ? "#59616d" : "#a9b4c5", cls: "fixstem", parent: g });
+    }
+    box({ x: 0, y: 0, z: up, w, d, h, color: f.status === "down" ? "#d92d20" : K.color, cls: "fixture" + (selFix === f.id ? " sel" : ""), ...ex });
+    if (f.kind === "light_pole") box({ x: -w * 0.6, y: 0, z: h, w: w * 2.2, d: d * 1.6, h: Math.max(2, 15 * bs), color: "#ffd166", ...ex });
+  }
+  const fixturesOn = (l, b, f) => (l.fixtures || []).filter((x) => x.building_id === b.id && (f == null || x.floor === f));
+  function fixturesIn(b, r) {   // a room's equipment, in the room's own coordinates (cm from its left / back wall)
+    const L = bldgLayout(b), sp = L.spots[r.id], z = L.size[r.id], o = { cx: sp.x, cy: sp.y, w: z.w, d: z.d, turn: sp.turn || 0 };
+    return Fixtures.hold(fixturesOn(path[0], b, floorOf(r)), o, 2).map((q) => ({ f: q.f, x: q.x + z.w / 2, y: q.y + z.d / 2, turn: q.a }));
+  }
+  function fixtureList(fx, none) {   // the side panel's Equipment section, with the picked one's details on top
+    const pick = fx.find((f) => f.id === selFix);
+    if (pick) {
+      const K = Fixtures.size(pick), c = el("div", "l3-detail"); c.appendChild(el("h3", null, Fixtures.title(pick)));
+      const add = (a, v) => { if (v) { const p = el("p", "small"); p.appendChild(el("span", "muted", a + ": ")); p.appendChild(document.createTextNode(v)); c.appendChild(p); } };
+      add("Kind", K.label); add("Make / model", pick.model); add("Where", Fixtures.MOUNTS[pick.mount] + (pick.z_cm ? ", " + fmtLen(pick.z_cm) + " off the floor" : ""));
+      add("IPAM device", pick.device); add("IP", pick.management_ip); add("Status", pick.status === "up" ? "Online" : pick.status === "down" ? "Offline" : ""); add("Notes", pick.notes);
+      side.appendChild(c);
+    }
+    side.appendChild(el("div", "l3-sect", "Equipment" + (fx.length ? " · " + fx.length : "")));
+    const list = el("div", "l3-list");
+    if (!fx.length) list.appendChild(el("p", "muted small l3-none", none));
+    fx.forEach((f) => {
+      const K = Fixtures.kindOf(f), t = Fixtures.title(f);
+      const it = row(key("fix", f), f.status === "down" ? "#d92d20" : K.color, t, [t === K.label ? "" : K.label, f.name && f.model, f.status === "down" ? "offline" : ""].filter(Boolean).join(" · ") || Fixtures.MOUNTS[f.mount]);
+      if (f.id === selFix) it.classList.add("sel");
+      list.appendChild(it);
+    });
+    side.appendChild(list);
+  }
+  // every room's doors on a floor, with the gaps its neighbours' doors make in its walls (floorplan.js)
+  function floorDoors(b, f) {
+    const L = bldgLayout(b), lv = levelsOf(b), out = {};
+    const all = b.rooms.filter((r) => (lv.includes(floorOf(r)) ? floorOf(r) : 1) === f).map((r) => { const s = L.spots[r.id], z = L.size[r.id]; return { id: r.id, cx: s.x, cy: s.y, w: z.w, d: z.d, turn: s.turn || 0, doors: doorsOf(r, z.w) }; });
+    const more = FloorPlan.sharedDoors(all);
+    all.forEach((r) => { out[r.id] = r.doors.concat(more[r.id]); });
+    return out;
   }
 
   // Where each rack of a room stands (cm, from the left / back wall) - its saved spot, or an automatic one along the back
@@ -417,7 +486,7 @@ window.Loc3D = (function () {
     box({ x: 0, y: 0, w, d, h: 2, color: "#d6dde7", go, hid: k, ...P,
       tip: [r.name, (measured(r) ? fmtLen(r.width_cm) + " × " + fmtLen(r.depth_cm) + " · " : "") + plural(r.racks.length, "rack") + " · " + plural(unitsOf(r).length, "device")] });
     const wall = (x, y, ww, dd) => box({ x, y, z: 2, w: ww, d: dd, h: wh, color: "#7b8799", cls: "wall", go, hid: k, ...P });
-    const doors = doorsOf(r, lay.W), on = (wl) => doors.filter((x) => x.wall === wl);
+    const doors = opts.doors || doorsOf(r, lay.W), on = (wl) => doors.filter((x) => x.wall === wl);
     wallRuns(lay.W, on("back")).forEach(([a, b]) => wall(a * bs, 0, (b - a) * bs, 4));          // walls, with a gap for each door
     wallRuns(lay.W, on("front")).forEach(([a, b]) => wall(a * bs, d - 4, (b - a) * bs, 4));
     wallRuns(lay.D, on("left")).forEach(([a, b]) => wall(0, a * bs, 4, (b - a) * bs));
@@ -431,7 +500,7 @@ window.Loc3D = (function () {
     return g;
   }
   function sceneBuilding(b) {   // a floor plan (one floor), or every floor stacked: rooms drawn to scale with their racks
-    if (!b.rooms.length) { ground(-240, -160, 480, 320); return { rx: 56, rz: -24, span: 640, empty: "No rooms in this building yet." }; }
+    if (!b.rooms.length && !ringOf(b)) { ground(-240, -160, 480, 320); return { rx: 56, rz: -24, span: 640, empty: "No rooms in this building yet." }; }
     const bs = 0.4, L = bldgLayout(b), fsel = shownFloor(b), levels = levelsOf(b);
     const W = L.W * bs, D = L.D * bs, x0 = -W / 2, y0 = -D / 2;
     const shown = fsel == null ? levels : [fsel], storey = (b.storey_cm || 350) * bs;
@@ -460,9 +529,11 @@ window.Loc3D = (function () {
         });
       }
       if (fsel == null) label(x0 - 20, y0 + D * 0.6, z + 12, floorName(b, f), [plural(rooms.length, "room")], fk, "dim");
+      const fd = floorDoors(b, f);
+      fixturesOn(path[0], b, f).forEach((x) => drawFixture(x, x0 + x.x_cm * bs, y0 + x.y_cm * bs, z + 4, bs));
       rooms.forEach((r) => {
         const sp = L.spots[r.id], lay = L.size[r.id].lay;
-        drawPlanRoom(r, lay, sp, x0 + sp.x * bs, y0 + sp.y * bs, z + 4, bs, { go: true, wallH: fsel == null ? 22 : 30 });
+        drawPlanRoom(r, lay, sp, x0 + sp.x * bs, y0 + sp.y * bs, z + 4, bs, { go: true, wallH: fsel == null ? 22 : 30, doors: fd[r.id] });
         if (fsel != null) label(x0 + sp.x * bs, y0 + sp.y * bs, 140, r.name, [measured(r) ? fmtLen(r.width_cm) + " × " + fmtLen(r.depth_cm) : null, plural(r.racks.length, "rack"), statusPart(r)].filter(Boolean), key("room", r));
       });
     });
@@ -477,7 +548,7 @@ window.Loc3D = (function () {
     ground(x0, y0, W, D, "tiles");
     // back and left walls at ceiling height (behind everything from this camera), curbs for the front and right walls
     // (each with a gap for its doors; over a door in a full wall, the wall carries on above the door frame)
-    const doors = doorsOf(r, W), on = (wl) => doors.filter((x) => x.wall === wl), DH = Math.min(210, lay.H - 20), wc = { color: "#8d99ab", cls: "wall" };
+    const doors = floorDoors(path[1], levelsOf(path[1]).includes(floorOf(r)) ? floorOf(r) : 1)[r.id] || doorsOf(r, W), on = (wl) => doors.filter((x) => x.wall === wl), DH = Math.min(210, lay.H - 20), wc = { color: "#8d99ab", cls: "wall" };
     box({ x: x0 - 8, y: y0 - 8, w: 8, d: 8, h: lay.H, ...wc });
     wallRuns(W, on("back")).forEach(([a, b]) => box({ x: x0 + a, y: y0 - 8, w: b - a + (b >= W - 0.5 ? 8 : 0), d: 8, h: lay.H, ...wc }));
     on("back").forEach((x) => box({ x: x0 + x.at - x.width / 2, y: y0 - 8, z: DH, w: x.width, d: 8, h: lay.H - DH, ...wc }));
@@ -488,8 +559,9 @@ window.Loc3D = (function () {
     doors.forEach((x) => {   // a door mat in each doorway, so a doorway in a low front / right wall still reads as a door
       const g = { back: [x0 + x.at - x.width / 2, y0 - 8, x.width, 8], front: [x0 + x.at - x.width / 2, y0 + D, x.width, 8],
         left: [x0 - 8, y0 + x.at - x.width / 2, 8, x.width], right: [x0 + W, y0 + x.at - x.width / 2, 8, x.width] }[x.wall];
-      box({ x: g[0], y: g[1], w: g[2], d: g[3], h: 1, cls: "doormat", sides: "t", tip: ["Door", fmtLen(x.width) + " wide · " + x.wall + " wall"] });
+      box({ x: g[0], y: g[1], w: g[2], d: g[3], h: 1, cls: "doormat", sides: "t", tip: ["Door", fmtLen(x.width) + " wide · " + x.wall + " wall" + (x.shared ? " · into the next room" : "")] });
     });
+    if (!arrange) fixturesIn(path[1], r).forEach((q) => drawFixture(q.f, x0 + q.x, y0 + q.y, 0, 1, q.turn));
     if (measured(r)) {
       label(0, y0 + D + 30, 0, fmtLen(W), ["width"], null, "dim");
       label(x0 + W + 40, 0, 0, fmtLen(D), ["length"], null, "dim");
@@ -609,8 +681,10 @@ window.Loc3D = (function () {
   }
 
   // ---- the floor plan editor (floorplan.js): one floor of the building, top-down ---------------------------------
-  function openPlan() {
-    const b = current(), f = shownFloor(b), L = bldgLayout(b), levels = levelsOf(b);
+  async function deviceList() { try { return (await api("/api/ipam/devices")).devices || []; } catch { return []; } }   // for linking equipment to a device
+  async function openPlan() {
+    const b = current(), devices = await deviceList(); if (current() !== b || planHost) return;
+    const f = shownFloor(b), L = bldgLayout(b), levels = levelsOf(b);
     const on = (r, fl) => (levels.includes(floorOf(r)) ? floorOf(r) : 1) === fl;
     const rooms = b.rooms.filter((r) => on(r, f)).map((r) => {
       const sp = L.spots[r.id], lay = L.size[r.id].lay, placedRacks = r.racks.filter((k) => k.pos_x_cm != null);
@@ -624,17 +698,18 @@ window.Loc3D = (function () {
     planHost = el("div", "fp-host"); left.appendChild(planHost);
     crumbsBar.querySelector(".l3-lvl").textContent = "Floor plan";
     FloorPlan.open({ host: planHost, side, bldg: { id: b.id, name: b.name, width_cm: b.width_cm, depth_cm: b.depth_cm, outline: b.outline, entrances: b.entrances },
-      floor: f, floorLabel: multiLevel(b) ? floorName(b, f) : "", extent: { w: L.W, d: L.D }, rooms, ghosts,
+      floor: f, floorLabel: multiLevel(b) ? floorName(b, f) : "", extent: { w: L.W, d: L.D }, rooms, ghosts, devices, fixtures: fixturesOn(path[0], b, f),
       ghostLabel: below == null ? "" : below < 0 ? "the " + floorName(b, below).toLowerCase() : floorName(b, below).toLowerCase(),
       onClose: (saved) => { planHost?.remove(); planHost = null; stage.hidden = false; side.onclick = null; side.onchange = null; if (saved) show(path.map((p) => p.id)); else render(); } });
   }
   // ---- the site plan editor (siteplan.js): the location's buildings and grounds, from above ----------------------
-  function openSite() {
-    const l = current(), items = siteLayout(l);
+  async function openSite() {
+    const l = current(), devices = await deviceList(); if (current() !== l || planHost) return;
+    const items = siteLayout(l);
     stage.hidden = true; tip.hidden = true;
     planHost = el("div", "fp-host"); left.appendChild(planHost);
     crumbsBar.querySelector(".l3-lvl").textContent = "Site plan";
-    SitePlan.open({ host: planHost, side, loc: { id: l.id, name: l.name }, site: l.site || [],
+    SitePlan.open({ host: planHost, side, loc: { id: l.id, name: l.name, address: l.address, lat: l.site_lat, lon: l.site_lon }, site: l.site || [], devices, fixtures: (l.fixtures || []).filter((f) => !f.building_id),
       buildings: items.map((it) => ({ id: it.b.id, name: it.b.name, address: it.b.address, ring: it.ring, w: it.w, d: it.d, cx: it.cx, cy: it.cy, turn: it.turn, placed: it.placed, sized: it.sized })),
       onClose: (saved) => { planHost?.remove(); planHost = null; stage.hidden = false; side.onclick = null; side.onchange = null; if (saved) show(path.map((p) => p.id)); else render(); } });
   }
@@ -680,6 +755,7 @@ window.Loc3D = (function () {
   function activate(k) {
     const [kind, id] = k.split(":");
     if (kind === "floor") { const b = current(); floorSel[b.id] = id === "all" ? null : +id; return go(path.slice(), true); }
+    if (kind === "fix") { selFix = selFix === +id ? null : +id; return rerenderKeepView(); }
     const p = find(kind, +id); if (!p) return;
     if (kind === "dev" || kind === "item") {
       if (kind === "dev") { selDev = p[4]; selItem = null; } else { selItem = p[4]; selDev = null; }
@@ -775,12 +851,12 @@ window.Loc3D = (function () {
         acts.appendChild(actBtn("Edit location", "editlocation", c.id));
         const b = el("button", "btn tiny primary", "Site plan"); b.type = "button"; b.dataset.l3site = "1";
         b.title = "Place the buildings where they stand, turn them, and draw the grounds - lawns, car parks, roads and paths";
-        if (!c.buildings.length) b.disabled = true;
         acts.appendChild(b);
       }
       stats.appendChild(stat(c.buildings.length, "Buildings")); stats.appendChild(stat(racksOf(c).length, "Racks")); stats.appendChild(stat(unitsOf(c).length, "Devices"));
       side.appendChild(sect("Buildings", actBtn("+ Building", "newbuilding")));
       c.buildings.forEach((b) => list.appendChild(row(key("bldg", b), "#a9b4c5", b.name, [b.address || "", plural(b.rooms.length, "room"), plural(racksOf(b).length, "rack")].filter(Boolean).join(" · "))));
+      if (c.site_lat != null) side.appendChild(el("p", "muted small l3-note", "Map shapes © OpenStreetMap contributors"));
       if (!readonly && c.buildings.length > 1 && c.buildings.some((b) => b.site_x_cm == null))
         side.appendChild(el("p", "muted small l3-note", "Some buildings haven't been placed yet - they're lined up in a row. Use Site plan to put them where they stand."));
     } else if (lvl === 2) {
@@ -861,6 +937,9 @@ window.Loc3D = (function () {
     }
     if (acts.childNodes.length) hd.appendChild(acts);
     side.appendChild(list);
+    if (lvl === 1) fixtureList((c.fixtures || []).filter((f) => !f.building_id), readonly ? "None outdoors." : "Cameras, gates, signs and other things outdoors - add them with Site plan.");
+    if (lvl === 2) fixtureList(fixturesOn(path[0], c, shownFloor(c)), readonly ? "None." : "Access points, cameras, wall panels and other things that aren't in a rack - add them with Floor plan.");
+    if (lvl === 3) fixtureList(fixturesIn(path[1], c).map((q) => q.f), readonly ? "None." : "Nothing outside the racks here - add it on the building's Floor plan.");
   }
   function renderArrangeSide() {
     const hd = el("div", "l3-hd"), r = arrange.room;
@@ -944,6 +1023,7 @@ window.Loc3D = (function () {
           const ed = el("button", "btn tiny", "Edit"); ed.type = "button"; ed.dataset.editlink = l.id; row.appendChild(ed);
           const x = el("button", "btn tiny", "×"); x.type = "button"; x.dataset.dellink = l.id; x.title = "Remove this link"; row.appendChild(x);
         }
+        if (!readonly && l.auto) { const x = el("button", "btn tiny", "Hide"); x.type = "button"; x.dataset.hidelink = l.a + "-" + l.b; x.title = "There's no cable straight between these two"; row.appendChild(x); }
         ul.appendChild(row);
       });
       card.appendChild(ul);

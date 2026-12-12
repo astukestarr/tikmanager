@@ -12,6 +12,7 @@ import csv
 import io
 import ipaddress
 import json
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -794,12 +795,12 @@ class Ipam:
 
     TURNS = (0, 90, 180, 270)
 
-    def building_plan(self, building_id, floor, rooms, user, outline=None, entrances=None):
+    def building_plan(self, building_id, floor, rooms, user, outline=None, entrances=None, fixtures=None, removed=None):
         """Save one floor's plan from the floor plan editor: every room's spot and turn, its size where it was drawn or
         resized, its name, and new rooms drawn on the plan (no id; created on that floor with no rack). Everything is
         checked before anything is written, so a bad room leaves the floor as it was."""
         bid = int(building_id)
-        bl = self.db.one("SELECT floors, basements, width_cm, depth_cm, outline FROM ipam_buildings WHERE id=?", (bid,))
+        bl = self.db.one("SELECT location_id, floors, basements, width_cm, depth_cm, outline FROM ipam_buildings WHERE id=?", (bid,))
         if not bl:
             raise IpamError("That building doesn't exist.")
         floor = self._room_floor({"floor": floor}, bl)
@@ -854,6 +855,7 @@ class Ipam:
             if "doors" in item:
                 row["doors"] = self._check_doors(item.get("doors"), name)
             plan.append((rid, row))
+        gear = self._check_fixtures(fixtures, removed, bl["location_id"], bid, floor)
         now, created, changed = self._now(), [], []
         if new_shape:   # the building's size follows its outline
             if shape:
@@ -873,12 +875,82 @@ class Ipam:
                                            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (row["name"], bid, floor, row["pos_x_cm"], row["pos_y_cm"], row["turn"],
                                                                                 row["width_cm"], row["depth_cm"], row.get("doors"), user, now, now)))
             changed.append(row["name"])
+        changed += self._write_fixtures(gear, bl["location_id"], bid, floor, user)
         return created, changed
 
-    SITE_AREAS = ("lawn", "parking", "plaza", "water", "trees")
-    SITE_LINES = ("road", "path")
+    # --- equipment outside racks: on a wall, ceiling, pole or the ground --------------------------------------------
+    MOUNTS = ("wall", "ceiling", "floor", "pole")
 
-    def site_plan(self, location_id, buildings, features, user):
+    def _check_fixtures(self, fixtures, removed, lid, bid=None, floor=None):
+        """Equipment from a plan editor -> (rows to write, ids to delete), all checked. `bid` / `floor` say which plan it
+        is on (None: the site plan, outdoors). Only what's sent is touched, so a plan open elsewhere can't wipe things."""
+        if not isinstance(fixtures or [], list) or len(fixtures or []) > 2000 or not isinstance(removed or [], list):
+            raise IpamError("Up to 2000 pieces of equipment on a plan.")
+        mine = {r["id"] for r in self.db.q("SELECT id FROM ipam_fixtures WHERE location_id=? AND building_id IS ? AND floor IS ?", (lid, bid, floor))}
+        rows = []
+        for f in fixtures or []:
+            kind = str(f.get("kind") or "") if isinstance(f, dict) else ""
+            if not re.fullmatch(r"[a-z_]{2,24}", kind):
+                raise IpamError("A piece of equipment has no kind.")
+            name = str(f.get("name") or "").strip()[:120] or None
+            label = name or kind.replace("_", " ")
+            try:
+                fid = int(f.get("id") or 0) or None
+                dev = int(f.get("device_id") or 0) or None
+            except (TypeError, ValueError):
+                raise IpamError(f"{label}: reload and try again.") from None
+            if fid and fid not in mine:
+                raise IpamError(f"{label} isn't on this plan any more - reload and try again.")
+            if dev and not self.db.one("SELECT 1 FROM ipam_devices WHERE id=?", (dev,)):
+                raise IpamError(f"{label}: the device it's linked to doesn't exist any more.")
+            if f.get("mount") not in self.MOUNTS:
+                raise IpamError(f"{label} must be on a wall, ceiling, pole or the floor.")
+            rows.append((fid, {"kind": kind, "name": name, "model": str(f.get("model") or "").strip()[:120] or None, "mount": f["mount"],
+                               "x_cm": self._num(f.get("x_cm"), f"{label}: position", -1000000, 1000000),
+                               "y_cm": self._num(f.get("y_cm"), f"{label}: position", -1000000, 1000000),
+                               "z_cm": self._num(f.get("z_cm") or 0, f"{label}: height", 0, 20000),
+                               "turn": self._num(f.get("turn") or 0, f"{label}: direction", -720, 720) % 360,
+                               "width_cm": self._num(f["width_cm"], f"{label}: width", 1, 10000) if f.get("width_cm") else None,
+                               "device_id": dev, "notes": str(f.get("notes") or "").strip()[:1000] or None}))
+        return rows, [i for i in (removed or []) if i in mine]
+
+    def _write_fixtures(self, gear, lid, bid, floor, user):
+        rows, gone = gear
+        now, added = self._now(), 0
+        for fid, row in rows:
+            if fid:
+                self.db.run(f"UPDATE ipam_fixtures SET {', '.join(f'{k}=?' for k in row)}, updated_at=? WHERE id=?", (*row.values(), now, fid))
+            else:
+                full = {"location_id": lid, "building_id": bid, "floor": floor, **row, "created_by": user, "created_at": now, "updated_at": now}
+                self.db.run(f"INSERT INTO ipam_fixtures ({', '.join(full)}) VALUES ({', '.join('?' * len(full))})", tuple(full.values()))
+                added += 1
+        for fid in gone:
+            self.db.run("DELETE FROM ipam_fixtures WHERE id=?", (fid,))
+        return [t for n, t in ((added, f"{added} equipment added"), (len(rows) - added, f"{len(rows) - added} equipment changed"),
+                               (len(gone), f"{len(gone)} equipment removed")) if n]
+
+    SITE_AREAS = ("lot", "lawn", "parking", "plaza", "water", "trees")
+    SITE_LINES = ("road", "path", "fence")
+
+    def _check_shape(self, item, name, bid=None):
+        """A building's size taken from the map: {outline} or {width_cm, depth_cm}, and its floors -> the columns to set.
+        Refused when a room already placed in the building would end up outside it."""
+        sh = item["shape"] if isinstance(item.get("shape"), dict) else {}
+        pts = self._check_outline(sh.get("outline")) if sh.get("outline") else None
+        w = max(p[0] for p in pts) if pts else self._length(sh, "width_cm", f"{name}: width", 100, 100000)
+        d = max(p[1] for p in pts) if pts else self._length(sh, "depth_cm", f"{name}: length", 100, 100000)
+        if not w or not d:
+            raise IpamError(f"{name} needs a size.")
+        cur = self.db.one("SELECT floors FROM ipam_buildings WHERE id=?", (bid,)) if bid else None
+        for r in self.db.q("SELECT name, pos_x_cm, pos_y_cm FROM ipam_rooms WHERE building_id=? AND pos_x_cm IS NOT NULL", (bid or 0,)):
+            x, y = r["pos_x_cm"], r["pos_y_cm"]
+            if not (self._in_polygon(x, y, pts) if pts else x <= w and y <= d):
+                raise IpamError(f"{r['name']} in {name} would be outside that shape - move the room on the floor plan first.")
+        floors = self._count(sh, "floors", f"{name}: floors", 1, 200)
+        return {"outline": json.dumps(pts) if pts else None, "width_cm": w, "depth_cm": d, "entrances": None,
+                "floors": max(floors, cur["floors"] if cur else 1)}
+
+    def site_plan(self, location_id, buildings, features, user, fixtures=None, removed=None, origin=None):
         """Save a location's site plan (the campus): where each building stands and which way it's turned, and the
         grounds drawn around them (lawns, car parks, roads, paths ...). Everything is checked before anything is written.
         Returns what changed, for the audit log."""
@@ -886,8 +958,17 @@ class Ipam:
         if not self.db.one("SELECT 1 FROM ipam_locations WHERE id=?", (lid,)):
             raise IpamError("That location doesn't exist.")
         mine = {r["id"]: r["name"] for r in self.db.q("SELECT id, name FROM ipam_buildings WHERE location_id=?", (lid,))}
-        moves = []
+        moves, fresh = [], []
         for item in buildings or []:
+            if isinstance(item, dict) and not item.get("id") and item.get("shape"):   # a new building, from a shape on the map
+                name = str(item.get("name") or "").strip()[:120]
+                if not name:
+                    raise IpamError("Give the new building a name.")
+                fresh.append({"name": name, "address": str(item.get("address") or "").strip()[:300] or None, **self._check_shape(item, name),
+                              "site_x_cm": self._num(item.get("site_x_cm"), f"{name}: position", -1000000, 1000000),
+                              "site_y_cm": self._num(item.get("site_y_cm"), f"{name}: position", -1000000, 1000000),
+                              "site_turn": self._num(item.get("site_turn") or 0, f"{name}: turn", -720, 720) % 360})
+                continue
             try:
                 bid = int(item.get("id"))
             except (TypeError, ValueError, AttributeError):
@@ -897,7 +978,7 @@ class Ipam:
             x = self._num(item.get("site_x_cm"), f"{mine[bid]}: position", -1000000, 1000000)
             y = self._num(item.get("site_y_cm"), f"{mine[bid]}: position", -1000000, 1000000)
             t = self._num(item.get("site_turn") or 0, f"{mine[bid]}: turn", -720, 720) % 360
-            moves.append((x, y, t, bid))
+            moves.append((x, y, t, bid, self._check_shape(item, mine[bid], bid) if item.get("shape") else {}))
         grounds = None
         if features is not None:
             if not isinstance(features, list) or len(features) > 500:
@@ -906,7 +987,7 @@ class Ipam:
             for f in features:
                 kind = f.get("kind") if isinstance(f, dict) else None
                 if kind not in self.SITE_AREAS + self.SITE_LINES:
-                    raise IpamError("Something on the site plan isn't a lawn, car park, plaza, water, trees, road or path.")
+                    raise IpamError("Something on the site plan isn't a lot, lawn, car park, plaza, water, trees, road, path or fence.")
                 pts = f.get("pts")
                 need = 3 if kind in self.SITE_AREAS else 2
                 if not isinstance(pts, list) or not need <= len(pts) <= 300:
@@ -917,25 +998,35 @@ class Ipam:
                 if len(out["pts"]) != len(pts):
                     raise IpamError("A point on the site plan isn't an x, y pair.")
                 if kind in self.SITE_LINES:
-                    out["width"] = self._num(f.get("width") or (700 if kind == "road" else 200), f"The {kind}'s width", 50, 5000)
+                    out["width"] = self._num(f.get("width") or {"road": 700, "path": 200}.get(kind, 10), f"The {kind}'s width", 5, 5000)
                 grounds.append(out)
+        gear = self._check_fixtures(fixtures, removed, lid)
+        if origin:
+            origin = (self._num(origin.get("lat"), "Latitude", -90, 90, 7), self._num(origin.get("lon"), "Longitude", -180, 180, 7))
         now, changed = self._now(), []
-        for x, y, t, bid in moves:
-            self.db.run("UPDATE ipam_buildings SET site_x_cm=?, site_y_cm=?, site_turn=?, updated_at=? WHERE id=?", (x, y, t, now, bid))
+        for x, y, t, bid, shape in moves:
+            sets = {"site_x_cm": x, "site_y_cm": y, "site_turn": t, "updated_at": now, **shape}
+            self.db.run(f"UPDATE ipam_buildings SET {', '.join(f'{k}=?' for k in sets)} WHERE id=?", (*sets.values(), bid))
+        for b in fresh:   # no rooms or racks made up: draw them on its floor plan
+            full = {**b, "location_id": lid, "created_by": user, "created_at": now, "updated_at": now}
+            self.db.run(f"INSERT INTO ipam_buildings ({', '.join(full)}) VALUES ({', '.join('?' * len(full))})", tuple(full.values()))
+            changed.append("new building " + b["name"])
+        if origin:
+            self.db.run("UPDATE ipam_locations SET site_lat=?, site_lon=? WHERE id=?", (*origin, lid))
         if moves:
             changed.append(f"{len(moves)} building(s) placed")
         if grounds is not None:
             self.db.run("UPDATE ipam_locations SET site=?, updated_at=? WHERE id=?", (json.dumps(grounds) if grounds else None, now, lid))
             changed.append(f"{len(grounds)} grounds item(s)")
-        return changed
+        return changed + self._write_fixtures(gear, lid, None, None, user)
 
     WALLS = ("front", "back", "left", "right")
     SWINGS = ("in", "out", "none")
 
     @staticmethod
-    def _num(v, label, lo, hi):
+    def _num(v, label, lo, hi, places=1):
         try:
-            v = round(float(v), 1)
+            v = round(float(v), places)
         except (TypeError, ValueError):
             raise IpamError(f"{label} must be a number.") from None
         if not lo <= v <= hi:
@@ -1086,7 +1177,7 @@ class Ipam:
     # Gear deep enough to fill a unit front to back: with it in place nothing fits on the other side. Everything else
     # (switches, patch panels, blanks, PDUs ...) is shallow, so a unit can hold one at the front and one at the rear.
     FULL_DEPTH_ICONS = ("server", "storage", "ups")
-    FULL_DEPTH_ITEMS = ("console", "shelf")
+    FULL_DEPTH_ITEMS = ("console", "shelf", "drawer")
 
     def _occupants(self, rid=None):
         """Everything in racks: (rack_id, id, kind 'dev'|'item', name, u, h, face, full_depth)."""
@@ -1108,7 +1199,7 @@ class Ipam:
         return used
 
     # --- links: cables between IPAM devices, for the 3D view ----------------------------------------------------------
-    LINK_MEDIA = ("copper", "fiber", "dac", "wireless")
+    LINK_MEDIA = ("copper", "fiber", "dac", "wireless", "none")   # none: "there is no cable here" - hides a found link
 
     def link_save(self, b, user):
         """Add or change a link between two IPAM devices. Returns (id, "A - B")."""
@@ -1130,6 +1221,8 @@ class Ipam:
         f = dict(a_id=a, a_port=str(b.get("a_port") or "").strip()[:60] or None, b_id=z, b_port=str(b.get("b_port") or "").strip()[:60] or None,
                  media=b.get("media") if b.get("media") in self.LINK_MEDIA else "copper", notes=str(b.get("notes") or "")[:500] or None,
                  updated_at=self._now())
+        if not lid:   # a new link between two devices replaces an earlier "not a real link"
+            self.db.run("DELETE FROM ipam_links WHERE media='none' AND ((a_id=? AND b_id=?) OR (a_id=? AND b_id=?))", (a, z, z, a))
         if lid:
             self.db.run(f"UPDATE ipam_links SET {', '.join(f'{k}=?' for k in f)} WHERE id=?", (*f.values(), lid))
         else:
@@ -1153,14 +1246,17 @@ class Ipam:
     def tree_links(self, units):
         """Links between the placed devices in the 3D tree (units: their rows): the ones added by hand, plus ones TikManager
         found itself - a managed router's stored MikroTik neighbours (MNDP / LLDP, refreshed every 15 minutes) matched to
-        another placed device by its management IP, its name or its managed router's name. Found ones that duplicate a
-        hand-made link are left out."""
+        another placed device by its management IP, its name or its managed router's name. Found ones are left out when
+        they duplicate a hand-made link, were hidden, or only pass through another device (see through())."""
         ids = {u["id"] for u in units}
         if not ids:
             return []
         qs = ",".join("?" * len(ids))
-        out, pairs = [], set()
+        out, pairs, hand = [], set(), set()
         for k in self.db.q(f"SELECT * FROM ipam_links WHERE a_id IN ({qs}) AND b_id IN ({qs})", (*ids, *ids)):
+            if k["media"] == "none":   # a found link someone said isn't there
+                pairs.add(frozenset((k["a_id"], k["b_id"]))); continue
+            hand.add(frozenset((k["a_id"], k["b_id"])))
             out.append({"id": k["id"], "a": k["a_id"], "a_port": k["a_port"], "b": k["b_id"], "b_port": k["b_port"],
                         "media": k["media"], "notes": k["notes"], "auto": False})
             pairs.add(frozenset((k["a_id"], k["b_id"])))
@@ -1178,6 +1274,8 @@ class Ipam:
             for n in (d or {}).get("name"), (d or {}).get("identity"):
                 if n:
                     by_name.setdefault(str(n).strip().lower(), u["id"])
+        # what each managed device sees: {device: {neighbour: (its port, the neighbour's port, seen by LLDP)}}
+        sees = {}
         for u in managed:
             try:
                 nbs = json.loads((devs.get(u["device_id"]) or {}).get("neighbors") or "[]")
@@ -1190,11 +1288,53 @@ class Ipam:
                         other = by_ip[str(a).split("/")[0]]; break
                 if other is None:
                     other = by_name.get(str(nb.get("identity") or "").strip().lower())
-                if other is None or other == u["id"] or frozenset((u["id"], other)) in pairs:
+                if other is None or other == u["id"]:
                     continue
-                pairs.add(frozenset((u["id"], other)))
-                out.append({"id": None, "a": u["id"], "a_port": (nb.get("interface") or "").split(",")[0] or None, "b": other,
-                            "b_port": nb.get("interface-name") or None, "media": "copper", "notes": None, "auto": True})
+                ports = [p.strip() for p in str(nb.get("interface") or "").split(",") if p.strip()]
+                port = next((p for p in ports if p.startswith("bond")), ports[0] if ports else None)   # a bond is one cable run
+                now = (port, nb.get("interface-name") or None, "lldp" in str(nb.get("discovered-by") or "").lower())
+                was = sees.setdefault(u["id"], {}).get(other)
+                if was is None or (now[2] and not was[2]):
+                    sees[u["id"]][other] = now
+        port = lambda x, y: (sees.get(x, {}).get(y) or (None,))[0]
+
+        def through(a, b):
+            """Is there a third device between these two? MikroTik's discovery broadcasts cross bridges, so on a flat network
+            every device sees every other. c stands between a and b when a reaches both on one port, but c reaches them on two."""
+            for c in sees:
+                if c in (a, b):
+                    continue
+                ca, cb = port(c, a), port(c, b)
+                if not ca or not cb or ca == cb:
+                    continue
+                for x, y in ((a, b), (b, a)):
+                    if port(x, y) and port(x, y) == port(x, c):
+                        return True
+            return False
+
+        def cabled(a, b):
+            """Do links added by hand already join these two, through other devices?"""
+            seen, todo = {a}, [a]
+            while todo:
+                x = todo.pop()
+                for pr in hand:
+                    if x in pr:
+                        y = next(iter(pr - {x}))
+                        if y == b:
+                            return True
+                        if y not in seen:
+                            seen.add(y); todo.append(y)
+            return False
+
+        for a, found in sees.items():
+            for b, (pa, pb, lldp) in found.items():
+                back = sees.get(b, {}).get(a)
+                direct = lldp or bool(back and back[2])   # LLDP never crosses a switch: this really is the next device
+                if frozenset((a, b)) in pairs or (not direct and (through(a, b) or cabled(a, b))):
+                    continue
+                pairs.add(frozenset((a, b)))
+                out.append({"id": None, "a": a, "a_port": pa, "b": b, "b_port": (back[0] if back else None) or pb, "media": "copper",
+                            "notes": None, "auto": True})
         return out
 
     def tree_links_for(self, org_id=None):
@@ -1211,7 +1351,7 @@ class Ipam:
         view (which draws every level at once, so N per-level requests would be slow). A placed device linked to a
         managed MikroTik carries that router's online state; others have status None (TikManager can't tell)."""
         where, args = ("WHERE l.org_id=?", (int(org_id),)) if org_id else ("", ())
-        locs = self.db.q(f"""SELECT l.id, l.name, l.address, l.org_id, o.name AS org, l.site FROM ipam_locations l
+        locs = self.db.q(f"""SELECT l.id, l.name, l.address, l.org_id, o.name AS org, l.site, l.site_lat, l.site_lon FROM ipam_locations l
             LEFT JOIN orgs o ON o.id=l.org_id {where} ORDER BY l.name""", args)
         bldgs = self.db.q(f"""SELECT b.id, b.name, b.notes, b.location_id, b.floors, b.basements, b.width_cm, b.depth_cm, b.storey_cm, b.outline, b.entrances,
             b.address, b.site_x_cm, b.site_y_cm, b.site_turn FROM ipam_buildings b
@@ -1266,7 +1406,15 @@ class Ipam:
                                                                       "address", "site_x_cm", "site_y_cm", "site_turn")},
                                                "outline": self._outline(b["outline"]), "entrances": self._json_list(b["entrances"]) or [],
                                                "rooms": bldg_rooms[b["id"]]})
+        loc_gear = by(locs, "id")
+        for f in self.db.q(f"""SELECT f.id, f.location_id, f.building_id, f.floor, f.kind, f.name, f.model, f.mount, f.x_cm, f.y_cm, f.z_cm, f.turn,
+                f.width_cm, f.device_id, f.notes, d.name AS device, d.management_ip, m.online, m.state
+                FROM ipam_fixtures f JOIN ipam_locations l ON l.id=f.location_id LEFT JOIN ipam_devices d ON d.id=f.device_id
+                LEFT JOIN devices m ON m.id=d.device_id {where} ORDER BY f.kind, f.name, f.id""", args):
+            on, state = f.pop("online"), f.pop("state")
+            loc_gear[f["location_id"]].append({**f, "status": ("up" if on else "down") if state == "adopted" else None})
         return [{"id": l["id"], "name": l["name"], "address": l["address"], "org_id": l["org_id"], "org": l["org"],
+                 "site_lat": l["site_lat"], "site_lon": l["site_lon"], "fixtures": loc_gear[l["id"]],
                  "site": self._json_list(l["site"]) or [], "buildings": loc_bldgs[l["id"]]} for l in locs]
 
     def all_rooms(self, org_id=None):
@@ -1327,7 +1475,7 @@ class Ipam:
 
     # --- rack items: passive gear that takes rack units but isn't an IPAM device -----------------------------------
     ITEM_KINDS = {"patch": "Patch panel", "blank": "Blanking panel", "kvm": "KVM switch", "console": "Rack monitor / KVM console",
-                  "cable": "Cable manager", "shelf": "Shelf"}
+                  "cable": "Cable manager", "shelf": "Shelf", "drawer": "Drawer"}
 
     def rack_items(self, rid):
         return [{**i, "full_depth": i["kind"] in self.FULL_DEPTH_ITEMS} for i in self.db.q(

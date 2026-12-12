@@ -13,14 +13,36 @@ window.SitePlan = (function () {
     if (parent) parent.appendChild(e);
     return e;
   }
-  const AREAS = { lawn: "Lawn", parking: "Car park", plaza: "Plaza / paving", water: "Water", trees: "Trees" };
-  const LINES = { road: "Road", path: "Path" };
+  const AREAS = { lot: "Lot / property line", lawn: "Lawn", parking: "Car park", plaza: "Plaza / paving", water: "Water", trees: "Trees" };
+  const LINES = { road: "Road", path: "Path", fence: "Fence" };
   const KIND = { ...AREAS, ...LINES };
   const isLine = (k) => k in LINES;
   const snapStep = () => (lenUnits() === "imperial" ? 60.96 : 50);   // 2 ft / 50 cm
   const snap = (v) => Math.round(v / snapStep()) * snapStep();
   const r1 = (v) => Math.round(v * 10) / 10;
   const rad = (a) => a * Math.PI / 180;
+
+  const areaOf = (P) => Math.abs(P.reduce((a, p, i) => { const q = P[(i + 1) % P.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;   // cm2
+  function fmtArea(a) {
+    const m = a / 10000;
+    if (lenUnits() !== "imperial") return Math.round(m).toLocaleString() + " m²" + (m > 2000 ? " (" + (m / 10000).toFixed(2) + " ha)" : "");
+    const f = m * 10.7639; return Math.round(f).toLocaleString() + " sq ft" + (f > 5000 ? " (" + (f / 43560).toFixed(2) + " acres)" : "");
+  }
+  // An outline from the map (site cm, any angle) -> a building: turned square, so its floor plan has straight walls
+  function shapeOf(pts) {
+    let P = pts.filter((p, i) => { const q = pts[(i + 1) % pts.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 15; });
+    P = P.filter((p, i) => { const a = P[(i + P.length - 1) % P.length], b = P[(i + 1) % P.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      return Math.abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / l > 12; });   // drop points along a straight side
+    if (P.length < 3) P = pts;
+    let best = 0, ang = 0;
+    P.forEach((p, i) => { const q = P[(i + 1) % P.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l > best) { best = l; ang = Math.atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI; } });
+    ang = ((ang % 90) + 90) % 90; if (ang > 45) ang -= 90;
+    const c = Math.cos(rad(ang)), s = Math.sin(rad(ang)), Q = P.map(([x, y]) => [x * c + y * s, -x * s + y * c]);   // turned back by ang
+    const x1 = Math.min(...Q.map((p) => p[0])), y1 = Math.min(...Q.map((p) => p[1])), w = Math.max(...Q.map((p) => p[0])) - x1, d = Math.max(...Q.map((p) => p[1])) - y1;
+    const mx = x1 + w / 2, my = y1 + d / 2, box = areaOf(Q) / (w * d) > 0.97;
+    const ring = box ? [[0, 0], [w, 0], [w, d], [0, d]] : Q.map(([x, y]) => [r1(x - x1), r1(y - y1)]);
+    return { ring, w, d, cx: mx * c - my * s, cy: mx * s + my * c, turn: (ang + 360) % 360, shape: box ? { width_cm: r1(w), depth_cm: r1(d) } : { outline: ring } };
+  }
 
   let st = null;   // the open editor (see open())
 
@@ -33,7 +55,7 @@ window.SitePlan = (function () {
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     const take = (p) => { x1 = Math.min(x1, p[0]); y1 = Math.min(y1, p[1]); x2 = Math.max(x2, p[0]); y2 = Math.max(y2, p[1]); };
     st.bldgs.forEach((b) => ringOn(b).forEach(take));
-    st.feats.forEach((f) => f.pts.forEach(take));
+    st.feats.forEach((f) => f.pts.forEach(take)); st.gear.list.forEach((f) => take([f.x_cm, f.y_cm]));
     if (x1 === Infinity) { x1 = 0; y1 = 0; x2 = 5000; y2 = 3000; }
     return { x1, y1, x2, y2 };
   }
@@ -43,7 +65,9 @@ window.SitePlan = (function () {
   function open(opts) {
     st = { ...opts, bldgs: opts.buildings.map((b) => ({ ...b, ring: b.ring.map((p) => [...p]) })), feats: (opts.site || []).map((f) => ({ ...f, pts: f.pts.map((p) => [...p]) })),
       featsChanged: false, moved: new Set(opts.buildings.filter((b) => !b.placed).map((b) => b.id)), sel: null, tool: "move", kind: "lawn",
-      drawPts: null, hover: null, dirty: false, view: null, drag: null };
+      drawPts: null, hover: null, dirty: false, view: null, drag: null,
+      outdoors: true, origin: opts.loc.lat != null ? { lat: opts.loc.lat, lon: opts.loc.lon } : null, newOrigin: false, map: null, found: null, cand: null, radius: 150, busy: "", newB: 0 };
+    st.gear = Fixtures.tool(st, { draw, side, snap, wall: gearWall });
     st.root = el("div", "fp sp");
     st.svg = svg("svg", { class: "fp-svg" }, st.root);
     st.hint = el("div", "fp-hint"); st.root.appendChild(st.hint);
@@ -62,10 +86,23 @@ window.SitePlan = (function () {
     close(false);
   }
   const isOpen = () => !!st;
+  function gearWall(p) {   // the outside wall nearest a point, for equipment on the outside of a building
+    let best = null; const tol = 30 / st.view.s;
+    for (const b of st.bldgs) {
+      const R = ringOn(b), sq = R.reduce((s, c, j) => { const e = R[(j + 1) % R.length]; return s + c[0] * e[1] - e[0] * c[1]; }, 0);
+      R.forEach((a, i) => {
+        const q = R[(i + 1) % R.length], len = Math.hypot(q[0] - a[0], q[1] - a[1]) || 1, u = [(q[0] - a[0]) / len, (q[1] - a[1]) / len];
+        const at = Math.min(Math.max((p.x - a[0]) * u[0] + (p.y - a[1]) * u[1], 0), len), x = a[0] + u[0] * at, y = a[1] + u[1] * at, off = Math.hypot(p.x - x, p.y - y);
+        if (off > tol || (best && best.off <= off)) return;
+        best = { x, y, off, n: sq > 0 ? [u[1], -u[0]] : [-u[1], u[0]] };
+      });
+    }
+    return best;
+  }
 
   // ---- view: the SVG viewBox in cm ---------------------------------------------------------------------------------
-  function fit() {
-    const b = bounds(), w0 = b.x2 - b.x1, d0 = b.y2 - b.y1, pad = Math.max(w0, d0) * 0.08 + 500;
+  function fit(only) {   // everything, or just these points
+    const b = only ? { x1: Math.min(...only.map((p) => p[0])), y1: Math.min(...only.map((p) => p[1])), x2: Math.max(...only.map((p) => p[0])), y2: Math.max(...only.map((p) => p[1])) } : bounds(), w0 = b.x2 - b.x1, d0 = b.y2 - b.y1, pad = Math.max(w0, d0) * 0.08 + 500;
     const W = st.svg.clientWidth || 800, H = st.svg.clientHeight || 600, w = w0 + pad * 2, d = d0 + pad * 2, s = Math.min(W / w, H / d);
     st.view = { s, x: b.x1 - pad - (W / s - w) / 2, y: b.y1 - pad - (H / s - d) / 2 };
   }
@@ -101,13 +138,18 @@ window.SitePlan = (function () {
     svg("rect", { x: v.x, y: v.y, width: W, height: H, fill: "url(#spGrid10)" }, S);
 
     // the grounds: areas first, then roads and paths over them
-    const order = st.feats.map((f, i) => i).sort((a, b) => (isLine(st.feats[a].kind) ? 1 : 0) - (isLine(st.feats[b].kind) ? 1 : 0));
+    const lay = (f) => (f.kind === "lot" ? 0 : isLine(f.kind) ? 2 : 1), order = st.feats.map((f, i) => i).sort((a, b) => lay(st.feats[a]) - lay(st.feats[b]));
     for (const i of order) {
       const f = st.feats[i], picked = st.sel?.f === i, pts = f.pts.map((p) => p.join(",")).join(" ");
       if (isLine(f.kind)) {
-        svg("polyline", { points: pts, class: "sp-line sp-" + f.kind + (picked ? " sel" : ""), "stroke-width": f.width, "data-f": i }, S);
+        svg("polyline", { points: pts, class: "sp-line sp-" + f.kind + (picked ? " sel" : ""), "stroke-width": f.kind === "fence" ? px(3) : f.width, "data-f": i }, S);
         if (f.kind === "road") svg("polyline", { points: pts, class: "sp-road-mid", "stroke-width": px(1.5), "stroke-dasharray": `${px(10)} ${px(8)}` }, S);
-      } else svg("polygon", { points: pts, class: "sp-area sp-" + f.kind + (picked ? " sel" : ""), "stroke-width": px(picked ? 2.5 : 1), "data-f": i }, S);
+      } else svg("polygon", { points: pts, class: "sp-area sp-" + f.kind + (picked ? " sel" : ""), "stroke-width": px(f.kind === "lot" ? 4 : picked ? 2.5 : 1),
+        "stroke-dasharray": f.kind === "lot" ? `${px(14)} ${px(5)} ${px(3)} ${px(5)}` : null, "data-f": i }, S);
+      if (f.kind === "lot") f.pts.forEach((p, j) => {
+        const q = f.pts[(j + 1) % f.pts.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (l * s > 60) svg("text", { x: (p[0] + q[0]) / 2, y: (p[1] + q[1]) / 2 - px(6), class: "fp-size", "font-size": px(10.5) }, S).textContent = fmtLen(l);
+      });
       if (f.name && f.pts.length) {
         const c = f.pts.reduce((a, p) => [a[0] + p[0] / f.pts.length, a[1] + p[1] / f.pts.length], [0, 0]);
         svg("text", { x: c[0], y: c[1], class: "sp-fname", "font-size": px(11) }, S).textContent = f.name;
@@ -121,6 +163,13 @@ window.SitePlan = (function () {
       svg("text", { x: b.cx, y: b.cy + px(4), class: "fp-name", "font-size": px(13), "data-b": b.id }, S).textContent = b.name;
       if (b.address && Math.min(b.w, b.d) * s > 40) svg("text", { x: b.cx, y: b.cy + px(18), class: "fp-size", "font-size": px(10), "data-b": b.id }, S).textContent = b.address;
     }
+    st.gear.draw(S, px);
+    // shapes from the map, waiting to be used
+    if (st.tool === "map" && st.map) st.map.buildings.forEach((m, i) => {
+      if (m.used) return;
+      svg("polygon", { points: m.pts.map((p) => p.join(",")).join(" "), class: "sp-cand" + (st.cand === i ? " sel" : ""), "stroke-width": px(st.cand === i ? 3 : 1.5), "data-cand": i }, S);
+      if (m.name || m.address) { const n = m.pts.length; svg("text", { x: m.pts.reduce((a, p) => a + p[0] / n, 0), y: m.pts.reduce((a, p) => a + p[1] / n, 0), class: "fp-size", "font-size": px(10.5) }, S).textContent = m.name || m.address; }
+    });
     // the picked building's turn handle, above its back wall
     const sb = st.tool === "move" && selB();
     if (sb) {
@@ -153,10 +202,11 @@ window.SitePlan = (function () {
     svg("text", { x: nx, y: ny + px(20), class: "fp-size", "font-size": px(11) }, S).textContent = "N";
     hint();
   }
-  const defaultWidth = (k) => (k === "road" ? (lenUnits() === "imperial" ? 731.52 : 700) : (lenUnits() === "imperial" ? 182.88 : 200));   // 24 ft / 7 m, 6 ft / 2 m
+  const defaultWidth = (k) => (k === "fence" ? 10 : k === "road" ? (lenUnits() === "imperial" ? 731.52 : 700) : (lenUnits() === "imperial" ? 182.88 : 200));   // 24 ft / 7 m, 6 ft / 2 m
   function hint() {
     const g = "Grid: " + fmtLen(gridStep()) + " squares";
-    st.hint.textContent = (st.drawPts
+    st.hint.textContent = (st.tool === "gear" ? "Pick equipment, then click where it goes · drag to move it · R turns it 15° · Delete removes it"
+      : st.tool === "map" ? "Click a blue building to use its shape · drag empty space to pan · scroll to zoom" : st.drawPts
       ? (isLine(st.kind) ? "Click along the " + LINES[st.kind].toLowerCase() + " · press Enter (or double-click) to finish · Esc to cancel"
         : "Click each corner of the " + AREAS[st.kind].toLowerCase() + " · click the first corner (or press Enter) to finish · Esc to cancel")
       : "Drag a building to move it · drag its round handle to turn it (Shift: no snapping) · R turns 15° · click grounds to change them · drag empty space to pan · scroll to zoom") + " · " + g;
@@ -169,7 +219,7 @@ window.SitePlan = (function () {
     hd.appendChild(el("div", "l3-kind", "Location · " + st.loc.name));
     hd.appendChild(el("h2", null, "Site plan"));
     const tools = el("div", "seg-toggle fp-tools");
-    [["move", "Move & turn"], ["area", "Draw an area"], ["line", "Draw a road or path"]].forEach(([v, t]) => {
+    [["move", "Move & turn"], ["area", "Draw an area"], ["line", "Road, path or fence"], ["gear", "Equipment"], ["map", "Shapes from map"]].forEach(([v, t]) => {
       const b = el("button", st.tool === v ? "on" : null, t); b.type = "button"; b.dataset.sptool = v; tools.appendChild(b);
     });
     hd.appendChild(tools);
@@ -181,14 +231,22 @@ window.SitePlan = (function () {
 
     if (st.tool === "area" || st.tool === "line") {
       const box = el("div", "l3-detail fp-card"), list = st.tool === "area" ? AREAS : LINES;
-      box.appendChild(el("h3", null, st.tool === "area" ? "Draw an area" : "Draw a road or path"));
+      box.appendChild(el("h3", null, st.tool === "area" ? "Draw an area" : "Draw a road, path or fence"));
       const kinds = el("div", "seg-toggle");
       for (const k in list) { const b = el("button", st.kind === k ? "on" : null, list[k]); b.type = "button"; b.dataset.spkind = k; kinds.appendChild(b); }
       box.appendChild(kinds);
       box.appendChild(el("p", "muted small", st.tool === "area" ? "Click each corner on the plan; click the first corner again (or press Enter) to finish."
         : "Click along its middle; press Enter or double-click to finish. You can change its width afterwards."));
+      if (st.kind === "lot") {   // a plain lot by its size
+        const w = el("input"), d = el("input"), r = el("div", "fp-row"); w.dataset.splot = "w"; d.dataset.splot = "d"; w.placeholder = d.placeholder = lenUnits() === "imperial" ? "e.g. 200'" : "e.g. 60 m";
+        r.appendChild(fieldRow("Lot width", w)); r.appendChild(fieldRow("Lot depth", d)); box.appendChild(r);
+        const a = el("div", "l3-acts"), b = el("button", "btn tiny", "Make a rectangular lot"); b.type = "button"; b.dataset.spmklot = "1"; a.appendChild(b); box.appendChild(a);
+        box.appendChild(el("p", "muted small", "Lot sizes are on the deed, survey or county property map - OpenStreetMap doesn't have them. Drag its corners afterwards."));
+      }
       S.appendChild(box);
     }
+    if (st.tool === "gear") return st.gear.side(S);
+    if (st.tool === "map") return mapSide(S);
     const b = st.tool === "move" && selB(), f = st.tool === "move" && selF();
     if (b) {
       const card = el("div", "l3-detail fp-card");
@@ -208,7 +266,8 @@ window.SitePlan = (function () {
       const k = el("select"); k.dataset.spf = "kind";
       for (const x in (isLine(f.kind) ? LINES : AREAS)) { const o = el("option", null, KIND[x]); o.value = x; if (x === f.kind) o.selected = true; k.appendChild(o); }
       card.appendChild(fieldRow("Kind", k));
-      if (isLine(f.kind)) { const w = el("input"); w.value = lenValue(r1(f.width)); w.dataset.spf = "width"; card.appendChild(fieldRow("Width", w)); }
+      if (!isLine(f.kind)) card.appendChild(el("p", "small", "Size: " + fmtArea(areaOf(f.pts))));
+      if (isLine(f.kind) && f.kind !== "fence") { const w = el("input"); w.value = lenValue(r1(f.width)); w.dataset.spf = "width"; card.appendChild(fieldRow("Width", w)); }
       card.appendChild(el("p", "muted small", "Drag its corners to reshape it, click a + to add one, pick one and press Delete to remove it."));
       const a = el("div", "l3-acts"), del = el("button", "btn tiny", "Remove"); del.type = "button"; del.dataset.spdel = "1"; a.appendChild(del);
       card.appendChild(a);
@@ -231,11 +290,73 @@ window.SitePlan = (function () {
       st.feats.forEach((x, i) => {
         const it = el("div", "l3-item" + (st.sel?.f === i ? " sel" : "")); it.dataset.spfeat = i;
         const sw = el("span", "sw sp-sw-" + x.kind); it.appendChild(sw);
-        const tx = el("span", "tx"); tx.appendChild(el("b", null, x.name || KIND[x.kind])); tx.appendChild(el("span", null, x.name ? KIND[x.kind] : "")); it.appendChild(tx);
+        const tx = el("span", "tx"); tx.appendChild(el("b", null, x.name || KIND[x.kind])); tx.appendChild(el("span", null, [x.name ? KIND[x.kind] : "", x.kind === "lot" ? fmtArea(areaOf(x.pts)) : ""].filter(Boolean).join(" · "))); it.appendChild(tx);
         gl.appendChild(it);
       });
       S.appendChild(gl);
     }
+  }
+  // ---- shapes from the map (OpenStreetMap, through the server - only when someone clicks) ------------------------------
+  function mapSide(S) {
+    const c = el("div", "l3-detail fp-card"), btn = (t, k, v, p) => { const b = el("button", "btn tiny" + (p ? " primary" : ""), t); b.type = "button"; b.dataset[k] = v; b.disabled = !!st.busy; return b; };
+    c.appendChild(el("h3", null, "Shapes from the map"));
+    if (st.busy) c.appendChild(el("p", "small", st.busy));
+    if (!st.origin) {
+      const q = el("input"); q.value = st.q ?? st.loc.address ?? ""; q.dataset.spq = "1"; c.appendChild(fieldRow("Address", q));
+      const a = el("div", "l3-acts"); a.appendChild(btn("Look up", "splook", "1", !st.found)); c.appendChild(a);
+      (st.found || []).forEach((x, i) => { const it = el("div", "l3-item"), t = el("span", "tx"); it.dataset.spspot = i; t.appendChild(el("b", null, "Use this one")); t.appendChild(el("span", null, x.label)); it.appendChild(t); c.appendChild(it); });
+      if (st.found && !st.found.length) c.appendChild(el("p", "small", "Nothing found - try it without the suite number, or just the street and town."));
+    } else {
+      const r = el("select"); r.dataset.sprad = "1"; [100, 150, 300, 600].forEach((m) => { const o = el("option", null, fmtLen(m * 100)); o.value = m; o.selected = m === st.radius; r.appendChild(o); });
+      c.appendChild(fieldRow("How far around", r));
+      const a = el("div", "l3-acts"); a.appendChild(btn(st.map ? "Get shapes again" : "Get shapes", "spget", "1", !st.map));
+      if (st.map && st.map.features.length) a.appendChild(btn("Add " + st.map.features.length + " roads, paths & car parks", "spfeats", "1"));
+      c.appendChild(a);
+    }
+    const m = st.map && st.cand != null && st.map.buildings[st.cand];
+    if (m) {
+      const f = shapeOf(m.pts);
+      c.appendChild(el("h3", null, m.name || m.address || "Building"));
+      c.appendChild(el("p", "muted small", [fmtLen(f.w) + " × " + fmtLen(f.d), fmtArea(areaOf(f.ring)), m.floors ? m.floors + (m.floors > 1 ? " floors" : " floor") : ""].filter(Boolean).join(" · ")));
+      const s = el("select"); s.dataset.spas = "1"; [["", "A new building"], ...st.bldgs.filter((b) => !b.shape).map((b) => [b.id, "The shape of " + b.name])].forEach(([v, t]) => { const o = el("option", null, t); o.value = v; s.appendChild(o); });
+      const first = st.bldgs.find((b) => !b.placed && !b.touched); if (first) s.value = String(first.id);
+      c.appendChild(fieldRow("Use it as", s));
+      const n = el("input"); n.dataset.spnew = "1"; n.value = m.name || m.address || "Building " + (st.bldgs.length + 1); c.appendChild(fieldRow("Name (new building)", n));
+      const a = el("div", "l3-acts"); a.appendChild(btn("Use this shape", "spuse", "1", true)); c.appendChild(a);
+    } else if (st.map) c.appendChild(el("p", "muted small", st.map.buildings.length ? "Found " + st.map.buildings.length + (st.map.buildings.length > 1 ? " buildings" : " building") + " (blue). Click one on the plan to use it." : "No buildings drawn there on OpenStreetMap - draw the outline on the building's floor plan instead."));
+    c.appendChild(el("p", "muted small", "Building shapes © OpenStreetMap contributors (ODbL). Only the address and its spot on the map are sent, when you click."));
+    S.appendChild(c);
+  }
+  async function busy(msg, fn) {
+    const me0 = st; st.busy = msg; side();
+    try { await fn(me0); } catch (e) { toast(e.message); }
+    if (st === me0) { st.busy = ""; draw(); side(); }
+  }
+  function lookUp() {
+    const q = (st.side.querySelector("[data-spq]").value || "").trim(); st.q = q;
+    return busy("Looking it up…", async (me0) => { me0.found = (await post("/api/geocode", { q })).results; });
+  }
+  function useSpot(x) {   // the address goes in the middle of what's already placed
+    const on = st.bldgs.filter((b) => b.placed || b.touched).flatMap(ringOn).concat(st.feats.flatMap((f) => f.pts));
+    const mid = (i) => (on.length ? (Math.min(...on.map((p) => p[i])) + Math.max(...on.map((p) => p[i]))) / 2 : 0);
+    st.around = { lat: x.lat, lon: x.lon }; st.found = null; st.newOrigin = true;
+    st.origin = { lat: x.lat + mid(1) / 11113200, lon: x.lon - mid(0) / (11132000 * Math.cos(rad(x.lat))) };
+    return getShapes();
+  }
+  function getShapes() {
+    return busy("Asking OpenStreetMap… this can take up to a minute.", async (me0) => {
+      const r = await post("/api/ipam/map-shapes", { origin: me0.origin, around: me0.around || me0.origin, radius: me0.radius });
+      me0.map = r; me0.cand = null;
+      if (st === me0 && r.buildings.length) fit(r.buildings.flatMap((b) => b.pts).concat(st.bldgs.filter((b) => b.placed).flatMap(ringOn)));
+    });
+  }
+  function useShape() {
+    const m = st.map.buildings[st.cand], as = st.side.querySelector("[data-spas]").value, name = st.side.querySelector("[data-spnew]").value.trim(), f = shapeOf(m.pts);
+    let b = as ? st.bldgs.find((x) => x.id === +as) : null;
+    if (!b) { if (!name) return toast("Give the new building a name."); b = { id: -(++st.newB), name, address: m.address }; st.bldgs.push(b); }
+    const held = b.ring ? Fixtures.hold(st.gear.list, b, 60) : [];
+    Object.assign(b, f, { sized: true, touched: true, shape: { ...f.shape, floors: m.floors || 1 } });
+    Fixtures.carry(held, b); st.moved.add(b.id); m.used = true; st.cand = null; st.dirty = true; draw(); side();
   }
   function fieldRow(label, input) { const l = el("label", "field", label + " "); l.appendChild(input); return l; }
   function typed(inp) {
@@ -257,12 +378,12 @@ window.SitePlan = (function () {
   }
 
   // ---- input ---------------------------------------------------------------------------------------------------------
-  function setTurn(b, a) { b.turn = ((a % 360) + 360) % 360; st.moved.add(b.id); st.dirty = true; draw(); side(); }
+  function setTurn(b, a) { const held = Fixtures.hold(st.gear.list, b, 60); b.turn = ((a % 360) + 360) % 360; Fixtures.carry(held, b); st.moved.add(b.id); st.dirty = true; draw(); side(); }
   function setTool(t) {
     st.tool = t; st.drawPts = null; st.hover = null; st.selPt = null; st.sel = null;
     if (t === "area" && !(st.kind in AREAS)) st.kind = "lawn";
     if (t === "line" && !(st.kind in LINES)) st.kind = "road";
-    if (t !== "move") st.drawPts = [];
+    if (t === "area" || t === "line") st.drawPts = [];
     draw(); side();
   }
   function finishDraw() {
@@ -289,6 +410,18 @@ window.SitePlan = (function () {
     sideEl.onclick = (e) => {
       if (!st) return;
       const t = e.target.closest("button, .l3-item"); if (!t) return;
+      if (st.gear.click(t)) return;
+      if (t.dataset.splook) return lookUp();
+      if (t.dataset.spspot != null) return st.busy ? null : useSpot(st.found[+t.dataset.spspot]);
+      if (t.dataset.spget) return getShapes();
+      if (t.dataset.spuse) return useShape();
+      if (t.dataset.spfeats) { st.map.features.forEach((f) => st.feats.push({ ...f })); st.map.features = []; st.featsChanged = true; st.dirty = true; draw(); return side(); }
+      if (t.dataset.spmklot) {
+        const [w, d] = ["w", "d"].map((k) => parseLen(sideEl.querySelector(`[data-splot="${k}"]`).value));
+        if (!(w >= 100) || !(d >= 100)) return toast("Type the lot's width and depth.");
+        const b = bounds(), x = snap((b.x1 + b.x2 - w) / 2), y = snap((b.y1 + b.y2 - d) / 2);
+        st.drawPts = [[x, y], [x + w, y], [x + w, y + d], [x, y + d]]; finishDraw(); fit(); return draw();
+      }
       if (t.dataset.sptool) return setTool(t.dataset.sptool);
       if (t.dataset.spkind) { st.kind = t.dataset.spkind; st.drawPts = []; draw(); return side(); }
       if (t.dataset.spsave) return save();
@@ -298,7 +431,7 @@ window.SitePlan = (function () {
       if (t.dataset.sppick) { st.tool = "move"; st.drawPts = null; st.sel = { b: +t.dataset.sppick }; draw(); return side(); }
       if (t.dataset.spfeat != null) { st.tool = "move"; st.drawPts = null; st.sel = { f: +t.dataset.spfeat }; st.selPt = null; draw(); return side(); }
     };
-    sideEl.onchange = (e) => { if (st && e.target.dataset.spf) typed(e.target); };
+    sideEl.onchange = (e) => { if (!st || st.gear.change(e.target)) return; if (e.target.dataset.sprad) st.radius = +e.target.value; if (e.target.dataset.spf) typed(e.target); };
 
     S.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
@@ -311,8 +444,10 @@ window.SitePlan = (function () {
         if (!last || last[0] !== q[0] || last[1] !== q[1]) P.push(q);
         draw(); return side();
       }
-      if (st.tool !== "move") return;
-      if (t.dataset.turn) { st.drag = { ...base, kind: "turn" }; S.setPointerCapture(e.pointerId); return; }
+      if (st.tool === "gear" && st.gear.down(e, p)) { S.setPointerCapture(e.pointerId); return; }
+      if (st.tool === "map" && t.dataset.cand != null) { st.cand = +t.dataset.cand; draw(); return side(); }
+      if (st.tool !== "move") { st.drag = { ...base, kind: "pan", vx: st.view.x, vy: st.view.y }; return; }
+      if (t.dataset.turn) { st.drag = { ...base, kind: "turn", held: Fixtures.hold(st.gear.list, selB(), 60) }; S.setPointerCapture(e.pointerId); return; }
       const f = selF();
       if (f && t.dataset.mid != null) {   // a new corner in the middle of a side, dragged at once
         const i = +t.dataset.mid, a = f.pts[i], b = f.pts[(i + 1) % f.pts.length];
@@ -324,7 +459,7 @@ window.SitePlan = (function () {
       const bid = t.closest("[data-b]")?.dataset.b;
       if (bid) {
         st.sel = { b: +bid }; st.selPt = null; const b = selB();
-        st.drag = { ...base, kind: "bldg", cx: b.cx, cy: b.cy }; S.setPointerCapture(e.pointerId); draw(); return side();
+        st.drag = { ...base, kind: "bldg", cx: b.cx, cy: b.cy, held: Fixtures.hold(st.gear.list, b, 60) }; S.setPointerCapture(e.pointerId); draw(); return side();
       }
       const fi = t.dataset.f;
       if (fi != null) {
@@ -337,22 +472,23 @@ window.SitePlan = (function () {
     S.addEventListener("pointermove", (e) => {
       const p = toPlan(e.clientX, e.clientY);
       if (st.drawPts) { st.hover = [snap(p.x), snap(p.y)]; if (!st.drag) { draw(); return; } }
+      if (st.tool === "gear" && st.gear.move(e, p)) return;
       const d = st.drag; if (!d) return;
       if (!d.moved && Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) < 3) return;
       d.moved = true;
       const dx = p.x - d.px, dy = p.y - d.py;
       if (d.kind === "pan") { st.view.x = d.vx - (e.clientX - d.sx) / st.view.s; st.view.y = d.vy - (e.clientY - d.sy) / st.view.s; return draw(); }
       st.dirty = true;
-      if (d.kind === "bldg") { const b = selB(); b.cx = snap(d.cx + dx); b.cy = snap(d.cy + dy); b.touched = true; st.moved.add(b.id); return draw(); }
+      if (d.kind === "bldg") { const b = selB(); b.cx = snap(d.cx + dx); b.cy = snap(d.cy + dy); b.touched = true; st.moved.add(b.id); Fixtures.carry(d.held, b); return draw(); }
       if (d.kind === "turn") {
         const b = selB(), a = Math.atan2(p.x - b.cx, -(p.y - b.cy)) * 180 / Math.PI;
-        b.turn = ((e.shiftKey ? Math.round(a) : Math.round(a / 5) * 5) + 360) % 360; st.moved.add(b.id); return draw();
+        b.turn = ((e.shiftKey ? Math.round(a) : Math.round(a / 5) * 5) + 360) % 360; st.moved.add(b.id); Fixtures.carry(d.held, b); return draw();
       }
       st.featsChanged = true;
       if (d.kind === "pt") { selF().pts[d.i] = [snap(p.x), snap(p.y)]; return draw(); }
       if (d.kind === "feat") { const sx = snap(dx), sy = snap(dy); selF().pts = d.pts.map(([x, y]) => [x + sx, y + sy]); return draw(); }
     });
-    S.addEventListener("pointerup", () => { const d = st && st.drag; if (!st) return; st.drag = null; if (d && d.moved && d.kind !== "pan") side(); });
+    S.addEventListener("pointerup", () => { const d = st && st.drag; if (!st) return; if (st.gear.up()) return side(); st.drag = null; if (d && d.moved && d.kind !== "pan") side(); });
     S.addEventListener("dblclick", (e) => { if (st.drawPts && isLine(st.kind)) { e.preventDefault(); finishDraw(); } });
     S.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); }, { passive: false });
     if (!bound) {
@@ -360,10 +496,12 @@ window.SitePlan = (function () {
       document.addEventListener("keydown", (e) => {
         if (!st || !st.root.isConnected || document.getElementById("dlg")?.open) return;
         if (e.target.closest && e.target.closest("input, select, textarea")) return;
+        if (st.tool === "gear" && st.gear.key(e)) { e.stopImmediatePropagation(); return; }
         if (e.key === "Escape") {
           e.stopImmediatePropagation();
           if (st.drawPts && st.drawPts.length) st.drawPts = [];
           else if (st.drawPts) { st.drawPts = null; st.tool = "move"; }
+          else if (st.tool !== "move") st.tool = "move";
           else if (st.selPt != null) st.selPt = null; else st.sel = null;
           st.hover = null; draw(); side(); return;
         }
@@ -381,7 +519,7 @@ window.SitePlan = (function () {
         if (e.key === "r" || e.key === "R") return setTurn(b, b.turn + (e.shiftKey ? -15 : 15));
         const n = snapStep() * (e.shiftKey ? 10 : 1);
         const mv = { ArrowLeft: [-n, 0], ArrowRight: [n, 0], ArrowUp: [0, -n], ArrowDown: [0, n] }[e.key];
-        if (mv) { e.preventDefault(); b.cx += mv[0]; b.cy += mv[1]; st.moved.add(b.id); st.dirty = true; draw(); }
+        if (mv) { e.preventDefault(); const held = Fixtures.hold(st.gear.list, b, 60); b.cx += mv[0]; b.cy += mv[1]; Fixtures.carry(held, b); st.moved.add(b.id); st.dirty = true; draw(); }
       }, true);
       window.addEventListener("resize", () => { if (st && st.root.isConnected) draw(); });
     }
@@ -389,7 +527,9 @@ window.SitePlan = (function () {
   let bound = false;
 
   async function save() {
-    const body = { buildings: st.bldgs.filter((b) => st.moved.has(b.id)).map((b) => ({ id: b.id, site_x_cm: r1(b.cx), site_y_cm: r1(b.cy), site_turn: r1(b.turn) })) };
+    const body = { buildings: st.bldgs.filter((b) => st.moved.has(b.id)).map((b) => ({ id: b.id > 0 ? b.id : undefined, name: b.name, address: b.address, shape: b.shape,
+      site_x_cm: r1(b.cx), site_y_cm: r1(b.cy), site_turn: r1(b.turn) })), ...st.gear.body() };
+    if (st.newOrigin) body.origin = st.origin;
     if (st.featsChanged) body.features = st.feats.map((f) => ({ kind: f.kind, name: f.name || "", pts: f.pts.map(([x, y]) => [r1(x), r1(y)]), ...(isLine(f.kind) ? { width: r1(f.width) } : {}) }));
     try { await post("/api/ipam/locations/" + st.loc.id + "/site", body); }
     catch (e) { toast(e.message); return; }

@@ -260,6 +260,7 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .rack-item-kvm, .rack-item-console { background: color-mix(in srgb, var(--text) 14%, var(--panel)); }
 .rack-item-cable { background-image: repeating-linear-gradient(90deg, transparent 0 9px, color-mix(in srgb, var(--text) 25%, transparent) 9px 12px);
   background-size: 50% 70%; background-position: right 8px center; background-repeat: no-repeat; }
+.rack-item-drawer { background: linear-gradient(var(--muted), var(--muted)) center 80% / 34% 3px no-repeat; }
 .rack-item-shelf { background: linear-gradient(180deg, transparent 70%, color-mix(in srgb, var(--text) 25%, transparent) 70%); }
 .rack-col { display: flex; flex-direction: column; gap: 8px; }
 .rack-faces { align-self: flex-start; }
@@ -393,6 +394,9 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .l3-box.dev .nm { font-weight: 700; font-size: 10px; text-shadow: 0 1px 1px rgba(0,0,0,.4); flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .l3-box.dev .ports { flex: 1; height: 60%; max-height: 14px; background: repeating-linear-gradient(90deg, #111 0 5px, #555 5px 7px); border-radius: 1px; opacity: .85; }
 .l3-box.dev .gap { flex: 1; }
+.l3-box.dev .bays { flex: 1; height: 72%; border-radius: 1px; background: repeating-linear-gradient(90deg, transparent 0 22px, #0d1014 22px 24px), linear-gradient(90deg, #59616d, #7a8494); opacity: .9; }   /* server: drive bays */
+.l3-box.dev .bays.tall { background: repeating-linear-gradient(0deg, transparent 0 8px, #0d1014 8px 10px), repeating-linear-gradient(90deg, transparent 0 30px, #0d1014 30px 32px), linear-gradient(90deg, #59616d, #7a8494); }
+.l3-box.dev .grille { flex: 1; height: 72%; border-radius: 1px; background: linear-gradient(90deg, transparent 0 70%, #a9d5ff 70% 84%, transparent 84%), repeating-linear-gradient(90deg, #14181e 0 4px, #3b434f 4px 6px); opacity: .9; }   /* UPS: vents and a display */
 .l3-box.dev .pled { width: 3px; height: 3px; border-radius: 50%; flex: none; background: #3dff9a; box-shadow: 0 0 4px #3dff9a; }
 .l3-box.dev.full .pled { width: 5px; height: 5px; }
 .l3-box.dev.down .pled { background: #ff4d4d; box-shadow: 0 0 7px #ff4d4d; animation: l3blink 1s steps(2) infinite; }
@@ -408,6 +412,11 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .l3-box.cable.dac { --cab: #3a3f48; }
 .l3-box.cable.wireless { --cab: #9b6cf2; }
 .l3-box.cable.wireless .l3-face { opacity: .55; }
+/* equipment outside racks */
+.l3-box.fixview .l3-face { background: rgba(200, 68, 45, .16); box-shadow: none; pointer-events: none; }
+.l3-box.fixview { pointer-events: none; }
+.l3-box.fixture { cursor: pointer; }
+.l3-box.fixture.hi .l3-face, .l3-box.fixture.sel .l3-face { background: #ffd166; }
 .l3-box.cable.auto .l3-face { opacity: .8; }
 .l3-box.cable.hi .l3-face { background: #ffd166; filter: none; }
 .l3-box.tray .l3-face { background: repeating-linear-gradient(90deg, #8a94a3 0 2px, rgba(138,148,163,.18) 2px 14px); }
@@ -434,6 +443,7 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .l3-box.item.kvm .l3-face.front, .l3-box.item.rear.kvm .l3-face.back { background: repeating-linear-gradient(90deg, #0d1014 0 4px, #2a3039 4px 7px) right 6px center / 40% 40% no-repeat, #1f242c; }
 .l3-box.item.console .l3-face.front, .l3-box.item.rear.console .l3-face.back { background: linear-gradient(180deg, transparent 0 40%, #5c6676 40% 52%, transparent 52%), linear-gradient(180deg, #424a57, #343b46); }
 .l3-box.item.cable .l3-face.front, .l3-box.item.rear.cable .l3-face.back { background: repeating-linear-gradient(90deg, #15191f 0 6px, #3b434f 6px 9px) right center / 54% 70% no-repeat, #2b313b; }
+.l3-box.item.drawer .l3-face.front, .l3-box.item.rear.drawer .l3-face.back { background: radial-gradient(circle at 94% 50%, #c9d1dc 0 2.5px, transparent 3px), linear-gradient(#7d8695, #7d8695) center 78% / 34% 4px no-repeat, linear-gradient(180deg, #2b313b, #20252d); }
 .l3-box.item.shelf .l3-face { background: #6b7482; }
 .l3-box.item.shelf .l3-face.top { background: #7d8695; }
 .l3-lab.dim > div { padding: 2px 7px; font-size: 12px; background: color-mix(in srgb, var(--panel) 85%, transparent); }
@@ -590,3 +600,18 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 [data-mode="dark"] .fp-room rect:first-child { fill: #263142; stroke: #9aa7ba; }
 [data-mode="dark"] .fp-door { stroke: #263142; }
 [data-mode="dark"] .fp-name { fill: #e6ebf2; }
+/* Equipment outside racks on the plans (fixtures.js), lots, fences and shapes offered from the map */
+.fx { cursor: grab; } .fx.off { opacity: .45; pointer-events: none; }
+.fx-body { stroke: #fff; } .fx.sel .fx-body { stroke: #ffb800; }
+.fx-hit { fill: transparent; }
+.fx-view { fill: rgba(200, 68, 45, .12); pointer-events: none; }
+.fx-t { text-anchor: middle; fill: #2f3a48; font-weight: 700; pointer-events: none; paint-order: stroke; stroke: rgba(255, 255, 255, .75); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.fx-group { margin: 10px 0 4px; font-size: 11px; font-weight: 700; color: var(--muted); }
+.fx-kinds { display: flex; flex-wrap: wrap; gap: 4px; }
+.sp-lot { fill: rgba(219, 230, 209, .35); stroke: #c8442d; } .sp-lot.sel { stroke: #d99a00; }
+.sp-line.sp-fence { stroke: #6d7683; stroke-dasharray: none; }
+.sp-cand { fill: rgba(43, 125, 233, .14); stroke: #2b7de9; cursor: pointer; }
+.sp-cand:hover { fill: rgba(43, 125, 233, .28); } .sp-cand.sel { fill: rgba(255, 184, 0, .35); stroke: #d99a00; }
+.l3-item .sw.sp-sw-lot { background: #c8442d; } .l3-item .sw.sp-sw-fence { background: #6d7683; }
+[data-mode="dark"] .fx-t { fill: #dde3ea; stroke: rgba(16, 22, 30, .8); } [data-mode="dark"] .sp-lot { fill: rgba(120, 150, 100, .15); }
+.fp-card .seg-toggle { flex-wrap: wrap; }

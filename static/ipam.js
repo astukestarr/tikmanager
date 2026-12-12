@@ -1333,7 +1333,7 @@ async function showRacks() {
 // A rack elevation drawn as a table: one row per U (top-numbered down to 1); a device is a cell spanning its height
 // with rowspan, so no dynamic inline styles are needed. Covered units below a device emit no slot cell.
 // ---- rack items: passive gear (patch panels, blanks, KVM, monitors, cable managers, shelves) ---------------------
-const ITEM_KINDS = { patch: "Patch panel", blank: "Blanking panel", kvm: "KVM switch", console: "Rack monitor / KVM console", cable: "Cable manager", shelf: "Shelf" };
+const ITEM_KINDS = { patch: "Patch panel", blank: "Blanking panel", kvm: "KVM switch", console: "Rack monitor / KVM console", cable: "Cable manager", shelf: "Shelf", drawer: "Drawer" };
 function itemLabel(it) {   // same words as ipam.item_label on the server
   if (it.kind === "patch") return it.ports ? it.ports + "-port patch panel" + (it.media === "fiber" ? " (fiber)" : "") : "Patch panel";
   if (it.kind === "kvm") return it.ports ? it.ports + "-port KVM switch" : "KVM switch";
@@ -1347,7 +1347,7 @@ const ITEM_PRESETS = [
   { kind: "patch", ports: 24, media: "fiber", rack_height: 1 }, { kind: "blank", rack_height: 1 }, { kind: "blank", rack_height: 2 },
   { kind: "blank", vented: 1, rack_height: 1 }, { kind: "blank", vented: 1, rack_height: 2 }, { kind: "kvm", ports: 8, rack_height: 1 },
   { kind: "console", rack_height: 1 }, { kind: "cable", rack_height: 1 }, { kind: "cable", rack_height: 2 },
-  { kind: "shelf", rack_height: 1 }, { kind: "shelf", rack_height: 2 },
+  { kind: "shelf", rack_height: 1 }, { kind: "shelf", rack_height: 2 }, { kind: "drawer", rack_height: 2 }, { kind: "drawer", rack_height: 3 },
 ];
 function itemInfo(it) {
   return [(it.rack_height || 1) + "U", it.name ? itemLabel(it) : "", it.notes || ""].filter(Boolean).join(" · ");
@@ -1703,7 +1703,7 @@ async function init() {
       "newsubnet", "editsubnet", "splitsubnet", "newaddr", "syncorg", "delsubnet", "editaddr", "deladdr",
       "newdevice", "editdevice", "deldevice", "newlocation", "editlocation", "dellocation",
       "newbuilding", "editbuilding", "delbuilding", "newroom", "editroom", "delroom", "newroomrack",
-      "newrack", "editrack", "delrack", "placedev", "unplace", "newitem", "delitem", "edititem", "newrackdev", "newlink", "editlink", "dellink", "rackface"].some((k) => t.dataset[k] != null))) return;
+      "newrack", "editrack", "delrack", "placedev", "unplace", "newitem", "delitem", "edititem", "newrackdev", "newlink", "editlink", "dellink", "hidelink", "rackface"].some((k) => t.dataset[k] != null))) return;
     // Racks
     if (t.dataset.openrack != null) { rackReturn = null; return showRack(+t.dataset.openrack); }
     if (t.dataset.roomrack != null) { rackReturn = { ...locNav }; return showRack(+t.dataset.roomrack); }
@@ -1721,6 +1721,11 @@ async function init() {
     if (t.dataset.dellink != null) {
       if (!confirm("Remove this link?")) return;
       await post("/api/ipam/links/" + t.dataset.dellink + "/delete"); return Loc3D.show(Loc3D.here());
+    }
+    if (t.dataset.hidelink != null) {   // a link discovery got wrong
+      if (!confirm("Hide this link? Use it when there is no cable straight between these two. To bring it back, add the link yourself with + Link.")) return;
+      const [a_id, b_id] = t.dataset.hidelink.split("-").map(Number);
+      await post("/api/ipam/links", { a_id, b_id, media: "none" }); return Loc3D.show(Loc3D.here());
     }
     if (t.dataset.newrackdev != null && rackCache) {
       const k = rackCache;

@@ -83,6 +83,56 @@ window.FloorPlan = (function () {
   function fitDoors(r) {   // keep every door on its wall after a resize
     for (const d of r.doors || []) { const L = WALL[d.wall](r).len; d.width = Math.min(d.width, L); d.at = Math.min(Math.max(d.at, d.width / 2), L - d.width / 2); }
   }
+  // A door opens through both walls when rooms stand side by side: for each room, the gaps its neighbours' doors make in
+  // its walls. rooms: [{id, cx, cy, w, d, turn, doors}] on one floor -> {id: [{wall, at, width, swing, shared}]}
+  function sharedDoors(rooms) {
+    const out = {}, NEAR = 30;   // walls this close (cm) are one wall
+    for (const b of rooms) {
+      out[b.id] = [];
+      for (const a of rooms) {
+        if (a === b) continue;
+        for (const d of a.doors) {
+          const g = WALL[d.wall](a), t = a.turn * Math.PI / 180, x = g.o[0] + g.u[0] * d.at - a.w / 2, y = g.o[1] + g.u[1] * d.at - a.d / 2;
+          const q = toLocal(b, { x: a.cx + x * Math.cos(t) - y * Math.sin(t), y: a.cy + x * Math.sin(t) + y * Math.cos(t) });
+          const across = (g.u[0] === 1) !== turned(a.turn);   // the door's wall runs left-right on the plan
+          for (const w in WALL) {
+            const h = WALL[w](b);
+            if (((h.u[0] === 1) !== turned(b.turn)) !== across) continue;
+            if (Math.abs((q.x - h.o[0]) * h.n[0] + (q.y - h.o[1]) * h.n[1]) > NEAR) continue;
+            const c = (q.x - h.o[0]) * h.u[0] + (q.y - h.o[1]) * h.u[1], s = Math.max(0, c - d.width / 2), e = Math.min(h.len, c + d.width / 2);
+            if (e - s > 10) out[b.id].push({ wall: w, at: (s + e) / 2, width: e - s, swing: "none", shared: true });
+          }
+        }
+      }
+    }
+    return out;
+  }
+  // how far to shift so a dragged edge (one of `vals`) lines up with another room's edge within a few pixels, else null
+  function stick(vals, axis, skip) {
+    let best = null; const tol = 10 / st.view.s;
+    for (const r of st.rooms) {
+      if (r === skip) continue;
+      const bb = boxOf(r);
+      for (const e of axis === "x" ? [bb.x1, bb.x2] : [bb.y1, bb.y2]) for (const v of vals) if (Math.abs(e - v) <= tol && (best == null || Math.abs(e - v) < Math.abs(best))) best = e - v;
+    }
+    return best;
+  }
+  // the wall nearest a plan point, for wall-mounted equipment: the inside of the room it's in, else a wall close by
+  function gearWall(p) {
+    const tol = 40 / st.view.s; let best = null;
+    for (const r of st.rooms) {
+      const q = toLocal(r, p), inside = q.x >= 0 && q.y >= 0 && q.x <= r.w && q.y <= r.d, w = nearestWall(r, p, inside ? 1e9 : tol);
+      if (!w || (best && (best.inside && !inside || best.inside === inside && best.off <= w.off))) continue;
+      const g = WALL[w.wall](r), t = r.turn * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), at = Math.min(Math.max(snap(w.at), 0), g.len), k = inside ? 1 : -1;   // outside the room: on the wall's other side
+      const x = g.o[0] + g.u[0] * at - r.w / 2, y = g.o[1] + g.u[1] * at - r.d / 2;
+      best = { inside, off: w.off, x: r.cx + x * c - y * s, y: r.cy + x * s + y * c, n: [k * (g.n[0] * c - g.n[1] * s), k * (g.n[0] * s + g.n[1] * c)] };
+    }
+    if (best) return best;
+    const ed = nearestEdge(p, tol); if (!ed) return null;
+    const e = edgeOf(ed.edge), x = e.a[0] + e.u[0] * ed.at, y = e.a[1] + e.u[1] * ed.at;
+    let n = [-e.u[1], e.u[0]]; if ((p.x - x) * n[0] + (p.y - y) * n[1] < 0) n = [-n[0], -n[1]];
+    return { x, y, n };
+  }
   // the building's outside wall as a ring of corners: its outline, or its rectangle
   function ring() {
     if (st.outline) return st.outline;
@@ -144,6 +194,7 @@ window.FloorPlan = (function () {
     st = { ...opts, rooms: opts.rooms.map((r, i) => ({ ...r, key: "r" + (r.id || "n" + i) })), outline: opts.bldg.outline ? opts.bldg.outline.map((p) => [...p]) : null,
       outlineChanged: false, sel: null, selPt: null, selDoor: null, tool: "move", draw: null, drawPts: null, newN: 0, dirty: false, view: null, drag: null,
       ents: (opts.bldg.entrances || []).map((e) => ({ ...e })), entsChanged: false };
+    st.gear = Fixtures.tool(st, { draw, side, snap, wall: gearWall });
     for (const r of st.rooms) { r.doors = r.doors ? r.doors.map((d) => ({ ...d })) : defaultDoors(r); fitDoors(r); }
     st.root = el("div", "fp");
     st.svg = svg("svg", { class: "fp-svg" }, st.root);
@@ -221,12 +272,21 @@ window.FloorPlan = (function () {
       const g = svg("g", { transform: `translate(${r.cx} ${r.cy}) rotate(${r.turn}) translate(${-r.w / 2} ${-r.d / 2})`, "data-room": r.key,
         class: "fp-room" + (r.key === st.sel ? " sel" : "") + (clash.has(r.key) ? " clash" : outside(r) ? " out" : "") + (r.measured || r.sized ? "" : " auto") }, S);
       svg("rect", { x: 0, y: 0, width: r.w, height: r.d, "stroke-width": px(r.key === st.sel ? 2.5 : 1.5) }, g);
-      r.doors.forEach((d, i) => drawDoor(g, r, d, i, px, st.selDoor?.room === r.key && st.selDoor.i === i));
       for (const k of r.racks || []) svg("rect", { x: k.x1, y: k.y1, width: k.x2 - k.x1, height: k.y2 - k.y1, class: "fp-rack" }, g);
       const t = svg("text", { x: r.cx, y: r.cy - px(2), class: "fp-name", "font-size": px(13), "data-room": r.key }, S); t.textContent = r.name;
       const f = fpOf(r);
       if (f.w * s > 60 && f.d * s > 34) svg("text", { x: r.cx, y: r.cy + px(13), class: "fp-size", "font-size": px(10.5), "data-room": r.key }, S).textContent = fmtLen(r.w) + " × " + fmtLen(r.d);
     }
+    // doors last, so each opens through its neighbour's wall too
+    const through = sharedDoors(st.rooms.map((r) => ({ ...r, id: r.key })));
+    const onRoom = (r) => svg("g", { transform: `translate(${r.cx} ${r.cy}) rotate(${r.turn}) translate(${-r.w / 2} ${-r.d / 2})`, class: "fp-doors" }, S);
+    for (const r of st.rooms) {
+      const g = onRoom(r);
+      through[r.key].forEach((d) => { const w = WALL[d.wall](r), a = d.at - d.width / 2, b = d.at + d.width / 2;
+        svg("path", { d: `M ${w.o[0] + w.u[0] * a} ${w.o[1] + w.u[1] * a} L ${w.o[0] + w.u[0] * b} ${w.o[1] + w.u[1] * b}`, class: "fp-door", "stroke-width": px(5) }, g); });
+    }
+    for (const r of st.rooms) { const g = onRoom(r); r.doors.forEach((d, i) => drawDoor(g, r, d, i, px, st.selDoor?.room === r.key && st.selDoor.i === i)); }
+    st.gear.draw(S, px);
     // the picked room's handles: corners and edge midpoints of its footprint
     const sr = st.tool === "move" && selRoom();
     if (sr) {
@@ -263,7 +323,8 @@ window.FloorPlan = (function () {
   }
   function hint() {
     const t = st.tool;
-    st.hint.textContent = t === "doors" ? "Click a room's wall to add a door, or the building's outside wall for an entrance · drag a door along the wall · Delete removes it"
+    st.hint.textContent = t === "gear" ? "Pick equipment, then click where it goes · drag to move it · R turns it 15° · Delete removes it"
+      : t === "doors" ? "Click a room's wall to add a door, or the building's outside wall for an entrance · drag a door along the wall · Delete removes it"
       : t === "room" ? "Drag out a rectangle to draw a room · Esc to stop"
       : t === "outline" ? (st.drawPts ? "Click each corner of the building · click the first corner (or press Enter) to finish · Esc to cancel"
         : "Drag a corner to move it · click a + to add a corner · pick a corner and press Delete to remove it")
@@ -277,7 +338,7 @@ window.FloorPlan = (function () {
     hd.appendChild(el("div", "l3-kind", "Building · " + st.bldg.name));
     hd.appendChild(el("h2", null, "Floor plan" + (st.floorLabel ? " · " + st.floorLabel : "")));
     const tools = el("div", "seg-toggle fp-tools");
-    [["move", "Move & resize"], ["room", "Draw room"], ["doors", "Doors"], ["outline", "Building outline"]].forEach(([v, t]) => {
+    [["move", "Move & resize"], ["room", "Draw room"], ["doors", "Doors"], ["gear", "Equipment"], ["outline", "Building outline"]].forEach(([v, t]) => {
       const b = el("button", st.tool === v ? "on" : null, t); b.type = "button"; b.dataset.fptool = v; tools.appendChild(b);
     });
     hd.appendChild(tools);
@@ -329,6 +390,7 @@ window.FloorPlan = (function () {
       if (!ring()) box.appendChild(el("p", "muted small", "Give the building a size (Edit building) or draw its outline to add entrances."));
       S.appendChild(box);
     }
+    if (st.tool === "gear") return st.gear.side(S);
     const r = st.tool === "move" && selRoom();
     if (r) {
       const card = el("div", "l3-detail fp-card");
@@ -374,13 +436,14 @@ window.FloorPlan = (function () {
     }
     const r = selRoom(); if (!r) return;
     if (k === "name") { r.name = inp.value.trim() || r.name; st.dirty = true; draw(); return side(); }
-    const v = parseLen(inp.value);
+    const held = Fixtures.hold(st.gear.list, r, 5), v = parseLen(inp.value);
     if (v == null || Number.isNaN(v) || v < 0) { toast("That isn't a length I can read - try " + (lenUnits() === "imperial" ? `12' 6"` : "3.5 m") + "."); return side(); }
     const bb = boxOf(r);
     if (k === "w" || k === "d") { r[k] = Math.max(MIN, v); r.sized = true; const f = fpOf(r); r.cx = bb.x1 + f.w / 2; r.cy = bb.y1 + f.d / 2; }
     else if (k === "x") r.cx = v + (bb.x2 - bb.x1) / 2;
     else r.cy = v + (bb.y2 - bb.y1) / 2;
-    keepIn(r); st.dirty = true; draw(); side();
+    keepIn(r); if (k === "x" || k === "y") Fixtures.carry(held, r);
+    st.dirty = true; draw(); side();
   }
 
   // ---- input ---------------------------------------------------------------------------------------------------------
@@ -405,11 +468,13 @@ window.FloorPlan = (function () {
   }
   function turn(dir) {
     const r = selRoom(); if (!r) return;
-    r.turn = ((r.turn + dir * 90) % 360 + 360) % 360; keepIn(r); st.dirty = true; draw(); side();
+    const held = Fixtures.hold(st.gear.list, r, 5);
+    r.turn = ((r.turn + dir * 90) % 360 + 360) % 360; keepIn(r); Fixtures.carry(held, r); st.dirty = true; draw(); side();
   }
   function nudge(dx, dy) {
     const r = selRoom(); if (!r) return;
-    r.cx += dx; r.cy += dy; keepIn(r); st.dirty = true; draw(); side();
+    const held = Fixtures.hold(st.gear.list, r, 5);
+    r.cx += dx; r.cy += dy; keepIn(r); Fixtures.carry(held, r); st.dirty = true; draw(); side();
   }
   function bind() {
     const S = st.svg, root = st.root, sideEl = st.side;
@@ -421,6 +486,7 @@ window.FloorPlan = (function () {
     sideEl.onclick = (e) => {
       if (!st) return;
       const t = e.target.closest("button, .l3-item"); if (!t) return;
+      if (st.gear.click(t)) return;
       if (t.dataset.fptool) return setTool(t.dataset.fptool);
       if (t.dataset.fpsave) return save();
       if (t.dataset.fpcancel) return cancel();
@@ -436,12 +502,16 @@ window.FloorPlan = (function () {
       else if (o === "clear") { if (!confirm("Go back to a plain rectangle? The building keeps its overall width and length.")) return; st.outline = null; st.outlineChanged = true; st.dirty = true; st.selPt = null; }
       if (o) { draw(); side(); }
     };
-    sideEl.onchange = (e) => { if (st && e.target.dataset.fpf) typed(e.target); };
+    sideEl.onchange = (e) => { if (st && !st.gear.change(e.target) && e.target.dataset.fpf) typed(e.target); };
 
     S.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       const p = toPlan(e.clientX, e.clientY), t = e.target;
       const base = { sx: e.clientX, sy: e.clientY, px: p.x, py: p.y, id: e.pointerId, moved: false };
+      if (st.tool === "gear") {
+        if (st.gear.down(e, p)) { S.setPointerCapture(e.pointerId); return; }
+        st.drag = { ...base, kind: "pan", vx: st.view.x, vy: st.view.y }; return;
+      }
       if (st.tool === "outline") {
         if (st.drawPts) {   // click corners
           const P = st.drawPts, q = [Math.max(0, snap(p.x)), Math.max(0, snap(p.y))];
@@ -488,7 +558,7 @@ window.FloorPlan = (function () {
       const rk = t.closest("[data-room]")?.dataset.room;
       if (rk && st.tool === "move") {
         st.sel = rk; const r = selRoom();
-        st.drag = { ...base, kind: "move", cx: r.cx, cy: r.cy };
+        st.drag = { ...base, kind: "move", cx: r.cx, cy: r.cy, held: Fixtures.hold(st.gear.list, r, 5) };
         S.setPointerCapture(e.pointerId); draw(); return side();
       }
       if (st.tool === "room") {
@@ -501,6 +571,7 @@ window.FloorPlan = (function () {
     S.addEventListener("pointermove", (e) => {
       const p = toPlan(e.clientX, e.clientY);
       if (st.tool === "outline" && st.drawPts) { st.hover = [Math.max(0, snap(p.x)), Math.max(0, snap(p.y))]; if (!st.drag) { draw(); return; } }
+      if (st.tool === "gear" && st.gear.move(e, p)) return;
       const d = st.drag; if (!d) return;
       if (!d.moved && Math.abs(e.clientX - d.sx) + Math.abs(e.clientY - d.sy) < 3) return;
       d.moved = true;
@@ -530,11 +601,15 @@ window.FloorPlan = (function () {
       st.dirty = true;
       if (d.kind === "move") {   // snap the room's back-left corner to the grid
         const f = fpOf(r);
-        r.cx = snap(d.cx + dx - f.w / 2) + f.w / 2; r.cy = snap(d.cy + dy - f.d / 2) + f.d / 2; keepIn(r);
+        r.cx = snap(d.cx + dx - f.w / 2) + f.w / 2; r.cy = snap(d.cy + dy - f.d / 2) + f.d / 2;
+        const x = d.cx + dx, y = d.cy + dy, sx = stick([x - f.w / 2, x + f.w / 2], "x", r), sy = stick([y - f.d / 2, y + f.d / 2], "y", r);   // wall to wall with the next room
+        if (sx != null) r.cx = x + sx;
+        if (sy != null) r.cy = y + sy;
+        keepIn(r); Fixtures.carry(d.held, r);
       } else {
-        let { x1, y1, x2, y2 } = d.bb; const h = d.h;
-        if (h.includes("w")) x1 = Math.min(snap(x1 + dx), x2 - MIN); if (h.includes("e")) x2 = Math.max(snap(x2 + dx), x1 + MIN);
-        if (h.includes("n")) y1 = Math.min(snap(y1 + dy), y2 - MIN); if (h.includes("s")) y2 = Math.max(snap(y2 + dy), y1 + MIN);
+        let { x1, y1, x2, y2 } = d.bb; const h = d.h, to = (v, axis) => { const s = stick([v], axis, r); return s == null ? snap(v) : v + s; };
+        if (h.includes("w")) x1 = Math.min(to(x1 + dx, "x"), x2 - MIN); if (h.includes("e")) x2 = Math.max(to(x2 + dx, "x"), x1 + MIN);
+        if (h.includes("n")) y1 = Math.min(to(y1 + dy, "y"), y2 - MIN); if (h.includes("s")) y2 = Math.max(to(y2 + dy, "y"), y1 + MIN);
         setFp(r, Math.max(0, x1), Math.max(0, y1), x2, y2); r.sized = true; fitDoors(r);
         // not smaller than its racks need (the room's own axes)
         const minW = Math.max(MIN, r.minW || 0), minD = Math.max(MIN, r.minD || 0);
@@ -543,6 +618,8 @@ window.FloorPlan = (function () {
       draw();
     });
     S.addEventListener("pointerup", () => {
+      if (!st) return;
+      if (st.gear.up()) return side();
       const d = st.drag; st.drag = null;
       if (!d) return;
       if (d.kind === "draw") {
@@ -567,6 +644,7 @@ window.FloorPlan = (function () {
       document.addEventListener("keydown", (e) => {
         if (!st || !st.root.isConnected || document.getElementById("dlg")?.open) return;
         if (e.target.closest && e.target.closest("input, select, textarea")) return;
+        if (st.tool === "gear" && st.gear.key(e)) { e.stopImmediatePropagation(); return; }
         if (e.key === "Escape") {
           e.stopImmediatePropagation();
           if (st.drawPts) { st.drawPts = null; st.hover = null; } else if (st.selDoor) st.selDoor = null; else if (st.tool !== "move") st.tool = "move"; else st.sel = null;
@@ -604,6 +682,7 @@ window.FloorPlan = (function () {
     }) };
     if (st.outlineChanged) body.outline = st.outline || [];
     if (st.entsChanged) body.entrances = st.ents.map((e) => ({ edge: e.edge, at: r1(e.at), width: r1(e.width) }));
+    Object.assign(body, st.gear.body());
     try { await post("/api/ipam/buildings/" + st.bldg.id + "/plan", body); }
     catch (e) { toast(e.message); return; }
     toast("Floor plan saved.");
@@ -612,5 +691,5 @@ window.FloorPlan = (function () {
 
   // forget an editor whose page was left without Save or Cancel (another tab, the List view)
   function drop() { st = null; }
-  return { open, isOpen, cancel, drop };
+  return { open, isOpen, cancel, drop, sharedDoors };
 })();
