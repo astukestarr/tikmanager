@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.26.1-beta.1 - 2026-12-11
+
+- **What's new tour for 4.26.** After upgrading, technicians get a short tour of the 4.26 features: cables between
+  devices drawn in 3D (and how to add one), gear on the back of a rack, and + New device on the rack page. It's also under
+  Admin > Settings > Version & updates.
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button (no database changes).
+
 ## 4.26.0 - 2026-12-11
 
 - **Links between devices, drawn in 3D.** In a rack's 3D view, pick a device and click **+ Link** to record a cable to
