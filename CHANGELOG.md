@@ -3,6 +3,21 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.27.0-beta.1 - 2026-12-11
+
+- **Floors.** Edit building takes how many floors it has above ground and how many basement levels, and each room gets a
+  Floor (asked only when its building has more than one; + Room starts on the floor you're looking at). The Rooms tab and
+  a building's room list show it.
+- **Floor plans you build yourself.** Give a building its width, length and floor-to-floor height (all optional). In 3D a
+  multi-floor building shows its floors stacked - click one (or pick it under Floors) to open its plan, Esc goes back.
+  On a floor, **Arrange rooms** works like Arrange racks: drag rooms where they really are, arrow keys nudge, R turns,
+  overlapping rooms turn red, then Save layout. Racks move and turn with their room. Rooms not placed yet are lined up
+  in a row. Floors can't be taken away while rooms are on them, nor the building shrunk past a placed room.
+- In-app Manual updated.
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button (adds floor and size columns to buildings
+and floor and position columns to rooms automatically; every existing room starts on Floor 1, not yet placed).
+
 ## 4.26.1-beta.1 - 2026-12-11
 
 - **What's new tour for 4.26.** After upgrading, technicians get a short tour of the 4.26 features: cables between

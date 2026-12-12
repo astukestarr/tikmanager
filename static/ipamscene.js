@@ -30,7 +30,10 @@ window.Loc3D = (function () {
   let root, stage, cam, world, side, crumbsBar, legend, tip;
   const view = { rx: 60, rz: -30, zoom: 1, panZ: 0 };
   let fitZoom = 1, labels = [], busy = false, bound = false;
-  let arrange = null;   // Arrange racks (room view): { room, W, D, items: {rackId: {x, y, facing}}, sel, els: {rackId: group} }
+  // Arrange (drag things on a floor): racks in a room { kind: "racks", room, W, D, items: {rackId: {x, y, facing}}, sel, els },
+  // or rooms on a building's floor plan { kind: "rooms", bldg, floor, PW, PD, sizes, list, items: {roomId: {x, y, turn}}, sel, els }
+  let arrange = null;
+  let floorSel = {};    // building id -> the floor its view shows (null / absent = all floors, stacked)
 
   // ---- data helpers ------------------------------------------------------------------------------------------
   const racksOf = (x) => x.buildings ? x.buildings.flatMap(racksOf) : x.rooms ? x.rooms.flatMap(racksOf) : x.racks ? x.racks : [];
@@ -68,6 +71,12 @@ window.Loc3D = (function () {
   }
   const turned = (f) => f === 90 || f === 270;
   const footprint = (k, f) => { const d = rackDims(k); return turned(f) ? { w: d.d, d: d.w } : { w: d.w, d: d.d }; };
+  // Floors: 1, 2 ... above ground and -1, -2 ... basements (bottom to top)
+  const levelsOf = (b) => { const o = []; for (let i = b.basements || 0; i >= 1; i--) o.push(-i); for (let i = 1; i <= (b.floors || 1); i++) o.push(i); return o; };
+  const multiLevel = (b) => (b.floors || 1) > 1 || (b.basements || 0) > 0;
+  const floorName = (b, n) => (n > 0 ? "Floor " + n : (b.basements || 0) <= 1 && n === -1 ? "Basement" : "Basement " + -n);
+  const floorOf = (r) => r.floor || 1;
+  const shownFloor = (b) => (multiLevel(b) ? (floorSel[b.id] ?? null) : 1);   // null: all floors
 
   // ---- tiny CSS-3D scene kit. World axes: x right, y toward the viewer, z up ----------------------------------
   function face(cls, w, h, tf) {
@@ -238,7 +247,8 @@ window.Loc3D = (function () {
   }
 
   // ---- levels -------------------------------------------------------------------------------------------------
-  const bldgSize = (b) => { const n = b.rooms.length; return { w: 120 + 40 * Math.min(n, 3), d: 90 + 20 * Math.min(n, 4), h: 40 + 22 * Math.min(Math.max(n, 1), 4) }; };
+  const bldgSize = (b) => { const n = b.rooms.length; return { w: 120 + 40 * Math.min(n, 3), d: 90 + 20 * Math.min(n, 4),
+    h: Math.max(40 + 22 * Math.min(Math.max(n, 1), 4), 24 + 30 * Math.min(b.floors || 1, 6)) }; };
   function sceneLocations() {
     if (!data.length) { ground(-300, -200, 600, 400); return { rx: 58, rz: -28, span: 760, empty: "No locations yet." }; }
     const g = grid(data.length, [300, 260], 70);
@@ -288,33 +298,77 @@ window.Loc3D = (function () {
     const D0 = measured(r) ? r.depth_cm : Math.max(350, y + rowD + 180);
     return { W: W0, D: D0, H: r.height_cm || 270, spots };
   }
-  function sceneBuilding(b) {   // a floor plan: each room drawn to scale (when measured) with its racks where they stand
-    if (!b.rooms.length) { ground(-240, -160, 480, 320); return { rx: 56, rz: -24, span: 640, empty: "No rooms in this building yet." }; }
-    const bs = 0.4;   // px per cm on this level
-    const rooms = b.rooms.map((r) => { const lay = roomLayout(r); return { r, lay, w: lay.W * bs, d: lay.D * bs }; });
-    const W = rooms.reduce((s, x) => s + x.w, 0) + 14 * (rooms.length - 1) + 40, D = Math.max(...rooms.map((x) => x.d)) + 40;
-    box({ x: -W / 2, y: -D / 2, w: W, d: D, h: 4, color: "#b9c3d1" });
-    box({ x: -W / 2, y: -D / 2, z: 4, w: W, d: 6, h: 46, color: "#8d99ab", cls: "wall" });
-    box({ x: -W / 2, y: -D / 2, z: 4, w: 6, d: D, h: 46, color: "#8d99ab", cls: "wall" });
-    let x = -W / 2 + 20;
-    rooms.forEach(({ r, lay, w, d }) => {
-      const y = -D / 2 + 20, k = key("room", r);
-      box({ x, y, z: 4, w, d, h: 2, color: "#d6dde7", go: k, hid: k,
-        tip: [r.name, (measured(r) ? fmtLen(r.width_cm) + " × " + fmtLen(r.depth_cm) + " · " : "") + plural(r.racks.length, "rack") + " · " + plural(unitsOf(r).length, "device")] });
-      box({ x, y, z: 6, w, d: 4, h: 30, color: "#7b8799", cls: "wall" });
-      box({ x, y, z: 6, w: 4, d, h: 30, color: "#7b8799", cls: "wall" });
-      box({ x: x + w - 4, y, z: 6, w: 4, d, h: 30, color: "#7b8799", cls: "wall" });
-      box({ x, y: y + d - 4, z: 6, w: w * 0.35, d: 4, h: 30, color: "#7b8799", cls: "wall" });          // front wall with a door gap
-      box({ x: x + w * 0.65, y: y + d - 4, z: 6, w: w * 0.35, d: 4, h: 30, color: "#7b8799", cls: "wall" });
-      r.racks.forEach((kk) => {
-        const s = lay.spots[kk.id], fp = footprint(kk, s.facing), dm = rackDims(kk);
-        box({ x: x + (s.x - fp.w / 2) * bs, y: y + (s.y - fp.d / 2) * bs, z: 6 + (kk.floor_gap_cm || 0) * bs, w: fp.w * bs, d: fp.d * bs, h: dm.h * bs,
-          color: kk.form === "two_post" || !kk.enclosed ? "#59616d" : "#252b34", go: k, hid: k, tip: [kk.name, kk.size_u + "U · " + rackKind(kk) + " · " + pct(kk) + "% full"] });
-      });
-      label(x + w / 2, y + d / 2, 140, r.name, [measured(r) ? fmtLen(r.width_cm) + " × " + fmtLen(r.depth_cm) : null, plural(r.racks.length, "rack"), statusPart(r)].filter(Boolean), k);
-      x += w + 14;
+  // Where each room of a building sits on its floor plan (cm, its centre from the building's left / back wall): its saved
+  // spot, or - not placed yet - a row per floor below the placed ones. Also the plan's size: the building's, if measured,
+  // or just big enough for its rooms (the same for every floor, so floors stack straight).
+  function bldgLayout(b) {
+    const M = 100, G = 80, spots = {}, size = {};
+    let maxR = 0, maxB = 0;
+    for (const r of b.rooms) { const lay = roomLayout(r); size[r.id] = { lay, w: lay.W, d: lay.D }; }
+    for (const r of b.rooms) {
+      if (r.pos_x_cm == null) continue;
+      const t = r.turn || 0, fp = turned(t) ? { w: size[r.id].d, d: size[r.id].w } : size[r.id];
+      spots[r.id] = { x: r.pos_x_cm, y: r.pos_y_cm, turn: t, placed: true };
+      maxR = Math.max(maxR, r.pos_x_cm + fp.w / 2); maxB = Math.max(maxB, r.pos_y_cm + fp.d / 2);
+    }
+    const lim = b.width_cm || Infinity, top = maxB ? maxB + G : M; let bottom = maxB;
+    const levels = levelsOf(b);
+    for (const f of levels) {
+      let x = M, y = top, rowD = 0;
+      for (const r of b.rooms) {
+        if (r.pos_x_cm != null || (levels.includes(floorOf(r)) ? floorOf(r) : 1) !== f) continue;
+        const sz = size[r.id];
+        if (x + sz.w > lim - M && x > M) { x = M; y += rowD + G; rowD = 0; }
+        spots[r.id] = { x: x + sz.w / 2, y: y + sz.d / 2, turn: 0, placed: false };
+        x += sz.w + G; rowD = Math.max(rowD, sz.d); maxR = Math.max(maxR, x - G); bottom = Math.max(bottom, y + rowD);
+      }
+    }
+    return { W: b.width_cm || maxR + M, D: b.depth_cm || bottom + M, spots, size };
+  }
+  // One room on a floor plan, drawn in its own group (so it can turn and be dragged): floor, walls with a door gap in the
+  // front wall, its racks where they stand, and its name on the floor.
+  function drawPlanRoom(r, lay, sp, px, py, z, bs, opts = {}) {
+    const w = lay.W * bs, d = lay.D * bs, k = key("room", r), wh = opts.wallH || 30, go = opts.go ? k : null;
+    const g = group(px, py, z, sp.turn || 0, w, d), P = { parent: g };
+    box({ x: 0, y: 0, w, d, h: 2, color: "#d6dde7", go, hid: k, ...P,
+      tip: [r.name, (measured(r) ? fmtLen(r.width_cm) + " × " + fmtLen(r.depth_cm) + " · " : "") + plural(r.racks.length, "rack") + " · " + plural(unitsOf(r).length, "device")] });
+    const wall = (x, y, ww, dd) => box({ x, y, z: 2, w: ww, d: dd, h: wh, color: "#7b8799", cls: "wall", go, hid: k, ...P });
+    wall(0, 0, w, 4); wall(0, 0, 4, d); wall(w - 4, 0, 4, d);
+    wall(0, d - 4, w * 0.35, 4); wall(w * 0.65, d - 4, w * 0.35, 4);          // front wall with a door gap
+    r.racks.forEach((kk) => {
+      const s = lay.spots[kk.id], fp = footprint(kk, s.facing), dm = rackDims(kk);
+      box({ x: (s.x - fp.w / 2) * bs, y: (s.y - fp.d / 2) * bs, z: 2 + (kk.floor_gap_cm || 0) * bs, w: fp.w * bs, d: fp.d * bs, h: dm.h * bs, ...P,
+        color: kk.form === "two_post" || !kk.enclosed ? "#59616d" : "#252b34", go, hid: k, tip: [kk.name, kk.size_u + "U · " + rackKind(kk) + " · " + pct(kk) + "% full"] });
     });
-    return { rx: 56, rz: -24, span: Math.max(W, D) + 160 };
+    const t = el("div", "l3-flr-name", r.name); t.style.width = w + "px"; t.style.transform = `translate3d(0,${d - 22}px,3px)`; g.appendChild(t);
+    return g;
+  }
+  function sceneBuilding(b) {   // a floor plan (one floor), or every floor stacked: rooms drawn to scale with their racks
+    if (!b.rooms.length) { ground(-240, -160, 480, 320); return { rx: 56, rz: -24, span: 640, empty: "No rooms in this building yet." }; }
+    const bs = 0.4, L = bldgLayout(b), fsel = arrange ? arrange.floor : shownFloor(b), levels = levelsOf(b);
+    const PW = arrange ? arrange.PW : L.W, PD = arrange ? arrange.PD : L.D, W = PW * bs, D = PD * bs, x0 = -W / 2, y0 = -D / 2;
+    const shown = fsel == null ? levels : [fsel], storey = (b.storey_cm || 350) * bs;
+    if (arrange) arrange.els = {};
+    shown.forEach((f, i) => {
+      const z = fsel == null ? i * storey : 0, fk = "floor:" + f, rooms = b.rooms.filter((r) => (levels.includes(floorOf(r)) ? floorOf(r) : 1) === f);
+      box({ x: x0, y: y0, z, w: W, d: D, h: 4, color: f < 0 ? "#aab4c3" : "#b9c3d1", cls: fsel == null ? "slab" : "",
+        go: fsel == null ? fk : null, hid: fsel == null ? fk : null, tip: fsel == null ? [floorName(b, f), plural(rooms.length, "room") + " · click to open this floor"] : null });
+      if (fsel != null) {   // the building's own back and left walls, behind the rooms
+        box({ x: x0, y: y0, z: 4, w: W, d: 6, h: 46, color: "#8d99ab", cls: "wall" });
+        box({ x: x0, y: y0, z: 4, w: 6, d: D, h: 46, color: "#8d99ab", cls: "wall" });
+      } else label(x0 - 20, y0 + D * 0.6, z + 12, floorName(b, f), [plural(rooms.length, "room")], fk, "dim");
+      rooms.forEach((r) => {
+        const sp = arrange ? arrange.items[r.id] : L.spots[r.id], lay = L.size[r.id].lay;
+        const g = drawPlanRoom(r, lay, sp, x0 + sp.x * bs, y0 + sp.y * bs, z + 4, bs, { go: !arrange, wallH: fsel == null ? 22 : 30 });
+        if (arrange) { g.dataset.arr = r.id; arrange.els[r.id] = g; if (arrange.sel === r.id) g.classList.add("picked"); }
+        else if (fsel != null) label(x0 + sp.x * bs, y0 + sp.y * bs, 140, r.name, [measured(r) ? fmtLen(r.width_cm) + " × " + fmtLen(r.depth_cm) : null, plural(r.racks.length, "rack"), statusPart(r)].filter(Boolean), key("room", r));
+      });
+    });
+    if (arrange) { markClashes(); return { rx: 40, rz: 0, span: Math.max(W, D) + 120, top: "55%" }; }
+    if (b.width_cm && fsel != null) { label(0, y0 + D + 30, 0, fmtLen(b.width_cm), ["width"], null, "dim"); label(x0 + W + 40, 0, 0, fmtLen(b.depth_cm), ["length"], null, "dim"); }
+    const H = (shown.length - 1) * storey;
+    view.panZ = H / 2;
+    return fsel == null && shown.length > 1 ? { rx: 64, rz: -28, span: Math.max(W, D) * 1.2 + H + 200, top: "60%" } : { rx: 56, rz: -24, span: Math.max(W, D) + 160 };
   }
 
   function sceneRoom(r) {
@@ -334,7 +388,7 @@ window.Loc3D = (function () {
     r.racks.forEach((k) => {
       const s = arrange ? arrange.items[k.id] : lay.spots[k.id], dm = rackDims(k), hk = key("rack", k), gap = k.floor_gap_cm || 0;
       const g = group(x0 + s.x, y0 + s.y, gap, s.facing, dm.w, dm.d);
-      g.dataset.rack = k.id;
+      g.dataset.arr = k.id;
       if (k.form === "wall") box({ x: -10, y: -3, z: -gap, w: dm.w + 20, d: 3, h: gap + dm.h + 30, color: "#8d99ab", cls: "wall", parent: g });   // its patch of wall
       drawRack(k, g, 1, { goKey: hk, fill: true, tip: [k.name, `${k.size_u}U ${rackKind(k)} · ${k.used_u}U used (${pct(k)}%)`,
         [gap ? fmtLen(gap) + " off the floor" : "", lay.spots[k.id].placed ? "" : "not placed yet - Arrange racks to set its spot", downOf(k) ? downOf(k) + " down" : ""].filter(Boolean).join(" · ")] });
@@ -382,20 +436,41 @@ window.Loc3D = (function () {
     return { rx: 76, rz: -24, span: Math.max((gap + dm.h) * sc * 1.45, D + 220), top: "54%", persp: "3600px" };
   }
 
-  // ---- Arrange racks (drag them on the room floor) -----------------------------------------------------------
-  const snapStep = () => (lenUnits() === "imperial" ? 2.54 * 2 : 5);   // 2 in / 5 cm
+  // ---- Arrange racks (drag them on the room floor) / Arrange rooms (on a building's floor plan) ------------------
+  const snapStep = () => (lenUnits() === "imperial" ? 2.54 * 2 : 5) * (arrange?.kind === "rooms" ? 3 : 1);   // racks 2 in / 5 cm, rooms 6 in / 15 cm
+  const arrList = () => (arrange.kind === "rooms" ? arrange.list : arrange.room.racks);
+  const arrScale = () => (arrange.kind === "rooms" ? 0.4 : 1);
+  function arrFp(o, it) {
+    if (arrange.kind === "rooms") { const s = arrange.sizes[o.id]; return turned(it.turn) ? { w: s.d, d: s.w } : { w: s.w, d: s.d }; }
+    return footprint(o, it.facing);
+  }
   function startArrange() {
     const r = current(), lay = roomLayout(r);
-    arrange = { room: r, W: lay.W, D: lay.D, items: {}, sel: r.racks[0]?.id || null, els: {} };
+    arrange = { kind: "racks", room: r, W: lay.W, D: lay.D, items: {}, sel: r.racks[0]?.id || null, els: {} };
     for (const k of r.racks) arrange.items[k.id] = { ...lay.spots[k.id] };
     for (const k of r.racks) if (k.form === "wall") snapToWall(k, arrange.items[k.id]);
     render();
   }
+  function startArrangeRooms() {
+    const b = current(), f = shownFloor(b), L = bldgLayout(b), levels = levelsOf(b);
+    const list = b.rooms.filter((r) => (levels.includes(floorOf(r)) ? floorOf(r) : 1) === f);
+    // the plan to drag on: the building's size, or (not measured) what the rooms take now plus space to spread out
+    arrange = { kind: "rooms", bldg: b, floor: f, PW: L.W + (b.width_cm ? 0 : 1500), PD: L.D + (b.depth_cm ? 0 : 1000),
+      sizes: {}, list, items: {}, sel: list[0]?.id || null, els: {} };
+    for (const r of list) { arrange.items[r.id] = { ...L.spots[r.id] }; arrange.sizes[r.id] = { w: L.size[r.id].w, d: L.size[r.id].d }; settle(r, arrange.items[r.id]); }
+    render();
+  }
   function stopArrange() { arrange = null; render(); }
-  // keep a rack inside the room; a wall-mount goes flat against its nearest wall, facing into the room
-  function settle(k, it) {
-    if (k.form === "wall") return snapToWall(k, it);
-    const fp = footprint(k, it.facing);
+  // keep a rack inside the room (a wall-mount goes flat against its nearest wall, facing into the room); a room inside the plan
+  function settle(o, it) {
+    if (arrange.kind === "rooms") {
+      const fp = arrFp(o, it);
+      it.x = Math.min(Math.max(it.x, fp.w / 2), Math.max(fp.w / 2, arrange.PW - fp.w / 2));
+      it.y = Math.min(Math.max(it.y, fp.d / 2), Math.max(fp.d / 2, arrange.PD - fp.d / 2));
+      return;
+    }
+    if (o.form === "wall") return snapToWall(o, it);
+    const fp = footprint(o, it.facing);
     it.x = Math.min(Math.max(it.x, fp.w / 2), arrange.W - fp.w / 2); it.y = Math.min(Math.max(it.y, fp.d / 2), arrange.D - fp.d / 2);
   }
   function snapToWall(k, it) {
@@ -406,14 +481,19 @@ window.Loc3D = (function () {
     else if (it.facing === 270) it.x = fp.w / 2; else it.x = arrange.W - fp.w / 2;
     it.x = Math.min(Math.max(it.x, fp.w / 2), arrange.W - fp.w / 2); it.y = Math.min(Math.max(it.y, fp.d / 2), arrange.D - fp.d / 2);
   }
-  function moveGroup(k) {
-    const it = arrange.items[k.id], dm = rackDims(k), g = arrange.els[k.id];
-    if (g) placeGroup(g, -arrange.W / 2 + it.x, -arrange.D / 2 + it.y, k.floor_gap_cm || 0, it.facing, dm.w, dm.d);
+  function moveGroup(o) {
+    const it = arrange.items[o.id], g = arrange.els[o.id]; if (!g) return;
+    if (arrange.kind === "rooms") {
+      const s = 0.4, sz = arrange.sizes[o.id];
+      return placeGroup(g, (-arrange.PW / 2 + it.x) * s, (-arrange.PD / 2 + it.y) * s, 4, it.turn, sz.w * s, sz.d * s);
+    }
+    const dm = rackDims(o);
+    placeGroup(g, -arrange.W / 2 + it.x, -arrange.D / 2 + it.y, o.floor_gap_cm || 0, it.facing, dm.w, dm.d);
   }
-  function clashes() {   // racks whose footprints overlap (wall-mounts hung above floor racks don't count)
-    const r = arrange.room.racks, out = new Set();
-    const box2 = (k) => { const it = arrange.items[k.id], fp = footprint(k, it.facing), z0 = k.floor_gap_cm || 0;
-      return { x1: it.x - fp.w / 2, x2: it.x + fp.w / 2, y1: it.y - fp.d / 2, y2: it.y + fp.d / 2, z1: z0, z2: z0 + rackDims(k).h }; };
+  function clashes() {   // footprints that overlap (wall-mount racks hung above floor racks don't count)
+    const r = arrList(), out = new Set();
+    const box2 = (o) => { const it = arrange.items[o.id], fp = arrFp(o, it), z0 = arrange.kind === "rooms" ? 0 : o.floor_gap_cm || 0;
+      return { x1: it.x - fp.w / 2, x2: it.x + fp.w / 2, y1: it.y - fp.d / 2, y2: it.y + fp.d / 2, z1: z0, z2: z0 + (arrange.kind === "rooms" ? 1 : rackDims(o).h) }; };
     for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) {
       const a = box2(r[i]), b = box2(r[j]);
       if (a.x1 < b.x2 - 0.5 && b.x1 < a.x2 - 0.5 && a.y1 < b.y2 - 0.5 && b.y1 < a.y2 - 0.5 && a.z1 < b.z2 && b.z1 < a.z2) { out.add(r[i].id); out.add(r[j].id); }
@@ -426,19 +506,26 @@ window.Loc3D = (function () {
     return c;
   }
   function arrangeChanged() { markClashes(); renderSide(); }
+  const arrSel = () => arrList().find((x) => x.id === arrange.sel);
   function nudge(dx, dy) {
-    const k = arrange.room.racks.find((x) => x.id === arrange.sel); if (!k) return;
-    const it = arrange.items[k.id]; it.x += dx; it.y += dy; settle(k, it); moveGroup(k); arrangeChanged();
+    const o = arrSel(); if (!o) return;
+    const it = arrange.items[o.id]; it.x += dx; it.y += dy; settle(o, it); moveGroup(o); arrangeChanged();
   }
   function rotateSel(dir) {
-    const k = arrange.room.racks.find((x) => x.id === arrange.sel); if (!k || k.form === "wall") return;
-    const it = arrange.items[k.id]; it.facing = ((it.facing + dir * 90) % 360 + 360) % 360; settle(k, it); moveGroup(k); arrangeChanged();
+    const o = arrSel(); if (!o) return;
+    const it = arrange.items[o.id];
+    if (arrange.kind === "rooms") it.turn = ((it.turn + dir * 90) % 360 + 360) % 360;
+    else { if (o.form === "wall") return; it.facing = ((it.facing + dir * 90) % 360 + 360) % 360; }
+    settle(o, it); moveGroup(o); arrangeChanged();
   }
   async function saveArrange() {
-    if (clashes().size) { toast("Two racks overlap - move them apart first."); return; }
-    const racks = arrange.room.racks.map((k) => { const it = arrange.items[k.id]; return { id: k.id, pos_x_cm: Math.round(it.x * 10) / 10, pos_y_cm: Math.round(it.y * 10) / 10, facing: it.facing }; });
-    try { await post("/api/ipam/rooms/" + arrange.room.id + "/layout", { racks }); }
-    catch (e) { toast(e.message); return; }
+    const rooms = arrange.kind === "rooms";
+    if (clashes().size) { toast(rooms ? "Two rooms overlap - move them apart first." : "Two racks overlap - move them apart first."); return; }
+    const r1 = (v) => Math.round(v * 10) / 10;
+    try {
+      if (rooms) await post("/api/ipam/buildings/" + arrange.bldg.id + "/layout", { rooms: arrange.list.map((r) => { const it = arrange.items[r.id]; return { id: r.id, pos_x_cm: r1(it.x), pos_y_cm: r1(it.y), turn: it.turn }; }) });
+      else await post("/api/ipam/rooms/" + arrange.room.id + "/layout", { racks: arrange.room.racks.map((k) => { const it = arrange.items[k.id]; return { id: k.id, pos_x_cm: r1(it.x), pos_y_cm: r1(it.y), facing: it.facing }; }) });
+    } catch (e) { toast(e.message); return; }
     const ids = path.map((p) => p.id); arrange = null; toast("Layout saved.");
     await show(ids);
   }
@@ -454,8 +541,9 @@ window.Loc3D = (function () {
   function syncNav() {   // keep ipam.js's drill-down state in step, so its dialogs (+ Building, Edit room ...) act on this level
     const [l, b, r] = path, ref = (o) => (o ? { id: o.id, name: o.name } : null);
     locNav = { loc: ref(l), bldg: ref(b), room: ref(r) };
-    bldgCache = l ? l.buildings.map((x) => ({ id: x.id, name: x.name, notes: x.notes })) : [];
-    roomCache = b ? b.rooms.map((x) => ({ id: x.id, name: x.name, notes: x.notes, width_cm: x.width_cm, depth_cm: x.depth_cm, height_cm: x.height_cm })) : [];
+    bldgCache = l ? l.buildings.map((x) => ({ id: x.id, name: x.name, notes: x.notes, floors: x.floors, basements: x.basements,
+      width_cm: x.width_cm, depth_cm: x.depth_cm, storey_cm: x.storey_cm })) : [];
+    roomCache = b ? b.rooms.map((x) => ({ id: x.id, name: x.name, notes: x.notes, width_cm: x.width_cm, depth_cm: x.depth_cm, height_cm: x.height_cm, floor: x.floor })) : [];
   }
   function find(kind, id) {
     for (const l of data) { if (kind === "loc" && l.id === id) return [l];
@@ -479,9 +567,11 @@ window.Loc3D = (function () {
       requestAnimationFrame(() => requestAnimationFrame(() => { world.classList.remove("in", "out"); busy = false; }));
     }, 260);
   }
-  function confirmLeaveArrange() { return confirm("Leave Arrange racks without saving the new layout?"); }
+  function confirmLeaveArrange() { return confirm("Leave Arrange " + (arrange?.kind === "rooms" ? "rooms" : "racks") + " without saving the new layout?"); }
   function activate(k) {
-    const [kind, id] = k.split(":"), p = find(kind, +id); if (!p) return;
+    const [kind, id] = k.split(":");
+    if (kind === "floor") { const b = current(); floorSel[b.id] = id === "all" ? null : +id; return go(path.slice(), true); }
+    const p = find(kind, +id); if (!p) return;
     if (kind === "dev" || kind === "item") {
       if (kind === "dev") { selDev = p[4]; selItem = null; } else { selItem = p[4]; selDev = null; }
       if (current() !== p[3]) return go(p.slice(0, 4));
@@ -521,7 +611,8 @@ window.Loc3D = (function () {
     };
     add("Locations", 0, !path.length);
     path.forEach((p, i) => add(p.name, i + 1, i === path.length - 1));
-    crumbsBar.appendChild(el("span", "l3-lvl", arrange ? "Arranging racks" : LEVELS[path.length] + " view"));
+    const c = current(), fl = path.length === 2 && multiLevel(c) && shownFloor(c) != null ? floorName(c, shownFloor(c)) + " plan" : null;
+    crumbsBar.appendChild(el("span", "l3-lvl", arrange ? (arrange.kind === "rooms" ? "Arranging rooms" : "Arranging racks") : fl || LEVELS[path.length] + " view"));
     crumbsBar.appendChild(unitsToggle());
     crumbsBar.appendChild(locViewToggle());
   }
@@ -576,14 +667,43 @@ window.Loc3D = (function () {
       side.appendChild(sect("Buildings", actBtn("+ Building", "newbuilding")));
       c.buildings.forEach((b) => list.appendChild(row(key("bldg", b), "#a9b4c5", b.name, plural(b.rooms.length, "room") + " · " + plural(racksOf(b).length, "rack"))));
     } else if (lvl === 2) {
+      const ml = multiLevel(c), fsel = shownFloor(c), levels = levelsOf(c);
+      const onFloor = (r, f) => (levels.includes(floorOf(r)) ? floorOf(r) : 1) === f;
       kind("Building · " + path[0].name); hd.appendChild(el("h2", null, c.name));
-      if (!readonly) acts.appendChild(actBtn("Edit building", "editbuilding", c.id));
+      hd.appendChild(el("div", "l3-sub", [ml ? plural(c.floors || 1, "floor") + (c.basements ? " + " + (c.basements > 1 ? c.basements + " basements" : "basement") : "") : "",
+        c.width_cm && c.depth_cm ? fmtLen(c.width_cm) + " × " + fmtLen(c.depth_cm) : ""].filter(Boolean).join(" · ") || "One floor · size not set"));
+      if (!readonly) {
+        acts.appendChild(actBtn("Edit building", "editbuilding", c.id));
+        const here = fsel == null ? [] : c.rooms.filter((r) => onFloor(r, fsel));
+        if (c.rooms.length) {
+          const b = el("button", "btn tiny primary", "Arrange rooms"); b.type = "button"; b.dataset.l3arrangerooms = "1";
+          if (fsel == null) { b.disabled = true; b.title = "Open one floor first (Floors, below)"; } else if (!here.length) { b.disabled = true; b.title = "No rooms on this floor"; }
+          acts.appendChild(b);
+        }
+      }
       stats.appendChild(stat(c.rooms.length, "Rooms")); stats.appendChild(stat(racksOf(c).length, "Racks")); stats.appendChild(stat(unitsOf(c).length, "Devices"));
-      side.appendChild(sect("Rooms", actBtn("+ Room", "newroom")));
-      c.rooms.forEach((r) => list.appendChild(row(key("room", r), "#d6dde7", r.name,
-        [measured(r) ? fmtLen(r.width_cm) + " × " + fmtLen(r.depth_cm) : "", plural(r.racks.length, "rack"), downOf(r) ? downOf(r) + " offline" : ""].filter(Boolean).join(" · "))));
+      const shownRooms = c.rooms.filter((r) => fsel == null || onFloor(r, fsel));
+      if (!readonly && shownRooms.length > 1 && shownRooms.some((r) => r.pos_x_cm == null))
+        side.appendChild(el("p", "muted small l3-note", "Some rooms haven't been placed yet - they're lined up in a row. " + (fsel == null ? "Open a floor and use" : "Use") + " Arrange rooms to put them where they are."));
+      if (ml) {
+        side.appendChild(sect("Floors"));
+        const fl = el("div", "l3-list");
+        const all = row("floor:all", "#b9c3d1", "All floors", "stacked, " + plural(levels.length, "level"));
+        if (fsel == null) all.classList.add("sel");
+        fl.appendChild(all);
+        [...levels].reverse().forEach((f) => {
+          const rs = c.rooms.filter((r) => onFloor(r, f));
+          const it = row("floor:" + f, f < 0 ? "#aab4c3" : "#b9c3d1", floorName(c, f), plural(rs.length, "room") + " · " + plural(rs.reduce((n, r) => n + r.racks.length, 0), "rack"));
+          if (fsel === f) it.classList.add("sel");
+          fl.appendChild(it);
+        });
+        side.appendChild(fl);
+      }
+      side.appendChild(sect(ml && fsel != null ? "Rooms on " + floorName(c, fsel).toLowerCase() : "Rooms", actBtn("+ Room", "newroom")));
+      c.rooms.filter((r) => fsel == null || onFloor(r, fsel)).forEach((r) => list.appendChild(row(key("room", r), "#d6dde7", r.name,
+        [ml && fsel == null ? floorName(c, floorOf(r)) : "", measured(r) ? fmtLen(r.width_cm) + " × " + fmtLen(r.depth_cm) : "", plural(r.racks.length, "rack"), downOf(r) ? downOf(r) + " offline" : ""].filter(Boolean).join(" · "))));
     } else if (lvl === 3) {
-      kind("Room · " + path[1].name); hd.appendChild(el("h2", null, c.name));
+      kind("Room · " + path[1].name + (multiLevel(path[1]) ? " · " + floorName(path[1], floorOf(c)) : "")); hd.appendChild(el("h2", null, c.name));
       hd.appendChild(el("div", "l3-sub", measured(c) ? fmtLen(c.width_cm) + " wide × " + fmtLen(c.depth_cm) + " long" + (c.height_cm ? " · " + fmtLen(c.height_cm) + " ceiling" : "")
         : "Size not set - the room is drawn just big enough for its racks."));
       if (!readonly) {
@@ -627,6 +747,7 @@ window.Loc3D = (function () {
     side.appendChild(list);
   }
   function renderArrangeSide() {
+    if (arrange.kind === "rooms") return renderArrangeRoomsSide();
     const hd = el("div", "l3-hd"), r = arrange.room;
     hd.appendChild(el("div", "l3-kind", "Room · " + r.name)); hd.appendChild(el("h2", null, "Arrange racks"));
     hd.appendChild(el("div", "l3-sub", "Drag a rack to move it (snaps every " + (lenUnits() === "imperial" ? "2 in" : "5 cm") + "). Arrow keys nudge it, R turns it. "
@@ -661,6 +782,44 @@ window.Loc3D = (function () {
       const it = el("div", "l3-item" + (x.id === arrange.sel ? " sel" : "")); it.dataset.l3pick = x.id;
       const sw = el("span", "sw"); sw.style.background = clash.has(x.id) ? "var(--bad)" : "#252b34"; it.appendChild(sw);
       const tx = el("span", "tx"); tx.appendChild(el("b", null, x.name)); tx.appendChild(el("span", null, x.size_u + "U " + rackKind(x))); it.appendChild(tx);
+      list.appendChild(it);
+    });
+    side.appendChild(list);
+  }
+  function renderArrangeRoomsSide() {
+    const hd = el("div", "l3-hd"), b = arrange.bldg;
+    hd.appendChild(el("div", "l3-kind", "Building · " + b.name + (multiLevel(b) ? " · " + floorName(b, arrange.floor) : "")));
+    hd.appendChild(el("h2", null, "Arrange rooms"));
+    hd.appendChild(el("div", "l3-sub", "Drag a room to move it (snaps every " + (lenUnits() === "imperial" ? "6 in" : "15 cm") + "). Arrow keys nudge it, R turns it. "
+      + (b.width_cm && b.depth_cm ? "Rooms stay inside the building (" + fmtLen(b.width_cm) + " × " + fmtLen(b.depth_cm) + ")." : "Give the building a size (Edit building) to draw its outline to scale.")));
+    const acts = el("div", "l3-acts");
+    const save = el("button", "btn tiny primary", "Save layout"); save.type = "button"; save.dataset.l3save = "1";
+    const cancel = el("button", "btn tiny", "Cancel"); cancel.type = "button"; cancel.dataset.l3cancel = "1";
+    const clash = clashes(); save.disabled = !!clash.size;
+    acts.appendChild(save); acts.appendChild(cancel); hd.appendChild(acts);
+    side.appendChild(hd);
+    if (clash.size) side.appendChild(el("p", "small l3-note bad", "Rooms overlap (shown in red) - move them apart to save."));
+    const r = arrSel();
+    if (r) {
+      const it = arrange.items[r.id], fp = arrFp(r, it), card = el("div", "l3-detail");
+      card.appendChild(el("h3", null, r.name));
+      const kv = el("dl", "l3-kv");
+      const add = (a, v) => { kv.appendChild(el("dt", null, a)); kv.appendChild(el("dd", null, v)); };
+      add("Size", (measured(r) ? "" : "about ") + fmtLen(arrange.sizes[r.id].w) + " × " + fmtLen(arrange.sizes[r.id].d) + (measured(r) ? "" : " (not measured)"));
+      add("From left wall", fmtLen(it.x - fp.w / 2)); add("From back wall", fmtLen(it.y - fp.d / 2));
+      add("Turned", it.turn ? it.turn + "°" : "no");
+      card.appendChild(kv);
+      const a = el("div", "l3-acts");
+      [["⟲ Turn left", "-1"], ["Turn right ⟳", "1"]].forEach(([t, v]) => { const bb = el("button", "btn tiny", t); bb.type = "button"; bb.dataset.l3rot = v; a.appendChild(bb); });
+      card.appendChild(a);
+      side.appendChild(card);
+    }
+    side.appendChild(el("div", "l3-sect", "Rooms on this floor"));
+    const list = el("div", "l3-list");
+    arrange.list.forEach((x) => {
+      const it = el("div", "l3-item" + (x.id === arrange.sel ? " sel" : "")); it.dataset.l3pick = x.id;
+      const sw = el("span", "sw"); sw.style.background = clash.has(x.id) ? "var(--bad)" : "#d6dde7"; it.appendChild(sw);
+      const tx = el("span", "tx"); tx.appendChild(el("b", null, x.name)); tx.appendChild(el("span", null, plural(x.racks.length, "rack"))); it.appendChild(tx);
       list.appendChild(it);
     });
     side.appendChild(list);
@@ -747,6 +906,7 @@ window.Loc3D = (function () {
       if (cb) { if (cb.dataset.l3cam === "reset") rerenderReset(); else { view.rz += cb.dataset.l3cam === "rotl" ? -45 : 45; applyCam(); } return; }
       const un = e.target.closest("[data-l3units]"); if (un) { await setLenUnits(un.dataset.l3units); return rerenderKeepView(); }
       if (e.target.closest("[data-l3arrange]")) return startArrange();
+      if (e.target.closest("[data-l3arrangerooms]")) return startArrangeRooms();
       if (e.target.closest("[data-l3save]")) return saveArrange();
       if (e.target.closest("[data-l3cancel]")) return stopArrange();
       const rt = e.target.closest("[data-l3rot]"); if (rt) return rotateSel(+rt.dataset.l3rot);
@@ -759,9 +919,9 @@ window.Loc3D = (function () {
     let drag = null, lastHi = null;
     stage.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || e.target.closest(".l3-hud")) return;
-      const g = arrange && e.target.closest("[data-rack]");
-      if (g) {   // Arrange racks: pick up this rack
-        const k = arrange.room.racks.find((x) => x.id === +g.dataset.rack);
+      const g = arrange && e.target.closest("[data-arr]");
+      if (g) {   // Arrange: pick up this rack / room
+        const k = arrList().find((x) => x.id === +g.dataset.arr); if (!k) return;
         arrange.sel = k.id; const it = arrange.items[k.id];
         drag = { rack: k, x: e.clientX, y: e.clientY, ox: it.x, oy: it.y, moved: false, id: e.pointerId };
         markClashes(); renderSide(); return;
@@ -774,7 +934,7 @@ window.Loc3D = (function () {
         if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; stage.setPointerCapture(drag.id); stage.classList.add("drag"); cam.classList.add("dragging"); tip.hidden = true; }
         if (!drag.moved) return;
         if (drag.rack) {
-          const f = screenToFloor(dx, dy), step = snapStep(), it = arrange.items[drag.rack.id];
+          const f = screenToFloor(dx / arrScale(), dy / arrScale()), step = snapStep(), it = arrange.items[drag.rack.id];
           it.x = Math.round((drag.ox + f.x) / step) * step; it.y = Math.round((drag.oy + f.y) / step) * step;
           settle(drag.rack, it); moveGroup(drag.rack); markClashes();
           return;
@@ -810,6 +970,7 @@ window.Loc3D = (function () {
         }
         if (e.key !== "Escape") return;
         if (selDev || selItem) { selDev = null; selItem = null; rerenderKeepView(); }
+        else if (path.length === 2 && multiLevel(current()) && shownFloor(current()) != null) { floorSel[current().id] = null; go(path.slice(), true); }
         else if (path.length) go(path.slice(0, -1));
       });
       window.addEventListener("resize", () => { if (root && root.isConnected) rerenderKeepView(); });
@@ -842,5 +1003,7 @@ window.Loc3D = (function () {
   function devices() { const at = placed(); return Object.values(at).map((p) => ({ id: p.u.id, name: p.u.name, rack: p.k.name, room: p.r.name, org_id: p.l.org_id })); }
   function link(id) { return links.find((l) => l.id === id) || null; }
   function here() { return path.slice(0, 3).map((x) => x.id); }
-  return { show, leave, devices, link, here };
+  // the floor the building view shows (for + Room's default floor), or null
+  function floor() { const b = path[1]; return b && path.length === 2 ? shownFloor(b) : null; }
+  return { show, leave, devices, link, here, floor };
 })();

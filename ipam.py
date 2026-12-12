@@ -662,20 +662,63 @@ class Ipam:
             (SELECT COUNT(*) FROM ipam_racks k JOIN ipam_rooms r ON r.id=k.room_id WHERE r.building_id=b.id) AS racks
             FROM ipam_buildings b WHERE b.location_id=? ORDER BY b.name""", (int(location_id),))
 
+    @staticmethod
+    def _count(b, key, label, lo, hi):
+        try:
+            v = int(b.get(key) if b.get(key) not in (None, "") else lo)
+        except (TypeError, ValueError):
+            raise IpamError(f"{label} must be a whole number.") from None
+        if not lo <= v <= hi:
+            raise IpamError(f"{label} must be between {lo} and {hi}.")
+        return v
+
+    @staticmethod
+    def floor_name(n, basements=1):
+        """Floor 1, Floor 2 ... above ground; Basement (or Basement 1, 2 ... when there are several) below."""
+        n = int(n or 1)
+        return f"Floor {n}" if n > 0 else ("Basement" if basements <= 1 and n == -1 else f"Basement {-n}")
+
+    def _building_physical(self, b, bid=None):
+        """Floors, basements, footprint and storey height from a building save - only the fields sent. Taking floors away
+        (or shrinking the footprint) is refused while a room is still on them (or would stand outside)."""
+        out = {}
+        if "floors" in b:
+            out["floors"] = self._count(b, "floors", "Floors above ground", 1, 200)
+        if "basements" in b:
+            out["basements"] = self._count(b, "basements", "Basement levels", 0, 20)
+        for key, label in (("width_cm", "Building width"), ("depth_cm", "Building length")):
+            if key in b:
+                out[key] = self._length(b, key, label, 100, 100000)
+        if "storey_cm" in b:
+            out["storey_cm"] = self._length(b, "storey_cm", "Floor-to-floor height", 200, 2000)
+        if bid:
+            cur = self.db.one("SELECT floors, basements, width_cm, depth_cm FROM ipam_buildings WHERE id=?", (int(bid),)) or {}
+            hi, lo = out.get("floors", cur.get("floors") or 1), -out.get("basements", cur.get("basements") or 0)
+            for r in self.db.q("SELECT name, floor FROM ipam_rooms WHERE building_id=? AND (floor>? OR floor<? OR floor=0)", (int(bid), hi, lo)):
+                raise IpamError(f"{r['name']} is on {self.floor_name(r['floor'])} - move it to another floor before taking that floor away.")
+            w, d = out.get("width_cm", cur.get("width_cm")), out.get("depth_cm", cur.get("depth_cm"))
+            for r in self.db.q("SELECT name, pos_x_cm, pos_y_cm FROM ipam_rooms WHERE building_id=? AND pos_x_cm IS NOT NULL", (int(bid),)):
+                if (w and r["pos_x_cm"] > w) or (d and r["pos_y_cm"] > d):
+                    raise IpamError(f"{r['name']} is placed outside that size - move it (Arrange rooms) before shrinking the building.")
+        return out
+
     def building_save(self, b, user):
         name = str(b.get("name") or "").strip()[:120]
         if not name:
             raise IpamError("Give the building a name.")
         now = self._now()
         if b.get("id"):
-            self.db.run("UPDATE ipam_buildings SET name=?, notes=?, updated_at=? WHERE id=?",
-                        (name, str(b.get("notes") or "")[:1000] or None, now, int(b["id"])))
+            phys = self._building_physical(b, int(b["id"]))
+            sets = {"name": name, "notes": str(b.get("notes") or "")[:1000] or None, "updated_at": now, **phys}
+            self.db.run(f"UPDATE ipam_buildings SET {', '.join(f'{k}=?' for k in sets)} WHERE id=?", (*sets.values(), int(b["id"])))
             return int(b["id"])
         location_id = int(b["location_id"]) if b.get("location_id") else None
         if not location_id or not self.db.one("SELECT 1 FROM ipam_locations WHERE id=?", (location_id,)):
             raise IpamError("A building needs a location.")
-        bid = self.db.run("INSERT INTO ipam_buildings (name, location_id, notes, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                          (name, location_id, str(b.get("notes") or "")[:1000] or None, user, now, now))
+        phys = self._building_physical(b)
+        sets = {"name": name, "location_id": location_id, "notes": str(b.get("notes") or "")[:1000] or None,
+                "created_by": user, "created_at": now, "updated_at": now, **phys}
+        bid = self.db.run(f"INSERT INTO ipam_buildings ({', '.join(sets)}) VALUES ({', '.join('?' * len(sets))})", tuple(sets.values()))
         self._seed_room(bid, user)   # a new building starts with a "Data Room" room (-> "Rack 1")
         return bid
 
@@ -713,6 +756,10 @@ class Ipam:
                 size[key] = self._length(b, key, label, 50, 10000)
         if b.get("id"):
             rid = int(b["id"])
+            if "floor" in b:
+                bl = self.db.one("SELECT b.floors, b.basements FROM ipam_rooms r JOIN ipam_buildings b ON b.id=r.building_id WHERE r.id=?", (rid,))
+                if bl:
+                    size["floor"] = self._room_floor(b, bl)
             if size.get("width_cm") or size.get("depth_cm"):   # shrinking the room must not strand a placed rack outside it
                 r = self.db.one("SELECT width_cm, depth_cm FROM ipam_rooms WHERE id=?", (rid,)) or {}
                 w, d = size.get("width_cm", r.get("width_cm")), size.get("depth_cm", r.get("depth_cm"))
@@ -723,13 +770,55 @@ class Ipam:
             self.db.run(f"UPDATE ipam_rooms SET {', '.join(f'{k}=?' for k in sets)} WHERE id=?", (*sets.values(), rid))
             return rid
         building_id = int(b["building_id"]) if b.get("building_id") else None
-        if not building_id or not self.db.one("SELECT 1 FROM ipam_buildings WHERE id=?", (building_id,)):
+        bl = building_id and self.db.one("SELECT floors, basements FROM ipam_buildings WHERE id=?", (building_id,))
+        if not bl:
             raise IpamError("A room needs a building.")
-        rid = self.db.run("INSERT INTO ipam_rooms (name, building_id, notes, created_by, created_at, updated_at, width_cm, depth_cm, height_cm) "
-                          "VALUES (?,?,?,?,?,?,?,?,?)", (name, building_id, str(b.get("notes") or "")[:1000] or None, user, now, now,
-                                                         size.get("width_cm"), size.get("depth_cm"), size.get("height_cm")))
+        rid = self.db.run("INSERT INTO ipam_rooms (name, building_id, notes, created_by, created_at, updated_at, width_cm, depth_cm, height_cm, floor) "
+                          "VALUES (?,?,?,?,?,?,?,?,?,?)", (name, building_id, str(b.get("notes") or "")[:1000] or None, user, now, now,
+                                                           size.get("width_cm"), size.get("depth_cm"), size.get("height_cm"),
+                                                           self._room_floor(b, bl) if "floor" in b else 1))
         self._seed_rack(rid, user)   # a new room starts with a "Rack 1"
         return rid
+
+    def _room_floor(self, b, bl):
+        try:
+            f = int(b.get("floor") or 1)
+        except (TypeError, ValueError):
+            f = 0
+        if f == 0 or f > (bl["floors"] or 1) or f < -(bl["basements"] or 0):
+            raise IpamError("That floor isn't in this building - add it to the building first (Edit building).")
+        return f
+
+    TURNS = (0, 90, 180, 270)
+
+    def building_layout(self, building_id, rooms, user):
+        """Save where rooms sit on their floor plan (Arrange rooms in the 3D view): [{id, pos_x_cm, pos_y_cm, turn}]."""
+        bid = int(building_id)
+        bl = self.db.one("SELECT width_cm, depth_cm FROM ipam_buildings WHERE id=?", (bid,))
+        if not bl:
+            raise IpamError("That building doesn't exist.")
+        if not isinstance(rooms, list) or len(rooms) > 500:
+            raise IpamError("Nothing to save.")
+        now, changed = self._now(), []
+        for item in rooms:
+            r = self.db.one("SELECT id, name FROM ipam_rooms WHERE id=? AND building_id=?", (int(item.get("id") or 0), bid))
+            if not r:
+                raise IpamError("A room in that layout isn't in this building any more - reload and try again.")
+            x = self._length(item, "pos_x_cm", "Distance from the left wall", 0, 100000)
+            y = self._length(item, "pos_y_cm", "Distance from the back wall", 0, 100000)
+            if x is None or y is None:
+                raise IpamError("Give both distances for every room.")
+            if (bl["width_cm"] and x > bl["width_cm"]) or (bl["depth_cm"] and y > bl["depth_cm"]):
+                raise IpamError(f"{r['name']} would be outside the building - check it against the building's size.")
+            try:
+                turn = int(item.get("turn") or 0) % 360
+            except (TypeError, ValueError):
+                turn = -1
+            if turn not in self.TURNS:
+                raise IpamError("A room turns by 0, 90, 180 or 270 degrees.")
+            self.db.run("UPDATE ipam_rooms SET pos_x_cm=?, pos_y_cm=?, turn=?, updated_at=? WHERE id=?", (x, y, turn, now, r["id"]))
+            changed.append(r["name"])
+        return changed
 
     def room_delete(self, rid):
         self.db.run("DELETE FROM ipam_rooms WHERE id=?", (int(rid),))   # racks in the room keep their data, lose the room link
@@ -918,9 +1007,10 @@ class Ipam:
         where, args = ("WHERE l.org_id=?", (int(org_id),)) if org_id else ("", ())
         locs = self.db.q(f"""SELECT l.id, l.name, l.address, l.org_id, o.name AS org FROM ipam_locations l
             LEFT JOIN orgs o ON o.id=l.org_id {where} ORDER BY l.name""", args)
-        bldgs = self.db.q(f"""SELECT b.id, b.name, b.notes, b.location_id FROM ipam_buildings b
+        bldgs = self.db.q(f"""SELECT b.id, b.name, b.notes, b.location_id, b.floors, b.basements, b.width_cm, b.depth_cm, b.storey_cm FROM ipam_buildings b
             JOIN ipam_locations l ON l.id=b.location_id {where} ORDER BY b.name""", args)
-        rooms = self.db.q(f"""SELECT rm.id, rm.name, rm.notes, rm.building_id, rm.width_cm, rm.depth_cm, rm.height_cm FROM ipam_rooms rm
+        rooms = self.db.q(f"""SELECT rm.id, rm.name, rm.notes, rm.building_id, rm.width_cm, rm.depth_cm, rm.height_cm, rm.floor,
+            rm.pos_x_cm, rm.pos_y_cm, rm.turn FROM ipam_rooms rm
             JOIN ipam_buildings b ON b.id=rm.building_id JOIN ipam_locations l ON l.id=b.location_id {where} ORDER BY rm.name""", args)
         racks = self.db.q(f"""SELECT k.id, k.name, k.size_u, k.room_id, k.description, k.notes, k.form, k.enclosed, k.floor_gap_cm,
             k.pos_x_cm, k.pos_y_cm, k.facing FROM ipam_racks k
@@ -959,11 +1049,13 @@ class Ipam:
                                              "units": us, "items": its})
         bldg_rooms = by(bldgs, "id")
         for rm in rooms:
-            bldg_rooms[rm["building_id"]].append({**{c: rm[c] for c in ("id", "name", "notes", "width_cm", "depth_cm", "height_cm")},
+            bldg_rooms[rm["building_id"]].append({**{c: rm[c] for c in ("id", "name", "notes", "width_cm", "depth_cm", "height_cm",
+                                                                       "floor", "pos_x_cm", "pos_y_cm", "turn")},
                                                   "racks": room_racks[rm["id"]]})
         loc_bldgs = by(locs, "id")
         for b in bldgs:
-            loc_bldgs[b["location_id"]].append({"id": b["id"], "name": b["name"], "notes": b["notes"], "rooms": bldg_rooms[b["id"]]})
+            loc_bldgs[b["location_id"]].append({**{c: b[c] for c in ("id", "name", "notes", "floors", "basements", "width_cm", "depth_cm", "storey_cm")},
+                                               "rooms": bldg_rooms[b["id"]]})
         return [{"id": l["id"], "name": l["name"], "address": l["address"], "org_id": l["org_id"], "org": l["org"],
                  "buildings": loc_bldgs[l["id"]]} for l in locs]
 
@@ -973,7 +1065,7 @@ class Ipam:
         where = "WHERE l.org_id=?" if org_id else ""
         args = (int(org_id),) if org_id else ()
         return self.db.q(f"""SELECT rm.id, rm.name AS room, b.name AS building, l.name AS location, l.org_id,
-            rm.building_id, b.location_id, o.name AS org, rm.notes, rm.width_cm, rm.depth_cm, rm.height_cm,
+            rm.building_id, b.location_id, o.name AS org, rm.notes, rm.width_cm, rm.depth_cm, rm.height_cm, rm.floor, b.floors, b.basements,
             (SELECT COUNT(*) FROM ipam_racks k WHERE k.room_id=rm.id) AS racks,
             (SELECT COUNT(*) FROM ipam_devices d JOIN ipam_racks k ON k.id=d.rack_id WHERE k.room_id=rm.id AND d.rack_u IS NOT NULL) AS devices
             FROM ipam_rooms rm JOIN ipam_buildings b ON b.id=rm.building_id JOIN ipam_locations l ON l.id=b.location_id
@@ -984,6 +1076,7 @@ class Ipam:
         where = "WHERE l.org_id=?" if org_id else ""
         args = (int(org_id),) if org_id else ()
         return self.db.q(f"""SELECT b.id, b.name, b.notes, b.location_id, l.name AS location, l.org_id, o.name AS org,
+            b.floors, b.basements, b.width_cm, b.depth_cm, b.storey_cm,
             (SELECT COUNT(*) FROM ipam_rooms r WHERE r.building_id=b.id) AS rooms,
             (SELECT COUNT(*) FROM ipam_racks k JOIN ipam_rooms r ON r.id=k.room_id WHERE r.building_id=b.id) AS racks,
             (SELECT COUNT(*) FROM ipam_devices d JOIN ipam_racks k ON k.id=d.rack_id JOIN ipam_rooms r ON r.id=k.room_id

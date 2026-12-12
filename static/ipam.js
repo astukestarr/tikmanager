@@ -1143,15 +1143,37 @@ async function showLocation(loc) {
     return row;
   }));
 }
+// Floors of a building: 1, 2 ... above ground, -1, -2 ... basements
+const multiLevel = (b) => (b?.floors || 1) > 1 || (b?.basements || 0) > 0;
+const floorName = (b, n) => (n > 0 ? "Floor " + n : (b?.basements || 0) <= 1 && n === -1 ? "Basement" : "Basement " + -n);
+function floorChoices(b) {
+  const o = [];
+  for (let i = 1; i <= (b?.floors || 1); i++) o.push({ value: i, label: floorName(b, i) });
+  for (let i = 1; i <= (b?.basements || 0); i++) o.push({ value: -i, label: floorName(b, -i) });
+  return o;
+}
 function buildingDialog(b) {
   const box = el("div");
   box.appendChild(field("Name", inp("f_name", b?.name || "", "e.g. Main Office")));
   const pickLoc = !b?.id && !locNav.loc;   // adding from the Buildings tab: say which location it's at
   if (pickLoc) box.appendChild(field("Location", sel("f_loc", (locsCache || []).map((l) => ({ value: l.id, label: l.name + (l.org ? " · " + l.org : "") })), "")));
+  const lv = el("div", "field-row");
+  lv.appendChild(field("Floors above ground", inp("f_floors", String(b?.floors || 1))));
+  lv.appendChild(field("Basement levels", inp("f_basements", String(b?.basements || 0))));
+  box.appendChild(lv);
+  const size = el("div", "field-row");
+  size.appendChild(field("Width", inp("f_bw", lenValue(b?.width_cm), lenUnits() === "imperial" ? `e.g. 120'` : "e.g. 36 m")));
+  size.appendChild(field("Length", inp("f_bd", lenValue(b?.depth_cm), lenUnits() === "imperial" ? `e.g. 80'` : "e.g. 24 m")));
+  size.appendChild(field("Floor to floor", inp("f_bs", lenValue(b?.storey_cm), lenUnits() === "imperial" ? `e.g. 12'` : "e.g. 3.6 m")));
+  box.appendChild(size);
+  box.appendChild(el("p", "muted small", "Optional. Each floor gets its own plan in 3D, where you drag rooms into place (Arrange rooms). "
+    + "With a width and length the building's outline is drawn to scale and rooms stay inside it; floor to floor sets how far apart floors stack."));
   box.appendChild(field("Notes", inp("f_notes", b?.notes || "")));
   if (!b?.id) box.appendChild(el("p", "muted small", "A new building starts with a Data Room and a Rack 1 (both renamable)."));
   openDlg(b?.id ? "Edit building" : "New building", box, async () => {
-    await post("/api/ipam/buildings", { id: b?.id, location_id: pickLoc ? $("f_loc").value : locNav.loc?.id, name: $("f_name").value, notes: $("f_notes").value });
+    await post("/api/ipam/buildings", { id: b?.id, location_id: pickLoc ? $("f_loc").value : locNav.loc?.id, name: $("f_name").value, notes: $("f_notes").value,
+      floors: $("f_floors").value.trim() || 1, basements: $("f_basements").value.trim() || 0,
+      width_cm: lenField("f_bw", "Width"), depth_cm: lenField("f_bd", "Length"), storey_cm: lenField("f_bs", "Floor to floor") });
     if (b?.id && locNav.bldg && locNav.bldg.id === b.id) { locNav.bldg.name = $("f_name").value; await renderLocNav(); } else await afterPlaceChange(() => showLocation(locNav.loc));
   });
 }
@@ -1165,9 +1187,11 @@ async function showBuilding(bldg) {
   m.appendChild(crumbs([{ label: "Locations", go: "locback" }, { label: locNav.loc.name, go: "bldgback" }, { label: bldg.name }]));
   m.appendChild(locListHead(listHead("Rooms · " + bldg.name, "+ Room", "newroom")));
   if (!r.rooms.length) { m.appendChild(el("p", "muted pad", "No rooms yet.")); return; }
-  m.appendChild(table(["Room", "Racks", "Devices", ...(readonly ? [] : [""])], r.rooms, (rm) => {
+  const bl = (bldgCache || []).find((x) => x.id === bldg.id), ml = multiLevel(bl);
+  m.appendChild(table(["Room", ...(ml ? ["Floor"] : []), "Racks", "Devices", ...(readonly ? [] : [""])], r.rooms, (rm) => {
     const row = el("tr");
     const nm = el("td"); const a = el("a", "cidr", rm.name); a.dataset.openroom = rm.id; nm.appendChild(a); row.appendChild(nm);
+    if (ml) row.appendChild(el("td", null, floorName(bl, rm.floor || 1)));
     row.appendChild(el("td", null, String(rm.racks)));
     row.appendChild(el("td", null, String(rm.devices)));
     if (!readonly) row.appendChild((() => { const td = el("td"); td.appendChild(rowActions("editroom", "delroom", rm.id)); return td; })());
@@ -1179,6 +1203,15 @@ function roomDialog(rm) {
   box.appendChild(field("Name", inp("f_name", rm?.name || "", "e.g. Data Room")));
   const pickBldg = !rm?.id && !locNav.bldg;   // adding from the Rooms tab: say which building it's in
   if (pickBldg) box.appendChild(field("Building", sel("f_bldg", (bldgCache || []).map((x) => ({ value: x.id, label: x.location + " › " + x.name })), "")));
+  // which floor - only asked when its building has more than one
+  const bldgOf = () => (pickBldg ? (bldgCache || []).find((x) => x.id === +$("f_bldg").value)
+    : rm?.floors != null ? rm : (bldgCache || []).find((x) => x.id === (rm?.building_id || locNav.bldg?.id)) || locNav.bldg);
+  const floorBox = el("div");
+  const fillFloor = () => {
+    floorBox.textContent = ""; const b = bldgOf();
+    if (multiLevel(b)) floorBox.appendChild(field("Floor", sel("f_floor", floorChoices(b), rm?.floor || Loc3D.floor() || 1)));
+  };
+  box.appendChild(floorBox);
   const size = el("div", "field-row");
   size.appendChild(field("Width", inp("f_rw", lenValue(rm?.width_cm), lenHint())));
   size.appendChild(field("Length", inp("f_rd", lenValue(rm?.depth_cm), lenHint())));
@@ -1190,9 +1223,12 @@ function roomDialog(rm) {
   if (!rm?.id) box.appendChild(el("p", "muted small", "A new room starts with a Rack 1 (renamable)."));
   openDlg(rm?.id ? "Edit room" : "New room", box, async () => {
     await post("/api/ipam/rooms", { id: rm?.id, building_id: pickBldg ? $("f_bldg").value : locNav.bldg?.id, name: $("f_name").value, notes: $("f_notes").value,
+      floor: $("f_floor") ? +$("f_floor").value : undefined,
       width_cm: lenField("f_rw", "Width"), depth_cm: lenField("f_rd", "Length"), height_cm: lenField("f_rh", "Ceiling height") });
     if (rm?.id && locNav.room && locNav.room.id === rm.id) { locNav.room.name = $("f_name").value; await renderLocNav(); } else await afterPlaceChange(() => showBuilding(locNav.bldg));
   });
+  fillFloor();   // after the dialog is open, so the building picker can be read
+  if (pickBldg) $("f_bldg").addEventListener("change", fillFloor);
 }
 // Level 4: a room's racks (open a rack to see its elevation)
 async function showRoom(room) {
@@ -1251,6 +1287,7 @@ async function showRoomsList() {
   const cols = [
     { label: "Room", cell: (x) => { const a = el("a", "cidr", x.name); a.dataset.listroom = x.id; return a; }, sort: (x) => x.name.toLowerCase() },
     { label: "Building", cell: (x) => x.building || "", sort: (x) => (x.building || "").toLowerCase() },
+    { label: "Floor", cell: (x) => (multiLevel(x) ? floorName(x, x.floor || 1) : ""), sort: (x) => x.floor || 1 },
     { label: "Location", cell: (x) => x.location || "", sort: (x) => (x.location || "").toLowerCase() },
     { label: "Client", cell: (x) => x.org || "", sort: (x) => (x.org || "").toLowerCase() },
     { label: "Size", cell: (x) => (x.width_cm && x.depth_cm ? fmtLen(x.width_cm) + " × " + fmtLen(x.depth_cm) : ""), sort: (x) => (x.width_cm || 0) * (x.depth_cm || 0) },

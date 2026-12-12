@@ -444,6 +444,12 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .l3-grp.picked .l3-face { box-shadow: inset 0 0 0 2px #ffd166; }
 .l3-grp.clash .l3-face { box-shadow: inset 0 0 0 2px var(--bad); filter: saturate(1.4) brightness(1.1); }
 .l3.arranging .l3-hint { display: none; }
+
+/* Building floor plans: a room's name painted on its floor; stacked floors are see-through slabs you can click */
+.l3-flr-name { position: absolute; left: 0; top: 0; text-align: center; font-size: 13px; font-weight: 600; color: #3b4656;
+  pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transform-origin: 0 0; }
+.l3-box.slab .l3-face { opacity: .55; }
+.l3-box.slab.hi .l3-face { opacity: .8; box-shadow: inset 0 0 0 2px #ffd166; }
 .l3-note { margin: 0 16px 10px; }
 .l3-note.bad { color: var(--bad); }
 .l3-crumbs .l3-units { margin-left: 10px; }

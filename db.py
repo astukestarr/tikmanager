@@ -496,14 +496,19 @@ CREATE TABLE IF NOT EXISTS ipam_locations (
 CREATE TABLE IF NOT EXISTS ipam_buildings (           -- a building at a location; every location gets one ("Main Office") by default
   id INTEGER PRIMARY KEY, name TEXT NOT NULL,
   location_id INTEGER NOT NULL REFERENCES ipam_locations(id) ON DELETE CASCADE,
-  notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL
+  notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL,
+  floors INTEGER NOT NULL DEFAULT 1, basements INTEGER NOT NULL DEFAULT 0,   -- floors above ground (1, 2 ...) and below (-1, -2 ...)
+  width_cm REAL, depth_cm REAL, storey_cm REAL          -- footprint (left->right, back->front) and floor-to-floor height; NULL = not measured
 );
 CREATE INDEX IF NOT EXISTS ipam_buildings_loc ON ipam_buildings(location_id);
 CREATE TABLE IF NOT EXISTS ipam_rooms (               -- a room in a building; every building gets one ("Data Room") by default
   id INTEGER PRIMARY KEY, name TEXT NOT NULL,
   building_id INTEGER NOT NULL REFERENCES ipam_buildings(id) ON DELETE CASCADE,
   notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL,
-  width_cm REAL, depth_cm REAL, height_cm REAL          -- floor size (left->right wall, back->front wall) and ceiling; NULL = not measured
+  width_cm REAL, depth_cm REAL, height_cm REAL,         -- floor size (left->right wall, back->front wall) and ceiling; NULL = not measured
+  floor INTEGER NOT NULL DEFAULT 1,                     -- which floor of its building: 1, 2 ... above ground, -1, -2 ... basements
+  pos_x_cm REAL, pos_y_cm REAL,                         -- the room's centre on its floor plan, from the building's left / back wall; NULL = not placed
+  turn INTEGER NOT NULL DEFAULT 0                       -- turned on the plan by 0 / 90 / 180 / 270 degrees
 );
 CREATE INDEX IF NOT EXISTS ipam_rooms_bldg ON ipam_rooms(building_id);
 CREATE TABLE IF NOT EXISTS ipam_racks (               -- equipment racks (phpIPAM "Racks"): a frame of N rack units
@@ -617,11 +622,18 @@ class DB:
                              ("facing", "INTEGER NOT NULL DEFAULT 0")):
                 if col not in kcols:
                     c.execute(f"ALTER TABLE ipam_racks ADD COLUMN {col} {ddl}")
-        if "ipam_rooms" in tables:   # 4.25: room size, so racks can be placed in it to scale
+        if "ipam_rooms" in tables:   # 4.25: room size, so racks can be placed in it to scale; 4.27: floor and floor-plan spot
             rcols = {r[1] for r in c.execute("PRAGMA table_info(ipam_rooms)")}
-            for col in ("width_cm", "depth_cm", "height_cm"):
+            for col, ddl in (("width_cm", "REAL"), ("depth_cm", "REAL"), ("height_cm", "REAL"), ("floor", "INTEGER NOT NULL DEFAULT 1"),
+                             ("pos_x_cm", "REAL"), ("pos_y_cm", "REAL"), ("turn", "INTEGER NOT NULL DEFAULT 0")):
                 if col not in rcols:
-                    c.execute(f"ALTER TABLE ipam_rooms ADD COLUMN {col} REAL")
+                    c.execute(f"ALTER TABLE ipam_rooms ADD COLUMN {col} {ddl}")
+        if "ipam_buildings" in tables:   # 4.27: floors, basements and the building's footprint
+            bcols = {r[1] for r in c.execute("PRAGMA table_info(ipam_buildings)")}
+            for col, ddl in (("floors", "INTEGER NOT NULL DEFAULT 1"), ("basements", "INTEGER NOT NULL DEFAULT 0"),
+                             ("width_cm", "REAL"), ("depth_cm", "REAL"), ("storey_cm", "REAL")):
+                if col not in bcols:
+                    c.execute(f"ALTER TABLE ipam_buildings ADD COLUMN {col} {ddl}")
         if "users" in tables and "entra_oid" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:
             c.execute("ALTER TABLE users ADD COLUMN entra_oid TEXT")
         if "users" in tables and "prefs" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:
