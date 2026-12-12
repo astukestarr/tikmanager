@@ -1328,6 +1328,10 @@ class Handler(BaseHTTPRequestHandler):
                 db.audit(who, "ipam floor plan saved", f"building {m.group(1)}", self.client_ip(),
                          detail=", ".join(changed) + (f" ({len(created)} new)" if created else ""))
                 return self.json({"ok": True, "created": created})
+            if m := re.fullmatch(r"/api/ipam/buildings/(\d+)/equipment", path):   # equipment added / moved in a room's 3D view
+                changed = ipam.building_equipment(int(m.group(1)), b.get("floor"), b.get("fixtures"), b.get("fixtures_removed"), b.get("spots"), who)
+                db.audit(who, "ipam equipment saved", f"building {m.group(1)}", self.client_ip(), detail=", ".join(changed))
+                return self.json({"ok": True})
             if m := re.fullmatch(r"/api/ipam/rooms/(\d+)/delete", path):
                 ipam.room_delete(int(m.group(1))); return self.json({"ok": True})
             if m := re.fullmatch(r"/api/ipam/rooms/(\d+)/layout", path):   # Arrange racks (3D view): where each rack stands

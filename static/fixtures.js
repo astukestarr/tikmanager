@@ -48,19 +48,21 @@ window.Fixtures = (function () {
     for (const q of held) { q.f.x_cm = o.cx + q.x * c - q.y * s; q.f.y_cm = o.cy + q.x * s + q.y * c; q.f.turn = norm(q.a + o.turn); q.f.changed = true; }
   }
 
-  // The Equipment tool of a plan editor. `st` is the editor's state; `hk`: {draw, side, snap(v), wall(f, p) -> {x, y, n} | null}
+  // The Equipment tool of a plan editor. `st` is the editor's state; `hk`: {draw, side, snap(v), wall(p, f) -> {x, y, n, z?} | null,
+  // where: "the plan", height(kind) -> its usual height here}
   function tool(st, hk) {
     let n = 0;
     const T = { list: (st.fixtures || []).map((f) => ({ ...f, key: "f" + f.id })), gone: [], sel: null, pick: null, drag: null, find: "" };
     const sel = () => T.list.find((f) => f.key === T.sel) || null;
     const touch = (f) => { f.changed = true; st.dirty = true; };
     function place(f, p) {   // put it at a plan point; wall things jump onto the nearest wall and face away from it
-      const w = f.mount === "wall" ? hk.wall(p) : null;
+      const w = f.mount === "wall" ? hk.wall(p, f) : null;
       if (w) {
         const t = facing(w.n), off = size(f).d / 2;
         f.x_cm = w.x + w.n[0] * off; f.y_cm = w.y + w.n[1] * off;
         if (f._w == null || Math.abs(norm(t - f._w)) > 1) f.turn = t;   // a new wall: face out from it; same wall: keep the aim
         f._w = t;
+        if (w.z != null) f.z_cm = w.z;   // clicked on the wall itself (3D): at that height
       } else { f.x_cm = hk.snap(p.x); f.y_cm = hk.snap(p.y); f._w = null; }
       touch(f);
     }
@@ -81,7 +83,7 @@ window.Fixtures = (function () {
       const k = e.target.closest?.("[data-fx]")?.dataset.fx;
       if (k) { T.sel = k; T.pick = null; const f = sel(); T.drag = { ox: f.x_cm - p.x, oy: f.y_cm - p.y, sx: e.clientX, sy: e.clientY }; }
       else if (T.pick) {
-        const kd = KINDS[T.pick], f = { id: null, key: "new" + (++n), kind: T.pick, name: "", model: "", mount: st.outdoors && kd.mount === "ceiling" ? "wall" : kd.mount, x_cm: p.x, y_cm: p.y, z_cm: kd.z, turn: 0, notes: "" };
+        const kd = KINDS[T.pick], f = { id: null, key: "new" + (++n), kind: T.pick, name: "", model: "", mount: st.outdoors && kd.mount === "ceiling" ? "wall" : kd.mount, x_cm: p.x, y_cm: p.y, z_cm: hk.height ? hk.height(kd) : kd.z, turn: 0, notes: "" };
         T.list.push(f); place(f, p); T.sel = f.key;
         T.drag = { ox: 0, oy: 0, sx: e.clientX, sy: e.clientY };
         if (!e.shiftKey) T.pick = null;   // Shift: keep placing the same thing
@@ -127,8 +129,8 @@ window.Fixtures = (function () {
         c.appendChild(acts); S.appendChild(c);
       } else {
         const c = el("div", "l3-detail fp-card");
-        c.appendChild(el("h3", null, T.pick ? "Click the plan to place: " + KINDS[T.pick].label : "Add equipment"));
-        c.appendChild(el("p", "muted small", "Pick one, then click where it is. Wall-mounted things jump onto the nearest wall. Hold Shift to place several."));
+        c.appendChild(el("h3", null, T.pick ? (hk.where ? "Click " + hk.where : "Click the plan") + " to place: " + KINDS[T.pick].label : "Add equipment"));
+        c.appendChild(el("p", "muted small", hk.where ? "Pick one, then click where it is: on a wall, at the height you want, or on the floor. Hold Shift to place several. To reach the other walls, turn the view first." : "Pick one, then click where it is. Wall-mounted things jump onto the nearest wall. Hold Shift to place several."));
         for (const g of st.outdoors ? ["Outdoors", ...Object.keys(G).filter((x) => x !== "Outdoors")] : Object.keys(G).filter((x) => x !== "Outdoors")) {
           c.appendChild(el("div", "fx-group", g));
           const w = el("div", "fx-kinds");
@@ -174,5 +176,5 @@ window.Fixtures = (function () {
       turn: r1(f.turn), width_cm: f.width_cm || undefined, device_id: f.device_id || undefined, notes: f.notes })), fixtures_removed: T.gone });
     return T;
   }
-  return { KINDS, MOUNTS, kindOf, title, size, tool, hold, carry };
+  return { KINDS, MOUNTS, kindOf, title, size, tool, hold, carry, norm };
 })();

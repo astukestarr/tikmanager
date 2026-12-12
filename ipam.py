@@ -929,6 +929,29 @@ class Ipam:
         return [t for n, t in ((added, f"{added} equipment added"), (len(rows) - added, f"{len(rows) - added} equipment changed"),
                                (len(gone), f"{len(gone)} equipment removed")) if n]
 
+    def building_equipment(self, building_id, floor, fixtures, removed, spots, user):
+        """Equipment placed in a room's 3D view. It's kept in floor plan coordinates, so rooms on this floor that were never
+        put on the plan are fixed where the view showed them (`spots`: [{id, x, y}]) - or the equipment would be left behind
+        when they're laid out again. Returns what changed, for the audit log."""
+        bid = int(building_id)
+        bl = self.db.one("SELECT location_id, floors, basements FROM ipam_buildings WHERE id=?", (bid,))
+        if not bl:
+            raise IpamError("That building doesn't exist.")
+        floor = self._room_floor({"floor": floor}, bl)
+        gear = self._check_fixtures(fixtures, removed, bl["location_id"], bid, floor)
+        if not isinstance(spots or [], list) or len(spots or []) > 500:
+            raise IpamError("Nothing to save.")
+        pins = []
+        for s in spots or []:
+            try:
+                rid = int(s.get("id"))
+            except (TypeError, ValueError, AttributeError):
+                raise IpamError("A room has no id - reload and try again.") from None
+            pins.append((self._num(s.get("x"), "A room's position", 0, 100000), self._num(s.get("y"), "A room's position", 0, 100000), self._now(), rid, bid))
+        for p in pins:
+            self.db.run("UPDATE ipam_rooms SET pos_x_cm=?, pos_y_cm=?, updated_at=? WHERE id=? AND building_id=? AND pos_x_cm IS NULL", p)
+        return self._write_fixtures(gear, bl["location_id"], bid, floor, user)
+
     SITE_AREAS = ("lot", "lawn", "parking", "plaza", "water", "trees")
     SITE_LINES = ("road", "path", "fence")
 

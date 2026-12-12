@@ -34,6 +34,7 @@ window.Loc3D = (function () {
   let root, left, stage, cam, world, side, crumbsBar, legend, tip, planHost = null;
   const view = { rx: 60, rz: -30, zoom: 1, panZ: 0, px: 0, py: 0 };   // px, py: the picture slid across the screen (px)
   let fitZoom = 1, labels = [], busy = false, bound = false;
+  let gear = null;      // Equipment (room view): { room, W, D, H, o: the room on its floor plan, st, T: the shared tool, els }
   let arrange = null;   // Arrange racks (room view): { room, W, D, items: {rackId: {x, y, facing}}, sel, els: {rackId: group} }
   let floorSel = {};    // building id -> the floor its view shows (null / absent = all floors, stacked)
 
@@ -452,8 +453,10 @@ window.Loc3D = (function () {
   // ---- equipment outside racks (fixtures.js): to scale, but never too small to see or click -----------------------------
   let selFix = null;
   function drawFixture(f, px, py, z, bs, turn = f.turn) {
+    const picked = gear ? f.key === gear.T.sel : selFix === f.id;
     const K = Fixtures.size(f), k = key("fix", f), min = bs < 0.2 ? 7 : bs < 0.8 ? 6 : 4, w = Math.max(K.w * bs, min), d = Math.max(K.d * bs, Math.min(min, w)), h = Math.max(K.h * bs, Math.min(min, w));
-    const up = f.kind === "pole" || f.kind === "light_pole" ? 0 : f.z_cm * bs, g = group(px, py, z, turn, w, d), P = { parent: g, go: k, hid: k };
+    const up = f.kind === "pole" || f.kind === "light_pole" ? 0 : f.z_cm * bs, g = group(px, py, z, turn, w, d); if (gear) g.dataset.fx = f.key;
+    const P = { parent: g, go: k, hid: k };
     const ex = { ...P, tip: [Fixtures.title(f), [K.label, f.name && f.model, f.device ? f.device + (f.status ? (f.status === "up" ? " - online" : " - offline") : "") : "",
       Fixtures.MOUNTS[f.mount].toLowerCase() + (f.z_cm ? ", " + fmtLen(f.z_cm) + " up" : "")].filter(Boolean).join(" · "), f.notes || ""].filter(Boolean) };
     if (f.kind === "camera") {   // roughly what it sees, on the floor
@@ -464,7 +467,8 @@ window.Loc3D = (function () {
       const pole = f.mount === "pole", t = pole ? Math.max(1.5, 12 * bs) : 1;
       box({ x: w / 2 - t / 2, y: pole ? d / 2 - t / 2 : 0, z: 0, w: t, d: t, h: up, color: pole ? "#59616d" : "#a9b4c5", cls: "fixstem", parent: g });
     }
-    box({ x: 0, y: 0, z: up, w, d, h, color: f.status === "down" ? "#d92d20" : K.color, cls: "fixture" + (selFix === f.id ? " sel" : ""), ...ex });
+    box({ x: 0, y: 0, z: up, w, d, h, color: f.status === "down" ? "#d92d20" : K.color, cls: "fixture" + (picked ? " sel" : ""), ...ex });
+    if (gear) { const m = 9; box({ x: -m, y: -2, z: Math.max(0, up - m), w: w + 2 * m, d: d + 2 + m, h: h + 2 * m, cls: "fixhit", parent: g }); }   // easier to grab
     if (f.kind === "light_pole") box({ x: -w * 0.6, y: 0, z: h, w: w * 2.2, d: d * 1.6, h: Math.max(2, 15 * bs), color: "#ffd166", ...ex });
   }
   const fixturesOn = (l, b, f) => (l.fixtures || []).filter((x) => x.building_id === b.id && (f == null || x.floor === f));
@@ -479,6 +483,7 @@ window.Loc3D = (function () {
       const add = (a, v) => { if (v) { const p = el("p", "small"); p.appendChild(el("span", "muted", a + ": ")); p.appendChild(document.createTextNode(v)); c.appendChild(p); } };
       add("Kind", K.label); add("Make / model", pick.model); add("Where", Fixtures.MOUNTS[pick.mount] + (pick.z_cm ? ", " + fmtLen(pick.z_cm) + " off the floor" : ""));
       add("IPAM device", pick.device); add("IP", pick.management_ip); add("Status", pick.status === "up" ? "Online" : pick.status === "down" ? "Offline" : ""); add("Notes", pick.notes);
+      if (!readonly && path.length === 3 && measured(current())) { const a = el("div", "l3-acts"); a.appendChild(actBtn("Change or move", "l3gear", pick.id)); c.appendChild(a); }
       side.appendChild(c);
     }
     side.appendChild(el("div", "l3-sect", "Equipment" + (fx.length ? " · " + fx.length : "")));
@@ -626,7 +631,8 @@ window.Loc3D = (function () {
         left: [x0 - 8, y0 + x.at - x.width / 2, 8, x.width], right: [x0 + W, y0 + x.at - x.width / 2, 8, x.width] }[x.wall];
       box({ x: g[0], y: g[1], w: g[2], d: g[3], h: 1, cls: "doormat", sides: "t", tip: ["Door", fmtLen(x.width) + " wide · " + x.wall + " wall" + (x.shared ? " · into the next room" : "")] });
     });
-    if (!arrange) fixturesIn(path[1], r).forEach((q) => drawFixture(q.f, x0 + q.x, y0 + q.y, 0, 1, q.turn));
+    if (gear) drawGear();
+    else if (!arrange) fixturesIn(path[1], r).forEach((q) => drawFixture(q.f, x0 + q.x, y0 + q.y, 0, 1, q.turn));
     if (measured(r)) {
       label(0, y0 + D + 30, 0, fmtLen(W), ["width"], null, "dim");
       label(x0 + W + 40, 0, 0, fmtLen(D), ["length"], null, "dim");
@@ -667,7 +673,7 @@ window.Loc3D = (function () {
     }
     const sc = { rx: 62, rz: -22, span: Math.max(W, D, maxTop * 1.7) + 220, top: "62%" };
     if (arrange) Object.assign(sc, { rx: 38, rz: 0, span: Math.max(W, D) + 160, top: "55%" });
-    if (!r.racks.length) sc.empty = "No racks in this room yet.";
+    if (!r.racks.length && !gear) sc.empty = "No racks in this room yet.";
     return sc;
   }
 
@@ -686,6 +692,85 @@ window.Loc3D = (function () {
 
   // ---- Arrange racks (drag them on the room floor) -----------------------------------------------------------
   const snapStep = () => (lenUnits() === "imperial" ? 2.54 * 2 : 5);   // 2 in / 5 cm
+  // ---- Equipment: put cameras, ONTs, panels ... in the room, right in 3D (the tool itself is fixtures.js) -----------------
+  function roomOnPlan(b, r) { const L = bldgLayout(b), sp = L.spots[r.id], z = L.size[r.id]; return { cx: sp.x, cy: sp.y, w: z.w, d: z.d, turn: sp.turn || 0 }; }
+  async function startGear(selId) {
+    const r = current(), b = path[1]; if (gear || arrange || path.length !== 3 || !measured(r)) return;
+    const devices = await deviceList(); if (current() !== r || gear || arrange) return;
+    const lay = roomLayout(r), step = lenUnits() === "imperial" ? 2.54 : 5;
+    // inside the tool everything is in the room's own coordinates: cm from its left and back walls
+    const st = { tool: "gear", outdoors: false, dirty: false, devices, fixtures: fixturesIn(b, r).map((q) => ({ ...q.f, x_cm: q.x, y_cm: q.y, turn: Fixtures.norm(q.turn) })) };
+    gear = { room: r, bldg: b, W: lay.W, D: lay.D, H: lay.H, o: roomOnPlan(b, r), st, els: [] };
+    gear.T = Fixtures.tool(st, { draw: drawGear, side: renderSide, snap: (v) => Math.round(v / step) * step, where: "in the room", wall: gearWall,
+      height: (k) => (k.mount === "ceiling" ? gear.H - k.h : Math.min(k.z, Math.max(0, gear.H - k.h))) });
+    if (selId) gear.T.sel = "f" + selId;
+    selFix = null; rerenderKeepView();
+  }
+  function stopGear(ask) {
+    if (ask && gear.st.dirty && !confirm("Leave without saving the equipment?")) return;
+    gear = null; side.onchange = null; rerenderKeepView();
+  }
+  function drawGear() {   // just the equipment, so dragging a piece doesn't rebuild the room
+    gear.els.forEach((x) => x.remove());
+    const n = world.children.length;
+    gear.T.list.forEach((f) => drawFixture(f, f.x_cm - gear.W / 2, f.y_cm - gear.D / 2, 0, 1, f.turn));
+    gear.els = [...world.children].slice(n);
+  }
+  // The line of sight through a point on the screen, in room coordinates: {o, d} (cm). Undoes the perspective and the camera.
+  function sight(e) {
+    const q = stage.getBoundingClientRect(), P = parseFloat(stage.style.perspective) || 1700, po = getComputedStyle(stage).perspectiveOrigin.split(" ").map(parseFloat);
+    const inv = new DOMMatrix(cam.style.transform).inverse(), at = (x, y, z) => inv.transformPoint(new DOMPoint(x - cam.offsetLeft, y - cam.offsetTop, z));
+    const a = at(po[0], po[1], P), b = at(e.clientX - q.left, e.clientY - q.top, 0);
+    return { o: [a.x + gear.W / 2, a.y + gear.D / 2, a.z], d: [b.x - a.x, b.y - a.y, b.z - a.z] };
+  }
+  // Where a click lands for something mounted like this: the floor, the height it hangs at, or the wall behind the pointer
+  function gearPoint(e, mount, z) {
+    const { o, d } = sight(e), at = (t) => [0, 1, 2].map((i) => o[i] + d[i] * t), clamp = (v, m) => Math.min(Math.max(v, 0), m);
+    const level = (h) => { const p = at((h - o[2]) / (d[2] || -1e-6)); return { x: clamp(p[0], gear.W), y: clamp(p[1], gear.D) }; };
+    if (mount !== "wall") return level(mount === "ceiling" ? z : 0);
+    // a wall: the one the line of sight leaves the room through
+    const lim = [gear.W, gear.D, gear.H]; let t = Infinity, ax = 2;
+    for (let i = 0; i < 3; i++) if (Math.abs(d[i]) > 1e-9) { const k = ((d[i] > 0 ? lim[i] : 0) - o[i]) / d[i]; if (k < t) { t = k; ax = i; } }
+    const p = at(t), inside = p.every((v, i) => v >= -1 && v <= lim[i] + 1);
+    if (ax === 2 || !inside) return level(0);
+    return { x: clamp(p[0], gear.W), y: clamp(p[1], gear.D), z: p[2], wall: ax === 0 ? (d[0] > 0 ? "right" : "left") : d[1] > 0 ? "front" : "back" };
+  }
+  function gearWall(p, f) {   // the spot on the wall: the one clicked, or the nearest one to a click on the floor (its height stays)
+    const K = Fixtures.size(f), W = gear.W, D = gear.D, dist = { back: p.y, front: D - p.y, left: p.x, right: W - p.x };
+    const w = p.wall || Object.keys(dist).reduce((a, b) => (dist[b] < dist[a] ? b : a)), along = w === "back" || w === "front", half = Math.min(K.w / 2, (along ? W : D) / 2);
+    const v = Math.min(Math.max(along ? p.x : p.y, half), (along ? W : D) - half);
+    return { x: along ? v : w === "left" ? 0 : W, y: along ? (w === "back" ? 0 : D) : v, n: { back: [0, 1], front: [0, -1], left: [1, 0], right: [-1, 0] }[w],
+      z: p.z == null ? null : Math.round(Math.min(Math.max(p.z - K.h / 2, 0), Math.max(0, gear.H - K.h))) };
+  }
+  function gearDown(e) {   // true: the tool took it (picked up or placed something); false: it's a turn of the view
+    const T = gear.T, k = e.target.closest("[data-fx]")?.dataset.fx, f = k ? T.list.find((x) => x.key === k) : null, kd = T.pick && Fixtures.KINDS[T.pick];
+    const mount = f ? f.mount : kd ? kd.mount : "floor", z = f ? f.z_cm : kd ? gear.H - kd.h : 0;
+    return T.down(e, gearPoint(e, mount, z));
+  }
+  function gearMove(e) { const f = gear.T.list.find((x) => x.key === gear.T.sel); if (f) gear.T.move(e, gearPoint(e, f.mount, f.z_cm)); }
+  function renderGearSide() {
+    const hd = el("div", "l3-hd");
+    hd.appendChild(el("div", "l3-kind", "Room · " + gear.room.name)); hd.appendChild(el("h2", null, "Equipment"));
+    hd.appendChild(el("div", "l3-sub", "Drag a piece to move it: along a wall, or up and down it. R turns it, Delete removes it."));
+    const acts = el("div", "l3-acts"); acts.appendChild(actBtn("Save equipment", "l3gearsave", "1", true)); acts.appendChild(actBtn("Cancel", "l3gearcancel", "1")); hd.appendChild(acts);
+    side.appendChild(hd); gear.T.side(side);
+    side.onchange = (e) => { if (gear) gear.T.change(e.target); };
+  }
+  async function saveGear() {
+    const b = gear.bldg, o = gear.o, body = gear.T.body(), L = bldgLayout(b), fl = floorOf(gear.room);
+    const moved = body.fixtures.map((f) => ({ ...f }));   // back to floor plan coordinates
+    Fixtures.carry(moved.map((f) => ({ f, x: f.x_cm - gear.W / 2, y: f.y_cm - gear.D / 2, a: f.turn })), o);
+    moved.forEach((f) => { f.x_cm = Math.round(f.x_cm * 10) / 10; f.y_cm = Math.round(f.y_cm * 10) / 10; delete f.changed; });
+    const spots = b.rooms.filter((r) => r.pos_x_cm == null && floorOf(r) === fl).map((r) => ({ id: r.id, x: L.spots[r.id].x, y: L.spots[r.id].y }));
+    if (moved.length || body.fixtures_removed.length) {
+      try { await post("/api/ipam/buildings/" + b.id + "/equipment", { floor: fl, fixtures: moved, fixtures_removed: body.fixtures_removed, spots }); }
+      catch (e) { toast(e.message); return; }
+      toast("Equipment saved.");
+    }
+    const ids = path.map((p) => p.id), v = { ...view }; gear = null; side.onchange = null;
+    await show(ids); Object.assign(view, v); applyCam();
+  }
+
   function startArrange() {
     const r = current(), lay = roomLayout(r);
     arrange = { room: r, W: lay.W, D: lay.D, items: {}, sel: r.racks[0]?.id || null, els: {} };
@@ -806,6 +891,7 @@ window.Loc3D = (function () {
   function go(newPath, instant) {
     if (busy) return;
     if (arrange && !confirmLeaveArrange()) return;
+    if (gear) { if (gear.st.dirty && !confirm("Leave without saving the equipment?")) return; gear = null; side.onchange = null; }
     arrange = null;
     const deeper = newPath.length >= path.length;
     path = newPath; if (path.length < 4) { selDev = null; selItem = null; } syncNav();
@@ -820,6 +906,7 @@ window.Loc3D = (function () {
   function activate(k) {
     const [kind, id] = k.split(":");
     if (kind === "floor") { const b = current(); floorSel[b.id] = id === "all" ? null : +id; return go(path.slice(), true); }
+    if (gear) return;
     if (kind === "fix") { selFix = selFix === +id ? null : +id; return rerenderKeepView(); }
     const p = find(kind, +id); if (!p) return;
     if (kind === "dev" || kind === "item") {
@@ -837,7 +924,8 @@ window.Loc3D = (function () {
     fitZoom = Math.min(stage.clientWidth, stage.clientHeight * 1.25) / (sc.span * 1.05) || 1;
     stage.style.perspective = sc.persp || "1700px";
     cam.style.top = sc.top || "56%";
-    root.classList.toggle("arranging", !!arrange);
+    root.classList.toggle("arranging", !!arrange); root.classList.toggle("gearing", !!gear);
+    stage.querySelector(".l3-hint").textContent = gear ? "Pick a kind on the right, then click where it goes · drag a piece to move it · drag elsewhere to turn the view" : HINT;
     const empty = stage.querySelector(".l3-empty"); empty.textContent = sc.empty || ""; empty.hidden = !sc.empty;
     cam.classList.remove("quick"); applyCam(); renderCrumbs(); renderSide(); renderLegend();
   }
@@ -862,7 +950,7 @@ window.Loc3D = (function () {
     add("Locations", 0, !path.length);
     path.forEach((p, i) => add(p.name, i + 1, i === path.length - 1));
     const c = current(), fl = path.length === 2 && multiLevel(c) && shownFloor(c) != null ? floorName(c, shownFloor(c)) : null;
-    crumbsBar.appendChild(el("span", "l3-lvl", arrange ? "Arranging racks" : fl || LEVELS[path.length] + " view"));
+    crumbsBar.appendChild(el("span", "l3-lvl", arrange ? "Arranging racks" : gear ? "Equipment" : fl || LEVELS[path.length] + " view"));
     crumbsBar.appendChild(unitsToggle());
     crumbsBar.appendChild(locViewToggle());
   }
@@ -894,6 +982,7 @@ window.Loc3D = (function () {
   function renderSide() {
     side.textContent = "";
     if (arrange) return renderArrangeSide();
+    if (gear) return renderGearSide();
     const c = current(), lvl = path.length;
     const hd = el("div", "l3-hd"), stats = el("div", "l3-stats"), acts = el("div", "l3-acts");
     const kind = (t) => hd.appendChild(el("div", "l3-kind", t));
@@ -970,6 +1059,9 @@ window.Loc3D = (function () {
           if (!measured(c)) { b.disabled = true; b.title = "Set the room's width and length first (Edit room)"; }
           acts.appendChild(b);
         }
+        const eq = actBtn("+ Equipment", "l3gear", "new", true); eq.title = "Put cameras, access points, ONTs, wall panels and other things that aren't in a rack in this room";
+        if (!measured(c)) { eq.disabled = true; eq.title = "Set the room's width and length first (Edit room)"; }
+        acts.appendChild(eq);
       }
       const U = c.racks.reduce((s, k) => s + k.size_u, 0), used = c.racks.reduce((s, k) => s + k.used_u, 0);
       stats.appendChild(stat(c.racks.length, "Racks")); stats.appendChild(stat(used + "/" + U, "U used")); stats.appendChild(stat(unitsOf(c).length, "Devices"));
@@ -1004,7 +1096,7 @@ window.Loc3D = (function () {
     side.appendChild(list);
     if (lvl === 1) fixtureList((c.fixtures || []).filter((f) => !f.building_id), readonly ? "None outdoors." : "Cameras, gates, signs and other things outdoors - add them with Site plan.");
     if (lvl === 2) fixtureList(fixturesOn(path[0], c, shownFloor(c)), readonly ? "None." : "Access points, cameras, wall panels and other things that aren't in a rack - add them with Floor plan.");
-    if (lvl === 3) fixtureList(fixturesIn(path[1], c).map((q) => q.f), readonly ? "None." : "Nothing outside the racks here - add it on the building's Floor plan.");
+    if (lvl === 3) fixtureList(fixturesIn(path[1], c).map((q) => q.f), readonly ? "None." : measured(c) ? "Nothing outside the racks here yet - add it with + Equipment." : "Give this room a width and length (Edit room), then add it with + Equipment.");
   }
   function renderArrangeSide() {
     const hd = el("div", "l3-hd"), r = arrange.room;
@@ -1103,6 +1195,7 @@ window.Loc3D = (function () {
     t.slice(1).filter(Boolean).forEach((line) => tip.appendChild(el("div", null, line)));
     tip.hidden = false; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 14) + "px";
   }
+  const HINT = "Drag to turn · scroll to zoom in where you point · right-drag or arrow keys to move · click to open, double-click a device for its properties · Esc to go up";
   function build(m) {
     m.textContent = "";
     root = el("div", "l3");
@@ -1111,7 +1204,7 @@ window.Loc3D = (function () {
     stage = el("div", "l3-stage"); cam = el("div", "l3-cam"); world = el("div", "l3-world"); cam.appendChild(world); stage.appendChild(cam);
     legend = el("div", "l3-legend");
     const empty = el("div", "l3-empty"); empty.hidden = true;
-    const hint = el("div", "l3-hint", "Drag to turn · scroll to zoom in where you point · right-drag or arrow keys to move · click to open, double-click a device for its properties · Esc to go up");
+    const hint = el("div", "l3-hint", HINT);
     const hud = el("div", "l3-hud");
     [["▲", "Look higher (arrow key up)", "up"], ["▼", "Look lower (arrow key down)", "down"], ["+", "Zoom in", "in"], ["−", "Zoom out", "out"], ["⟲", "Rotate left", "rotl"], ["⟳", "Rotate right", "rotr"], ["Reset view", "Reset the camera", "reset"]].forEach(([t, ti, a]) => {
       const b = el("button", "btn tiny", t); b.type = "button"; b.title = ti; b.dataset.l3cam = a; hud.appendChild(b);
@@ -1133,6 +1226,13 @@ window.Loc3D = (function () {
         return;
       }
       const un = e.target.closest("[data-l3units]"); if (un) { await setLenUnits(un.dataset.l3units); return rerenderKeepView(); }
+      if (gear && side.contains(e.target)) {
+        if (e.target.closest("[data-l3gearsave]")) return saveGear();
+        if (e.target.closest("[data-l3gearcancel]")) return stopGear(true);
+        const t = e.target.closest("button, .l3-item"); if (t) gear.T.click(t);
+        return;
+      }
+      const gb = e.target.closest("[data-l3gear]"); if (gb) return startGear(gb.dataset.l3gear === "new" ? null : +gb.dataset.l3gear);
       const pr = e.target.closest("[data-l3props]"); if (pr) return props(pr.dataset.l3props);
       if (e.target.closest("[data-l3arrange]")) return startArrange();
       if (e.target.closest("[data-l3plan]")) return openPlan();
@@ -1157,12 +1257,13 @@ window.Loc3D = (function () {
       if (e.pointerType === "touch") {
         if (e.isPrimary) touches.clear();
         touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (touches.size > 1) { drag = { pinch: true, moved: true }; cam.classList.add("dragging"); tip.hidden = true; return; }
+        if (touches.size > 1) { gear?.T.up(); drag = { pinch: true, moved: true }; cam.classList.add("dragging"); tip.hidden = true; return; }
       }
       if (e.button === 1 || e.button === 2 || (e.button === 0 && e.shiftKey && !arrange)) {
         e.preventDefault(); drag = { slide: true, x: e.clientX, y: e.clientY, px: view.px, py: view.py, moved: false, id: e.pointerId }; return;
       }
       if (e.button !== 0 || e.target.closest(".l3-hud")) return;
+      if (gear && gearDown(e)) { e.preventDefault(); document.activeElement?.blur?.(); drag = { gear: true, moved: true, id: e.pointerId }; stage.setPointerCapture(e.pointerId); tip.hidden = true; return; }
       const g = arrange && e.target.closest("[data-arr]");
       if (g) {   // Arrange: pick up this rack / room
         const k = arrange.room.racks.find((x) => x.id === +g.dataset.arr); if (!k) return;
@@ -1178,6 +1279,7 @@ window.Loc3D = (function () {
         if (was && drag?.pinch) { const now = spread(); view.px += now.x - was.x; view.py += now.y - was.y; zoomAt(now.d / was.d, now.x, now.y); }
       }
       if (drag?.pinch) return;
+      if (drag?.gear) return gearMove(e);
       if (drag) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; stage.setPointerCapture(drag.id); stage.classList.add("drag"); cam.classList.add("dragging"); tip.hidden = true; }
@@ -1200,10 +1302,12 @@ window.Loc3D = (function () {
     stage.addEventListener("pointerup", (e) => {
       if (drag?.pinch && touches.size) return;   // one finger still down: not a turn or a click
       const d = drag; drag = null; stage.classList.remove("drag"); cam.classList.remove("dragging");
+      if (d && d.gear) { gear?.T.up(); if (gear) renderSide(); return; }
       if (d && d.rack) { renderSide(); return; }
-      if (d && !d.moved && !d.slide && !arrange) { const t = e.target.closest("[data-go3]"); if (t) {
+      if (d && !d.moved && !d.slide && !arrange && !gear) { const t = e.target.closest("[data-go3]"); if (t) {
         const k = t.dataset.go3, twice = lastPick && lastPick.k === k && e.timeStamp - lastPick.at < 450; lastPick = { k, at: e.timeStamp }; tip.hidden = true;
         if (twice && /^(dev|item):/.test(k)) { lastPick = null; return props(k); }
+        if (twice && k.startsWith("fix:") && path.length === 3 && !readonly) { lastPick = null; return startGear(+k.slice(4)); }
         activate(k);
       } }
     });
@@ -1214,6 +1318,11 @@ window.Loc3D = (function () {
       bound = true;
       document.addEventListener("keydown", (e) => {
         if (!root || !root.isConnected || planHost || document.getElementById("dlg")?.open) return;
+        if (gear) {
+          if (e.target.closest && e.target.closest("input, select, textarea")) return;
+          if (gear.T.key(e)) return;
+          if (e.key === "Escape") return stopGear(true);
+        }
         if (arrange) {
           if (e.target.closest && e.target.closest("input, select, textarea")) return;
           const st = snapStep() * (e.shiftKey ? 6 : 1);
@@ -1249,13 +1358,13 @@ window.Loc3D = (function () {
     for (let i = 0; i < (ids || []).length; i++) { const f = ids[i] && find(kinds[i], ids[i]); if (!f) break; p = f; }
     // Back from a rack's elevation, or after editing the rack: return to that rack (and device) rather than its room
     const rackId = openRackId || (path.length >= 4 && p.length === 3 ? path[3].id : null), devId = openRackId ? null : selDev?.id;
-    build(m); path = []; selDev = null; selItem = null; arrange = null;
+    build(m); path = []; selDev = null; selItem = null; arrange = null; gear = null;
     const rk = rackId ? find("rack", rackId) : null;
     if (rk && rk[2] === p[2]) { selDev = devId ? rk[3].units.find((u) => u.id === devId) || null : null; go(rk, true); }
     else go(p, true);
   }
   // Leaving the 3D view (another tab, or the List view): forget the rack we were on so the next visit starts fresh.
-  function leave() { document.getElementById("main").classList.remove("main-3d"); if (tip) tip.hidden = true; path = []; selDev = null; selItem = null; arrange = null; planHost = null; FloorPlan.drop(); SitePlan.drop(); }
+  function leave() { document.getElementById("main").classList.remove("main-3d"); if (tip) tip.hidden = true; path = []; selDev = null; selItem = null; arrange = null; gear = null; planHost = null; FloorPlan.drop(); SitePlan.drop(); }
   // for ipam.js's link dialog: the placed devices (name, rack, client) and the links between them
   function devices() { const at = placed(); return Object.values(at).map((p) => ({ id: p.u.id, name: p.u.name, rack: p.k.name, room: p.r.name, org_id: p.l.org_id })); }
   function link(id) { return links.find((l) => l.id === id) || null; }

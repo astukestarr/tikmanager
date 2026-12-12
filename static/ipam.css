@@ -431,6 +431,8 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .l3-box.fixview .l3-face { background: rgba(200, 68, 45, .16); box-shadow: none; pointer-events: none; }
 .l3-box.fixview { pointer-events: none; }
 .l3-box.fixture { cursor: pointer; }
+.l3-box.fixhit .l3-face { background: transparent; box-shadow: none; }
+.l3.gearing .l3-box.fixhit, .l3.gearing .l3-box.fixture { cursor: move; }
 .l3-box.fixture.hi .l3-face, .l3-box.fixture.sel .l3-face { background: #ffd166; }
 .l3-box.cable.auto .l3-face { opacity: .8; }
 .l3-box.cable.hi .l3-face { background: #ffd166; filter: none; }

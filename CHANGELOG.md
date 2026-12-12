@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.27.0-beta.6 - 2026-12-12
+
+- **Add equipment right in a room's 3D view.** Open a room, click **+ Equipment**, pick what it is and click where it
+  goes: on a wall at the height you want, on the floor, or on the ceiling. Drag a piece along a wall or up and down it.
+  Double-click one that's already there to change or move it. It's the same equipment the floor plan shows, so either
+  way works. The room needs a width and length first (Edit room).
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button.
+
 ## 4.27.0-beta.5 - 2026-12-12
 
 - **Put things on a shelf.** Cable modems, fiber ONTs, 5- and 8-port switches and other gear with no rack ears can now
