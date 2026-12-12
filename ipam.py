@@ -711,6 +711,8 @@ class Ipam:
         if b.get("id"):
             phys = self._building_physical(b, int(b["id"]))
             sets = {"name": name, "notes": str(b.get("notes") or "")[:1000] or None, "updated_at": now, **phys}
+            if "address" in b:
+                sets["address"] = str(b.get("address") or "").strip()[:300] or None
             self.db.run(f"UPDATE ipam_buildings SET {', '.join(f'{k}=?' for k in sets)} WHERE id=?", (*sets.values(), int(b["id"])))
             return int(b["id"])
         location_id = int(b["location_id"]) if b.get("location_id") else None
@@ -718,7 +720,7 @@ class Ipam:
             raise IpamError("A building needs a location.")
         phys = self._building_physical(b)
         sets = {"name": name, "location_id": location_id, "notes": str(b.get("notes") or "")[:1000] or None,
-                "created_by": user, "created_at": now, "updated_at": now, **phys}
+                "address": str(b.get("address") or "").strip()[:300] or None, "created_by": user, "created_at": now, "updated_at": now, **phys}
         bid = self.db.run(f"INSERT INTO ipam_buildings ({', '.join(sets)}) VALUES ({', '.join('?' * len(sets))})", tuple(sets.values()))
         self._seed_room(bid, user)   # a new building starts with a "Data Room" room (-> "Rack 1")
         return bid
@@ -792,7 +794,7 @@ class Ipam:
 
     TURNS = (0, 90, 180, 270)
 
-    def building_plan(self, building_id, floor, rooms, user, outline=None):
+    def building_plan(self, building_id, floor, rooms, user, outline=None, entrances=None):
         """Save one floor's plan from the floor plan editor: every room's spot and turn, its size where it was drawn or
         resized, its name, and new rooms drawn on the plan (no id; created on that floor with no rack). Everything is
         checked before anything is written, so a bad room leaves the floor as it was."""
@@ -805,6 +807,11 @@ class Ipam:
         new_shape = False
         if outline is not None:   # [] clears it (back to a plain rectangle); a list of points sets it
             shape, new_shape = self._check_outline(outline), True
+        if new_shape and entrances is None:   # a new outline has new sides, so entrances on the old ones go
+            entrances = []
+        if entrances is not None:   # doors in the outside wall, along the outline's edges (or the rectangle's 4 sides)
+            ring = shape or ([[0, 0], [bl["width_cm"], 0], [bl["width_cm"], bl["depth_cm"]], [0, bl["depth_cm"]]] if bl["width_cm"] and bl["depth_cm"] else None)
+            entrances = self._check_entrances(entrances, ring)
         def inside(x, y):
             if shape:
                 return self._in_polygon(x, y, shape)
@@ -844,6 +851,8 @@ class Ipam:
                         if k["pos_x_cm"] > w or k["pos_y_cm"] > d:
                             raise IpamError(f"{k['name']} stands outside {name} at that size - make the room bigger or move the rack first.")
                 row.update(width_cm=w, depth_cm=d)
+            if "doors" in item:
+                row["doors"] = self._check_doors(item.get("doors"), name)
             plan.append((rid, row))
         now, created, changed = self._now(), [], []
         if new_shape:   # the building's size follows its outline
@@ -853,15 +862,127 @@ class Ipam:
             else:
                 self.db.run("UPDATE ipam_buildings SET outline=NULL, updated_at=? WHERE id=?", (now, bid))
             changed.append("outline")
+        if entrances is not None:
+            self.db.run("UPDATE ipam_buildings SET entrances=?, updated_at=? WHERE id=?", (json.dumps(entrances) if entrances else None, now, bid))
+            changed.append("entrances")
         for rid, row in plan:
             if rid:
                 self.db.run(f"UPDATE ipam_rooms SET {', '.join(f'{k}=?' for k in row)}, updated_at=? WHERE id=?", (*row.values(), now, rid))
             else:
-                created.append(self.db.run("INSERT INTO ipam_rooms (name, building_id, floor, pos_x_cm, pos_y_cm, turn, width_cm, depth_cm, created_by, created_at, updated_at) "
-                                           "VALUES (?,?,?,?,?,?,?,?,?,?,?)", (row["name"], bid, floor, row["pos_x_cm"], row["pos_y_cm"], row["turn"],
-                                                                              row["width_cm"], row["depth_cm"], user, now, now)))
+                created.append(self.db.run("INSERT INTO ipam_rooms (name, building_id, floor, pos_x_cm, pos_y_cm, turn, width_cm, depth_cm, doors, created_by, created_at, updated_at) "
+                                           "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (row["name"], bid, floor, row["pos_x_cm"], row["pos_y_cm"], row["turn"],
+                                                                                row["width_cm"], row["depth_cm"], row.get("doors"), user, now, now)))
             changed.append(row["name"])
         return created, changed
+
+    SITE_AREAS = ("lawn", "parking", "plaza", "water", "trees")
+    SITE_LINES = ("road", "path")
+
+    def site_plan(self, location_id, buildings, features, user):
+        """Save a location's site plan (the campus): where each building stands and which way it's turned, and the
+        grounds drawn around them (lawns, car parks, roads, paths ...). Everything is checked before anything is written.
+        Returns what changed, for the audit log."""
+        lid = int(location_id)
+        if not self.db.one("SELECT 1 FROM ipam_locations WHERE id=?", (lid,)):
+            raise IpamError("That location doesn't exist.")
+        mine = {r["id"]: r["name"] for r in self.db.q("SELECT id, name FROM ipam_buildings WHERE location_id=?", (lid,))}
+        moves = []
+        for item in buildings or []:
+            try:
+                bid = int(item.get("id"))
+            except (TypeError, ValueError, AttributeError):
+                raise IpamError("A building on the plan has no id - reload and try again.") from None
+            if bid not in mine:
+                raise IpamError("A building on the plan isn't at this location any more - reload and try again.")
+            x = self._num(item.get("site_x_cm"), f"{mine[bid]}: position", -1000000, 1000000)
+            y = self._num(item.get("site_y_cm"), f"{mine[bid]}: position", -1000000, 1000000)
+            t = self._num(item.get("site_turn") or 0, f"{mine[bid]}: turn", -720, 720) % 360
+            moves.append((x, y, t, bid))
+        grounds = None
+        if features is not None:
+            if not isinstance(features, list) or len(features) > 500:
+                raise IpamError("Up to 500 things on a site plan.")
+            grounds = []
+            for f in features:
+                kind = f.get("kind") if isinstance(f, dict) else None
+                if kind not in self.SITE_AREAS + self.SITE_LINES:
+                    raise IpamError("Something on the site plan isn't a lawn, car park, plaza, water, trees, road or path.")
+                pts = f.get("pts")
+                need = 3 if kind in self.SITE_AREAS else 2
+                if not isinstance(pts, list) or not need <= len(pts) <= 300:
+                    raise IpamError(f"A {kind} needs at least {need} points.")
+                out = {"kind": kind, "name": str(f.get("name") or "").strip()[:80],
+                       "pts": [[self._num(p[0], "A point", -1000000, 1000000), self._num(p[1], "A point", -1000000, 1000000)]
+                               for p in pts if isinstance(p, (list, tuple)) and len(p) == 2]}
+                if len(out["pts"]) != len(pts):
+                    raise IpamError("A point on the site plan isn't an x, y pair.")
+                if kind in self.SITE_LINES:
+                    out["width"] = self._num(f.get("width") or (700 if kind == "road" else 200), f"The {kind}'s width", 50, 5000)
+                grounds.append(out)
+        now, changed = self._now(), []
+        for x, y, t, bid in moves:
+            self.db.run("UPDATE ipam_buildings SET site_x_cm=?, site_y_cm=?, site_turn=?, updated_at=? WHERE id=?", (x, y, t, now, bid))
+        if moves:
+            changed.append(f"{len(moves)} building(s) placed")
+        if grounds is not None:
+            self.db.run("UPDATE ipam_locations SET site=?, updated_at=? WHERE id=?", (json.dumps(grounds) if grounds else None, now, lid))
+            changed.append(f"{len(grounds)} grounds item(s)")
+        return changed
+
+    WALLS = ("front", "back", "left", "right")
+    SWINGS = ("in", "out", "none")
+
+    @staticmethod
+    def _num(v, label, lo, hi):
+        try:
+            v = round(float(v), 1)
+        except (TypeError, ValueError):
+            raise IpamError(f"{label} must be a number.") from None
+        if not lo <= v <= hi:
+            raise IpamError(f"{label} is out of range.")
+        return v
+
+    def _check_doors(self, doors, name):
+        """A room's doors from the floor plan editor -> the JSON to store ([] = no doors; None = the default door)."""
+        if doors is None:
+            return None
+        if not isinstance(doors, list) or len(doors) > 20:
+            raise IpamError(f"{name}: up to 20 doors.")
+        out = []
+        for d in doors:
+            if not isinstance(d, dict) or d.get("wall") not in self.WALLS:
+                raise IpamError(f"{name}: a door must be on the front, back, left or right wall.")
+            out.append({"wall": d["wall"], "at": self._num(d.get("at"), f"{name}: door position", 0, 10000),
+                        "width": self._num(d.get("width") or 90, f"{name}: door width", 40, 1000),
+                        "swing": d.get("swing") if d.get("swing") in self.SWINGS else "in"})
+        return json.dumps(out)
+
+    def _check_entrances(self, ents, ring):
+        if not ents:
+            return []
+        if not ring:
+            raise IpamError("Give the building a size or an outline before adding entrances.")
+        if not isinstance(ents, list) or len(ents) > 50:
+            raise IpamError("Up to 50 entrances.")
+        out = []
+        for e in ents:
+            try:
+                edge = int(e.get("edge"))
+            except (TypeError, ValueError, AttributeError):
+                raise IpamError("An entrance must be on a side of the building.") from None
+            if not 0 <= edge < len(ring):
+                raise IpamError("An entrance is on a side the building doesn't have any more - reload and try again.")
+            out.append({"edge": edge, "at": self._num(e.get("at"), "Entrance position", 0, 100000),
+                        "width": self._num(e.get("width") or 180, "Entrance width", 40, 5000)})
+        return out
+
+    @staticmethod
+    def _json_list(raw):
+        try:
+            v = json.loads(raw) if raw else None
+        except ValueError:
+            return None
+        return v if isinstance(v, list) else None
 
     @staticmethod
     def _outline(raw):
@@ -1090,12 +1211,13 @@ class Ipam:
         view (which draws every level at once, so N per-level requests would be slow). A placed device linked to a
         managed MikroTik carries that router's online state; others have status None (TikManager can't tell)."""
         where, args = ("WHERE l.org_id=?", (int(org_id),)) if org_id else ("", ())
-        locs = self.db.q(f"""SELECT l.id, l.name, l.address, l.org_id, o.name AS org FROM ipam_locations l
+        locs = self.db.q(f"""SELECT l.id, l.name, l.address, l.org_id, o.name AS org, l.site FROM ipam_locations l
             LEFT JOIN orgs o ON o.id=l.org_id {where} ORDER BY l.name""", args)
-        bldgs = self.db.q(f"""SELECT b.id, b.name, b.notes, b.location_id, b.floors, b.basements, b.width_cm, b.depth_cm, b.storey_cm, b.outline FROM ipam_buildings b
+        bldgs = self.db.q(f"""SELECT b.id, b.name, b.notes, b.location_id, b.floors, b.basements, b.width_cm, b.depth_cm, b.storey_cm, b.outline, b.entrances,
+            b.address, b.site_x_cm, b.site_y_cm, b.site_turn FROM ipam_buildings b
             JOIN ipam_locations l ON l.id=b.location_id {where} ORDER BY b.name""", args)
         rooms = self.db.q(f"""SELECT rm.id, rm.name, rm.notes, rm.building_id, rm.width_cm, rm.depth_cm, rm.height_cm, rm.floor,
-            rm.pos_x_cm, rm.pos_y_cm, rm.turn FROM ipam_rooms rm
+            rm.pos_x_cm, rm.pos_y_cm, rm.turn, rm.doors FROM ipam_rooms rm
             JOIN ipam_buildings b ON b.id=rm.building_id JOIN ipam_locations l ON l.id=b.location_id {where} ORDER BY rm.name""", args)
         racks = self.db.q(f"""SELECT k.id, k.name, k.size_u, k.room_id, k.description, k.notes, k.form, k.enclosed, k.floor_gap_cm,
             k.pos_x_cm, k.pos_y_cm, k.facing FROM ipam_racks k
@@ -1136,14 +1258,16 @@ class Ipam:
         for rm in rooms:
             bldg_rooms[rm["building_id"]].append({**{c: rm[c] for c in ("id", "name", "notes", "width_cm", "depth_cm", "height_cm",
                                                                        "floor", "pos_x_cm", "pos_y_cm", "turn")},
+                                                  "doors": self._json_list(rm["doors"]),
                                                   "racks": room_racks[rm["id"]]})
         loc_bldgs = by(locs, "id")
         for b in bldgs:
-            loc_bldgs[b["location_id"]].append({**{c: b[c] for c in ("id", "name", "notes", "floors", "basements", "width_cm", "depth_cm", "storey_cm")},
-                                               "outline": self._outline(b["outline"]),
+            loc_bldgs[b["location_id"]].append({**{c: b[c] for c in ("id", "name", "notes", "floors", "basements", "width_cm", "depth_cm", "storey_cm",
+                                                                      "address", "site_x_cm", "site_y_cm", "site_turn")},
+                                               "outline": self._outline(b["outline"]), "entrances": self._json_list(b["entrances"]) or [],
                                                "rooms": bldg_rooms[b["id"]]})
         return [{"id": l["id"], "name": l["name"], "address": l["address"], "org_id": l["org_id"], "org": l["org"],
-                 "buildings": loc_bldgs[l["id"]]} for l in locs]
+                 "site": self._json_list(l["site"]) or [], "buildings": loc_bldgs[l["id"]]} for l in locs]
 
     def all_rooms(self, org_id=None):
         """Every room as a flat list with its full path - for the 'which room' picker in the rack dialog and the Rooms
@@ -1162,7 +1286,7 @@ class Ipam:
         where = "WHERE l.org_id=?" if org_id else ""
         args = (int(org_id),) if org_id else ()
         return self.db.q(f"""SELECT b.id, b.name, b.notes, b.location_id, l.name AS location, l.org_id, o.name AS org,
-            b.floors, b.basements, b.width_cm, b.depth_cm, b.storey_cm, b.outline IS NOT NULL AS shaped,
+            b.floors, b.basements, b.width_cm, b.depth_cm, b.storey_cm, b.outline IS NOT NULL AS shaped, b.address,
             (SELECT COUNT(*) FROM ipam_rooms r WHERE r.building_id=b.id) AS rooms,
             (SELECT COUNT(*) FROM ipam_racks k JOIN ipam_rooms r ON r.id=k.room_id WHERE r.building_id=b.id) AS racks,
             (SELECT COUNT(*) FROM ipam_devices d JOIN ipam_racks k ON k.id=d.rack_id JOIN ipam_rooms r ON r.id=k.room_id

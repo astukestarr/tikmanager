@@ -1134,9 +1134,10 @@ async function showLocation(loc) {
   m.appendChild(crumbs([{ label: "Locations", go: "locback" }, { label: loc.name }]));
   m.appendChild(locListHead(listHead("Buildings · " + loc.name, "+ Building", "newbuilding")));
   if (!r.buildings.length) { m.appendChild(el("p", "muted pad", "No buildings yet.")); return; }
-  m.appendChild(table(["Building", "Rooms", "Racks", ...(readonly ? [] : [""])], r.buildings, (b) => {
+  m.appendChild(table(["Building", "Address", "Rooms", "Racks", ...(readonly ? [] : [""])], r.buildings, (b) => {
     const row = el("tr");
     const nm = el("td"); const a = el("a", "cidr", b.name); a.dataset.openbldg = b.id; nm.appendChild(a); row.appendChild(nm);
+    row.appendChild(el("td", "muted", b.address || ""));
     row.appendChild(el("td", null, String(b.rooms)));
     row.appendChild(el("td", null, String(b.racks)));
     if (!readonly) row.appendChild((() => { const td = el("td"); td.appendChild(rowActions("editbuilding", "delbuilding", b.id)); return td; })());
@@ -1157,6 +1158,8 @@ function buildingDialog(b) {
   box.appendChild(field("Name", inp("f_name", b?.name || "", "e.g. Main Office")));
   const pickLoc = !b?.id && !locNav.loc;   // adding from the Buildings tab: say which location it's at
   if (pickLoc) box.appendChild(field("Location", sel("f_loc", (locsCache || []).map((l) => ({ value: l.id, label: l.name + (l.org ? " · " + l.org : "") })), "")));
+  const locAddr = (locNav.loc && (locsCache || []).find((l) => l.id === locNav.loc.id)?.address) || locNav.loc?.address || "";
+  box.appendChild(field("Address", inp("f_baddr", b?.address || "", locAddr ? "Same as the location (" + locAddr + ")" : "e.g. 12 Quad Road - if it has its own")));
   const lv = el("div", "field-row");
   lv.appendChild(field("Floors above ground", inp("f_floors", String(b?.floors || 1))));
   lv.appendChild(field("Basement levels", inp("f_basements", String(b?.basements || 0))));
@@ -1176,7 +1179,7 @@ function buildingDialog(b) {
   box.appendChild(field("Notes", inp("f_notes", b?.notes || "")));
   if (!b?.id) box.appendChild(el("p", "muted small", "A new building starts with a Data Room and a Rack 1 (both renamable)."));
   openDlg(b?.id ? "Edit building" : "New building", box, async () => {
-    await post("/api/ipam/buildings", { id: b?.id, location_id: pickLoc ? $("f_loc").value : locNav.loc?.id, name: $("f_name").value, notes: $("f_notes").value,
+    await post("/api/ipam/buildings", { id: b?.id, location_id: pickLoc ? $("f_loc").value : locNav.loc?.id, name: $("f_name").value, notes: $("f_notes").value, address: $("f_baddr").value,
       floors: $("f_floors").value.trim() || 1, basements: $("f_basements").value.trim() || 0,
       ...(shaped ? {} : { width_cm: lenField("f_bw", "Width"), depth_cm: lenField("f_bd", "Length") }), storey_cm: lenField("f_bs", "Floor to floor") });
     if (b?.id && locNav.bldg && locNav.bldg.id === b.id) { locNav.bldg.name = $("f_name").value; await renderLocNav(); } else await afterPlaceChange(() => showLocation(locNav.loc));
@@ -1271,6 +1274,7 @@ async function showBuildingsList() {
   const cols = [
     { label: "Building", cell: (b) => { const a = el("a", "cidr", b.name); a.dataset.listbldg = b.id; return a; }, sort: (b) => b.name.toLowerCase() },
     { label: "Location", cell: (b) => b.location || "", sort: (b) => (b.location || "").toLowerCase() },
+    { label: "Address", cell: (b) => b.address || "", sort: (b) => (b.address || "").toLowerCase() },
     { label: "Client", cell: (b) => b.org || "", sort: (b) => (b.org || "").toLowerCase() },
     { label: "Rooms", cell: (b) => String(b.rooms), sort: (b) => b.rooms },
     { label: "Racks", cell: (b) => String(b.racks), sort: (b) => b.racks },

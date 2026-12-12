@@ -528,6 +528,27 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .fp-axis { stroke: rgba(120, 135, 160, .45); fill: none; }
 .fp-bldg { fill: rgba(185, 195, 209, .35); stroke: #5d6a7e; stroke-linejoin: round; }
 .fp-bldg.loose { fill: rgba(185, 195, 209, .15); stroke: #8d99ab; }
+/* the site plan (siteplan.js) and the campus in 3D */
+.sp-bldg { fill: #b9c3d1; stroke: #4f5b6e; stroke-linejoin: round; cursor: grab; }
+.sp-bldg.auto { fill: #d3d9e2; stroke-dasharray: 6 4; }
+.sp-bldg.sel { fill: #ffe9a8; stroke: #d99a00; }
+.sp-area { stroke: rgba(0, 0, 0, .25); stroke-linejoin: round; cursor: pointer; }
+.sp-area.sel { stroke: #d99a00; }
+.sp-lawn { fill: rgba(156, 197, 138, .75); } .sp-parking { fill: rgba(140, 147, 158, .6); } .sp-plaza { fill: rgba(217, 210, 195, .85); }
+.sp-water { fill: rgba(143, 191, 224, .85); } .sp-trees { fill: rgba(127, 174, 115, .8); }
+.sp-line { fill: none; stroke-linecap: round; stroke-linejoin: round; cursor: pointer; }
+.sp-line.sp-road { stroke: #5b6270; } .sp-line.sp-path { stroke: #cfc6b4; }
+.sp-line.sel { stroke: #d99a00; } .sp-line.drawing { opacity: .6; pointer-events: none; }
+.sp-road-mid { fill: none; stroke: #f2f2f2; pointer-events: none; }
+.sp-fname { text-anchor: middle; fill: #2f3a48; font-weight: 600; pointer-events: none; }
+.sp-turn { fill: #fff; stroke: #d99a00; cursor: grab; }
+.sp-turnline { stroke: #d99a00; }
+.sp-north { fill: #3c4757; }
+.l3-item .sw.sp-sw-lawn { background: #9cc58a; } .l3-item .sw.sp-sw-parking { background: #8c939e; } .l3-item .sw.sp-sw-plaza { background: #d9d2c3; }
+.l3-item .sw.sp-sw-water { background: #8fbfe0; } .l3-item .sw.sp-sw-trees { background: #7fae73; } .l3-item .sw.sp-sw-road { background: #5b6270; } .l3-item .sw.sp-sw-path { background: #cfc6b4; }
+.l3-ground.site { background-color: #c9d8bd; }
+[data-mode="dark"] .l3-ground.site { background-color: #2e3a2c; }
+[data-mode="dark"] .sp-fname { fill: #dde3ea; } [data-mode="dark"] .sp-north { fill: #c4ccd8; }
 .fp-ghost { fill: none; stroke: #8d99ab; }
 .fp-ghost-t { fill: #8d99ab; text-anchor: middle; pointer-events: none; }
 .fp-room { cursor: move; }
@@ -538,6 +559,14 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .fp-door { stroke: #eef2f7; }
 .fp-room.sel .fp-door { stroke: #fff6dc; }
 .fp-rack { fill: #252b34; }
+.fp-swing { fill: none; stroke: #4c5a70; stroke-dasharray: none; }
+.fp-swing.sel, .fp-ent-arrow.sel { stroke: #d99a00; }
+.fp-door-hit { stroke: transparent; fill: none; cursor: grab; }
+.fp-door-hit.sel { stroke: rgba(217, 154, 0, .35); }
+.fp-ent { stroke: var(--panel); fill: none; }
+.fp-ent-arrow { stroke: #2e9d5b; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.l3-box.doormat .l3-face { background: #c9a46a; opacity: .8; }
+.l3-box.doormat.ent .l3-face { background: #2e9d5b; opacity: .55; }
 .fp-name { fill: #263142; font-weight: 600; text-anchor: middle; cursor: move; }
 .fp-size { fill: #5d6a7e; text-anchor: middle; pointer-events: none; }
 .fp-h { fill: #fff; stroke: #d99a00; }

@@ -491,7 +491,8 @@ CREATE TABLE IF NOT EXISTS ipam_device_types (        -- catalog of IPAM device 
 );
 CREATE TABLE IF NOT EXISTS ipam_locations (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, address TEXT, lat REAL, lon REAL,
-  org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL, notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL
+  org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL, notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL,
+  site TEXT                                             -- the site plan's grounds: JSON [{kind: lawn|parking|plaza|water|road|path, name, pts: [[x, y] cm], width}]
 );
 CREATE TABLE IF NOT EXISTS ipam_buildings (           -- a building at a location; every location gets one ("Main Office") by default
   id INTEGER PRIMARY KEY, name TEXT NOT NULL,
@@ -499,7 +500,11 @@ CREATE TABLE IF NOT EXISTS ipam_buildings (           -- a building at a locatio
   notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL,
   floors INTEGER NOT NULL DEFAULT 1, basements INTEGER NOT NULL DEFAULT 0,   -- floors above ground (1, 2 ...) and below (-1, -2 ...)
   width_cm REAL, depth_cm REAL, storey_cm REAL,         -- footprint (left->right, back->front) and floor-to-floor height; NULL = not measured
-  outline TEXT                                          -- an odd-shaped building's outline: JSON [[x, y], ...] in cm from the back-left; NULL = a rectangle
+  outline TEXT,                                         -- an odd-shaped building's outline: JSON [[x, y], ...] in cm from the back-left; NULL = a rectangle
+  entrances TEXT,                                       -- doors in the outside wall: JSON [{edge, at, width}] (edge i runs from corner i to i+1); NULL = none
+  address TEXT,                                         -- its own street address, when it differs from its location's (a campus)
+  site_x_cm REAL, site_y_cm REAL,                       -- its centre on the location's site plan (cm from the plan's origin); NULL = not placed
+  site_turn REAL NOT NULL DEFAULT 0                     -- turned on the site plan, degrees clockwise
 );
 CREATE INDEX IF NOT EXISTS ipam_buildings_loc ON ipam_buildings(location_id);
 CREATE TABLE IF NOT EXISTS ipam_rooms (               -- a room in a building; every building gets one ("Data Room") by default
@@ -509,7 +514,8 @@ CREATE TABLE IF NOT EXISTS ipam_rooms (               -- a room in a building; e
   width_cm REAL, depth_cm REAL, height_cm REAL,         -- floor size (left->right wall, back->front wall) and ceiling; NULL = not measured
   floor INTEGER NOT NULL DEFAULT 1,                     -- which floor of its building: 1, 2 ... above ground, -1, -2 ... basements
   pos_x_cm REAL, pos_y_cm REAL,                         -- the room's centre on its floor plan, from the building's left / back wall; NULL = not placed
-  turn INTEGER NOT NULL DEFAULT 0                       -- turned on the plan by 0 / 90 / 180 / 270 degrees
+  turn INTEGER NOT NULL DEFAULT 0,                      -- turned on the plan by 0 / 90 / 180 / 270 degrees
+  doors TEXT                                            -- JSON [{wall: front|back|left|right, at (cm along it), width, swing: in|out|none}]; NULL = one door mid-front
 );
 CREATE INDEX IF NOT EXISTS ipam_rooms_bldg ON ipam_rooms(building_id);
 CREATE TABLE IF NOT EXISTS ipam_racks (               -- equipment racks (phpIPAM "Racks"): a frame of N rack units
@@ -626,15 +632,18 @@ class DB:
         if "ipam_rooms" in tables:   # 4.25: room size, so racks can be placed in it to scale; 4.27: floor and floor-plan spot
             rcols = {r[1] for r in c.execute("PRAGMA table_info(ipam_rooms)")}
             for col, ddl in (("width_cm", "REAL"), ("depth_cm", "REAL"), ("height_cm", "REAL"), ("floor", "INTEGER NOT NULL DEFAULT 1"),
-                             ("pos_x_cm", "REAL"), ("pos_y_cm", "REAL"), ("turn", "INTEGER NOT NULL DEFAULT 0")):
+                             ("pos_x_cm", "REAL"), ("pos_y_cm", "REAL"), ("turn", "INTEGER NOT NULL DEFAULT 0"), ("doors", "TEXT")):
                 if col not in rcols:
                     c.execute(f"ALTER TABLE ipam_rooms ADD COLUMN {col} {ddl}")
         if "ipam_buildings" in tables:   # 4.27: floors, basements and the building's footprint
             bcols = {r[1] for r in c.execute("PRAGMA table_info(ipam_buildings)")}
             for col, ddl in (("floors", "INTEGER NOT NULL DEFAULT 1"), ("basements", "INTEGER NOT NULL DEFAULT 0"),
-                             ("width_cm", "REAL"), ("depth_cm", "REAL"), ("storey_cm", "REAL"), ("outline", "TEXT")):
+                             ("width_cm", "REAL"), ("depth_cm", "REAL"), ("storey_cm", "REAL"), ("outline", "TEXT"), ("entrances", "TEXT"),
+                             ("address", "TEXT"), ("site_x_cm", "REAL"), ("site_y_cm", "REAL"), ("site_turn", "REAL NOT NULL DEFAULT 0")):
                 if col not in bcols:
                     c.execute(f"ALTER TABLE ipam_buildings ADD COLUMN {col} {ddl}")
+        if "ipam_locations" in tables and "site" not in {r[1] for r in c.execute("PRAGMA table_info(ipam_locations)")}:   # 4.27: site plan grounds
+            c.execute("ALTER TABLE ipam_locations ADD COLUMN site TEXT")
         if "users" in tables and "entra_oid" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:
             c.execute("ALTER TABLE users ADD COLUMN entra_oid TEXT")
         if "users" in tables and "prefs" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:

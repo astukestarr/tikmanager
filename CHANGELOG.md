@@ -3,6 +3,23 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.27.0-beta.3 - 2026-12-11
+
+- **Doors where they really are.** On the floor plan, the new **Doors** tool adds a door wherever you click a room's
+  wall - as many as a room has - and an entrance wherever you click the building's outside wall. Drag doors along the
+  wall (or round a corner), set their width, and which way they open. 3D draws a gap in the wall at each door and a
+  mat at each entrance. Rooms you haven't changed keep their one door in the middle of the front wall.
+- **Campus site plans.** A location's new **Site plan** lays out all its buildings to scale, for a college, school or
+  any site with several buildings: drag each one to where it stands, turn it to any angle, and draw the grounds - lawns,
+  car parks, plazas, water, trees, roads and paths. The location's 3D view becomes the whole campus, every building as
+  tall as its floors.
+- **Building addresses.** Each building can have its own street address (Edit building), shown in 3D and in the
+  building lists.
+- In-app Manual updated.
+
+Beta: installations on the Beta channel only. Safe to upgrade with the button (adds door, address and site plan
+columns automatically).
+
 ## 4.27.0-beta.2 - 2026-12-11
 
 - **Draw your floor plans.** On a building floor in 3D, **Floor plan** opens a top-down plan on a grid, drawn to scale.
