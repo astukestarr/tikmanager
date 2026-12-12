@@ -1038,21 +1038,22 @@ function ipKey(ip) {
   const m = String(ip || "").match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})/);
   return m ? (((+m[1] * 256 + +m[2]) * 256 + +m[3]) * 256 + +m[4]) : Number.MAX_SAFE_INTEGER;
 }
-function deviceDialog(d) {
+// pre: for a new device, values to start with ({org_id, location_id}); after: what to show once it's saved
+function deviceDialog(d, pre, after) {
   const box = el("div");
   box.appendChild(field("Name", inp("f_name", d?.name || "")));
   const typeOpts = [{ value: "", label: "(none)" }, ...typesCache.map((t) => ({ value: t.id, label: t.name }))];
   box.appendChild(field("Type", sel("f_type", typeOpts, d?.type_id || "")));
   box.appendChild(field("Management IP", inp("f_mip", d?.management_ip || "")));
   const locOpts = [{ value: "", label: "(none)" }, ...locsCache.map((l) => ({ value: l.id, label: l.name }))];
-  box.appendChild(field("Location", sel("f_loc", locOpts, d?.location_id || "")));
-  box.appendChild(field("Client", sel("f_org", clientOpts(), d?.org_id || "")));
+  box.appendChild(field("Location", sel("f_loc", locOpts, d?.location_id || pre?.location_id || "")));
+  box.appendChild(field("Client", sel("f_org", clientOpts(), d?.org_id || pre?.org_id || "")));
   box.appendChild(field("Description", inp("f_desc", d?.description || "")));
   box.appendChild(field("Notes", inp("f_notes", d?.notes || "")));
   openDlg(d?.id ? "Edit device" : "New device", box, async () => {
     await post("/api/ipam/devices", { id: d?.id, name: $("f_name").value, type_id: $("f_type").value || null, management_ip: $("f_mip").value,
       location_id: $("f_loc").value || null, org_id: $("f_org").value || null, description: $("f_desc").value, notes: $("f_notes").value });
-    await showDevices();
+    await (after ? after() : showDevices());
   });
 }
 // ---- locations drill-down: Location > Building > Room > Rack ------------------------------------------------
@@ -1305,17 +1306,27 @@ const ITEM_PRESETS = [
 function itemInfo(it) {
   return [(it.rack_height || 1) + "U", it.name ? itemLabel(it) : "", it.notes || ""].filter(Boolean).join(" · ");
 }
+// Which side of a 4-post rack the elevation shows (and new gear goes on). 2-post and wall-mount racks only have a front.
+let rackFace = "front";
+const faceOf = (d) => d.rack_face || "front";
 function rackElevation(r) {
-  const byTop = {}, covered = {};
+  const face = r.form === "four_post" ? rackFace : "front", byTop = {}, covered = {}, behind = {};
   [...(r.units || []), ...(r.items || []).map((i) => ({ ...i, item: true }))].forEach((d) => {
     const h = Math.max(1, d.rack_height || 1), top = d.rack_u + h - 1;
-    byTop[top] = d; for (let u = d.rack_u; u <= top; u++) covered[u] = d;
+    if (faceOf(d) === face) { byTop[top] = d; for (let u = d.rack_u; u <= top; u++) covered[u] = d; }
+    else if (d.full_depth) { byTop[top] = { ...d, ghost: true }; for (let u = d.rack_u; u <= top; u++) covered[u] = d; }   // fills the unit to this side too
+    else for (let u = d.rack_u; u <= top; u++) behind[u] = d;   // shallow gear on the other side: this side is still free
   });
   const wrap = el("div", "rack-wrap"); const tbl = el("table", "rack"); const tb = el("tbody");
   for (let u = r.size_u; u >= 1; u--) {
     const tr = el("tr");
     tr.appendChild(el("td", "rack-u", String(u)));
-    if (byTop[u] && byTop[u].item) {   // a patch panel, blank ... - click to change it, x to take it out
+    if (byTop[u] && byTop[u].ghost) {   // full-depth gear mounted on the other side
+      const d = byTop[u], td = el("td", "rack-ghost"); td.rowSpan = Math.max(1, d.rack_height || 1);
+      td.appendChild(el("span", "rack-dev-name", d.name || itemLabel(d)));
+      td.appendChild(el("span", "rack-dev-info", "Mounted at the " + faceOf(d) + " · full depth"));
+      tr.appendChild(td);
+    } else if (byTop[u] && byTop[u].item) {   // a patch panel, blank ... - click to change it, x to take it out
       const it = byTop[u]; const td = el("td", "rack-item rack-item-" + it.kind + (it.vented ? " vented" : "")); td.rowSpan = Math.max(1, it.rack_height || 1);
       if (!readonly) { td.dataset.edititem = it.id; td.title = "Click to change"; }
       td.appendChild(el("span", "rack-dev-name", it.name || itemLabel(it)));
@@ -1328,7 +1339,13 @@ function rackElevation(r) {
       td.appendChild(el("span", "rack-dev-info", (d.rack_height || 1) + "U" + (d.type ? " · " + d.type : "") + (d.management_ip ? " · " + d.management_ip : "")));
       if (!readonly) { const x = el("button", "rack-remove", "×"); x.dataset.unplace = d.id; x.title = "Remove from rack"; td.appendChild(x); }
       tr.appendChild(td);
-    } else if (!covered[u]) { const s = el("td", "rack-slot"); s.dataset.dropu = u; tr.appendChild(s); }
+    } else if (!covered[u]) {
+      const s = el("td", "rack-slot"); s.dataset.dropu = u;
+      if (behind[u] && behind[u].rack_u + (behind[u].rack_height || 1) - 1 === u) {   // say what's on the other side of a free unit
+        const b = behind[u]; s.appendChild(el("span", "rack-behind", (faceOf(b) === "rear" ? "Rear: " : "Front: ") + (b.name || itemLabel(b))));
+      }
+      tr.appendChild(s);
+    }
     tb.appendChild(tr);
   }
   tbl.appendChild(tb); wrap.appendChild(tbl); return wrap;
@@ -1336,6 +1353,7 @@ function rackElevation(r) {
 async function showRack(id) {
   const m = $("main"); m.classList.remove("main-3d"); m.textContent = "Loading…";
   let r; try { r = await api("/api/ipam/racks/" + id); } catch (e) { m.textContent = e.message; return; }
+  if (rackOpen !== r.id) rackFace = "front";   // a different rack opens on its front
   rackOpen = r.id; m.textContent = "";
   const head = el("div", "main-head");
   const back = el("button", "btn", rackReturn ? "← " + (rackReturn.room?.name || "Room") : "← Racks");
@@ -1352,8 +1370,7 @@ async function showRack(id) {
   head.appendChild(acts); m.appendChild(head);
   const meta = el("div", "meta-row");
   const chip = (label, val) => { const c = el("span", "chip"); c.appendChild(el("b", null, label + " ")); c.appendChild(document.createTextNode(val)); return c; };
-  const usedU = [...(r.units || []), ...(r.items || [])].reduce((s, d) => s + (d.rack_height || 1), 0);
-  meta.appendChild(chip("Size", r.size_u + "U")); meta.appendChild(chip("Filled", usedU + " / " + r.size_u + "U"));
+  meta.appendChild(chip("Size", r.size_u + "U")); meta.appendChild(chip("Filled", (r.used_u || 0) + " / " + r.size_u + "U"));
   if (r.location) meta.appendChild(chip("Location", r.location));
   if (r.org) meta.appendChild(chip("Client", r.org));
   m.appendChild(meta);
@@ -1362,14 +1379,24 @@ async function showRack(id) {
   let avail = [];
   if (!readonly) { try { avail = (await api("/api/ipam/racks/" + id + "/placeable")).devices; } catch (e) { avail = []; } }
   const layout = el("div", "rack-layout");
-  const elev = rackElevation(r); layout.appendChild(elev);
+  const col = el("div", "rack-col");
+  if (r.form === "four_post") {   // Front / Rear: which rails the elevation shows, and where new gear goes
+    const n = (f) => [...(r.units || []), ...(r.items || [])].filter((d) => faceOf(d) === f).length;
+    const seg = el("div", "seg-toggle rack-faces");
+    [["front", "Front"], ["rear", "Rear"]].forEach(([v, t]) => {
+      const b = el("button", v === rackFace ? "on" : null, t + (n(v) ? " (" + n(v) + ")" : "")); b.type = "button"; b.dataset.rackface = v;
+      b.title = v === "rear" ? "Gear mounted on the rear rails" : "Gear mounted on the front rails"; seg.appendChild(b);
+    });
+    col.appendChild(seg);
+  }
+  const elev = rackElevation(r); col.appendChild(elev); layout.appendChild(col);
   if (!readonly) { const side = el("div", "rack-side"); side.appendChild(devicePalette(avail)); side.appendChild(itemPalette(id)); layout.appendChild(side); }
   m.appendChild(layout);
   rackCache = r;
 
   if (!readonly) {   // drag a device chip from the palette onto a free unit to place it there
     const place = async (deviceId, h, u) => {
-      try { await post("/api/ipam/racks/place", { rack_id: id, device_id: deviceId, rack_u: u, rack_height: h }); await showRack(id); }
+      try { await post("/api/ipam/racks/place", { rack_id: id, device_id: deviceId, rack_u: u, rack_height: h, rack_face: curFace(r) }); await showRack(id); }
       catch (e) { toast(e.message); }
     };
     layout.addEventListener("dragstart", (e) => {
@@ -1389,7 +1416,7 @@ async function showRack(id) {
       let d; try { d = JSON.parse(e.dataTransfer.getData("text/plain")); } catch (x) { return; }
       if (d && d.preset != null) {   // a ready-made item from the palette
         const p = ITEM_PRESETS[d.preset];
-        if (p) post("/api/ipam/racks/items", { ...p, rack_id: id, rack_u: +s.dataset.dropu }).then(() => showRack(id)).catch((x) => toast(x.message));
+        if (p) post("/api/ipam/racks/items", { ...p, rack_id: id, rack_u: +s.dataset.dropu, rack_face: curFace(r) }).then(() => showRack(id)).catch((x) => toast(x.message));
         return;
       }
       if (d && d.id) place(d.id, d.h || 1, +s.dataset.dropu);
@@ -1399,9 +1426,11 @@ async function showRack(id) {
 // The palette of unplaced devices beside the elevation: drag a chip onto a free unit (set its height on the chip first).
 function devicePalette(devices) {
   const box = el("div", "rack-palette");
-  box.appendChild(el("div", "rack-palette-head", "Devices"));
+  const hd = el("div", "rack-palette-head", "Devices");
+  // a device that isn't in IPAM yet: create it here (for this rack's client and location) and it lands in this list
+  const add = el("button", "btn tiny", "+ New device"); add.dataset.newrackdev = "1"; hd.appendChild(add); box.appendChild(hd);
   if (!devices.length) {
-    box.appendChild(el("p", "muted small", "No unplaced devices for this rack. Add some on the Devices tab (or assign them to this rack's client)."));
+    box.appendChild(el("p", "muted small", "No unplaced devices for this rack. Click + New device to add one, or assign existing devices to this rack's client."));
     return box;
   }
   box.appendChild(el("p", "muted small", "Drag a device onto a free unit. Set its height first if it's taller than 1U."));
@@ -1415,6 +1444,30 @@ function devicePalette(devices) {
     box.appendChild(chip);
   });
   return box;
+}
+// A cable between two placed devices (switch uplink, router to switch ...): drawn in the 3D room and rack views
+function linkDialog(fromId, l) {
+  const devs = Loc3D.devices(), me = devs.find((d) => d.id === fromId);
+  const others = devs.filter((d) => d.id !== fromId && (!me?.org_id || !d.org_id || d.org_id === me.org_id))
+    .sort((a, b) => (a.room + a.rack + a.name).localeCompare(b.room + b.rack + b.name));
+  const box = el("div");
+  box.appendChild(el("p", "muted small", "From " + (me ? me.name + " (" + me.rack + ")" : "this device") + ". Links found by neighbour discovery appear on their own."));
+  const flip = l && l.b === fromId;   // editing from the far end: show this device's port first
+  const row1 = el("div", "field-row");
+  row1.appendChild(field("Its port", inp("f_lap", (flip ? l?.b_port : l?.a_port) || "", "e.g. sfp-sfpplus1")));
+  const other = sel("f_lb", others.map((d) => ({ value: d.id, label: d.name + " - " + d.rack + (d.room ? ", " + d.room : "") })), l ? (flip ? l.a : l.b) : "");
+  row1.appendChild(field("Goes to", other)); box.appendChild(row1);
+  const row2 = el("div", "field-row");
+  row2.appendChild(field("Their port", inp("f_lbp", (flip ? l?.a_port : l?.b_port) || "", "e.g. ether1")));
+  row2.appendChild(field("Cable", sel("f_lm", [{ value: "copper", label: "Copper" }, { value: "fiber", label: "Fiber" }, { value: "dac", label: "DAC / twinax" },
+    { value: "wireless", label: "Wireless" }], l?.media || "copper"))); box.appendChild(row2);
+  box.appendChild(field("Notes", inp("f_ln", l?.notes || "", "optional - e.g. LACP bond 1, 10G uplink")));
+  if (!others.length) { box.appendChild(el("p", "muted", "Place another device in a rack first - a link joins two placed devices.")); openDlg("Add link", box, null); return; }
+  openDlg(l ? "Change link" : "Add link", box, async () => {
+    await post("/api/ipam/links", { id: l?.id, a_id: fromId, a_port: $("f_lap").value, b_id: +$("f_lb").value, b_port: $("f_lbp").value,
+      media: $("f_lm").value, notes: $("f_ln").value });
+    await Loc3D.show(Loc3D.here());
+  });
 }
 // Panels & accessories: ready-made items to drag onto the rack, or "Custom item" for anything else
 function itemPalette(rackId) {
@@ -1432,6 +1485,8 @@ function itemPalette(rackId) {
   box.appendChild(grid); return box;
 }
 let rackCache = null;   // the rack whose elevation is showing (its items, for the edit dialog)
+const faceSel = (id, v) => sel(id, [{ value: "front", label: "Front" }, { value: "rear", label: "Rear" }], v || "front");
+const curFace = (r) => (r.form === "four_post" ? rackFace : "front");
 function itemDialog(rackId, it) {
   const box = el("div");
   const kind = sel("f_ikind", Object.entries(ITEM_KINDS).map(([value, label]) => ({ value, label })), it?.kind || "patch");
@@ -1448,6 +1503,7 @@ function itemDialog(rackId, it) {
   row3.appendChild(field("Height", sel("f_ih", [1, 2, 3, 4, 5, 6].map((n) => ({ value: n, label: n + "U" })), it?.rack_height || 1)));
   row3.appendChild(field("Bottom unit (U)", inp("f_iu", it?.rack_u ?? "", "lowest U it sits in")));
   box.appendChild(row3);
+  if (rackCache?.form === "four_post") row3.appendChild(field("Side", faceSel("f_iface", it ? faceOf(it) : rackFace)));
   box.appendChild(field("Name", inp("f_iname", it?.name || "", "optional - e.g. PP-A (floor 2 drops)")));
   box.appendChild(field("Notes", inp("f_inotes", it?.notes || "")));
   const sync = () => {   // (the elements themselves, not $(): this first runs before the dialog is on the page)
@@ -1456,7 +1512,8 @@ function itemDialog(rackId, it) {
   kind.addEventListener("change", sync); sync();
   openDlg(it?.id ? "Change " + itemLabel(it).toLowerCase() : "Add to the rack", box, async () => {
     await post("/api/ipam/racks/items", { id: it?.id, rack_id: rackId, kind: kind.value, ports: ports.value, media: media.value, vented: vent.value === "1",
-      rack_height: +$("f_ih").value, rack_u: +$("f_iu").value || 0, name: $("f_iname").value, notes: $("f_inotes").value });
+      rack_height: +$("f_ih").value, rack_u: +$("f_iu").value || 0, name: $("f_iname").value, notes: $("f_inotes").value,
+      rack_face: $("f_iface") ? $("f_iface").value : "front" });
     await showRack(rackId);
   });
 }
@@ -1514,8 +1571,10 @@ async function placeDialog(rackId) {
   box.appendChild(field("Device", sel("f_dev", devOpts, "")));
   box.appendChild(field("Bottom unit (U)", inp("f_u", "1", "lowest U it occupies")));
   box.appendChild(field("Height (U)", inp("f_h", "1", "how many U tall")));
+  if (rackCache?.form === "four_post") box.appendChild(field("Side", faceSel("f_face", rackFace)));
   openDlg("Place device", box, async () => {
-    await post("/api/ipam/racks/place", { rack_id: rackId, device_id: +$("f_dev").value, rack_u: +$("f_u").value, rack_height: +$("f_h").value });
+    await post("/api/ipam/racks/place", { rack_id: rackId, device_id: +$("f_dev").value, rack_u: +$("f_u").value, rack_height: +$("f_h").value,
+      rack_face: $("f_face") ? $("f_face").value : "front" });
     await showRack(rackId);
   });
 }
@@ -1598,7 +1657,7 @@ async function init() {
       "newsubnet", "editsubnet", "splitsubnet", "newaddr", "syncorg", "delsubnet", "editaddr", "deladdr",
       "newdevice", "editdevice", "deldevice", "newlocation", "editlocation", "dellocation",
       "newbuilding", "editbuilding", "delbuilding", "newroom", "editroom", "delroom", "newroomrack",
-      "newrack", "editrack", "delrack", "placedev", "unplace", "newitem", "delitem", "edititem"].some((k) => t.dataset[k] != null))) return;
+      "newrack", "editrack", "delrack", "placedev", "unplace", "newitem", "delitem", "edititem", "newrackdev", "newlink", "editlink", "dellink", "rackface"].some((k) => t.dataset[k] != null))) return;
     // Racks
     if (t.dataset.openrack != null) { rackReturn = null; return showRack(+t.dataset.openrack); }
     if (t.dataset.roomrack != null) { rackReturn = { ...locNav }; return showRack(+t.dataset.roomrack); }
@@ -1609,6 +1668,18 @@ async function init() {
     if (t.dataset.delrack != null) { if (confirm("Delete this rack? Devices in it are kept but unplaced.")) { await post("/api/ipam/racks/" + t.dataset.delrack + "/delete"); if (locNav.room) await showRoom(locNav.room); else await showRacks(); } return; }
     if (t.dataset.placedev != null) return placeDialog(+t.dataset.placedev);
     if (t.dataset.newitem != null) return itemDialog(+t.dataset.newitem, null);
+    if (t.dataset.rackface != null) { rackFace = t.dataset.rackface; if (rackOpen) await showRack(rackOpen); return; }
+    // links between devices (3D rack view's device card)
+    if (t.dataset.newlink != null) return linkDialog(+t.dataset.newlink, null);
+    if (t.dataset.editlink != null) { const l = Loc3D.link(+t.dataset.editlink); if (l) return linkDialog(l.a, l); return; }
+    if (t.dataset.dellink != null) {
+      if (!confirm("Remove this link?")) return;
+      await post("/api/ipam/links/" + t.dataset.dellink + "/delete"); return Loc3D.show(Loc3D.here());
+    }
+    if (t.dataset.newrackdev != null && rackCache) {
+      const k = rackCache;
+      return deviceDialog(null, { org_id: k.org_id, location_id: k.location_id || k.loc_id }, () => showRack(k.id));
+    }
     if (t.dataset.delitem != null) { await post("/api/ipam/racks/items/" + t.dataset.delitem + "/delete"); if (rackOpen) await showRack(rackOpen); return; }
     const ei = t.closest("[data-edititem]");
     if (ei && !readonly) return itemDialog(rackOpen, (rackCache?.items || []).find((x) => x.id === +ei.dataset.edititem));

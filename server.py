@@ -1238,7 +1238,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ipam/locations":
                 return self.json({"locations": ipam.locations(org or q.get("org"))})
             if path == "/api/ipam/locations/tree":   # the full hierarchy, for the Locations tab's 3D view
-                return self.json({"locations": ipam.location_tree(org or q.get("org"))})
+                o = org or q.get("org")
+                return self.json({"locations": ipam.location_tree(o), "links": ipam.tree_links_for(o)})
             if m := re.fullmatch(r"/api/ipam/locations/(\d+)/buildings", path):
                 return self.json({"buildings": ipam.buildings(int(m.group(1)))})
             if m := re.fullmatch(r"/api/ipam/buildings/(\d+)/rooms", path):
@@ -1334,6 +1335,14 @@ class Handler(BaseHTTPRequestHandler):
             if m := re.fullmatch(r"/api/ipam/racks/items/(\d+)/delete", path):
                 rid, label = ipam.rack_item_delete(int(m.group(1)))
                 db.audit(who, "ipam rack item removed", label, self.client_ip(), detail=f"rack {rid}")
+                return self.json({"ok": True})
+            if path == "/api/ipam/links":   # add / change a cable between two devices (drawn in 3D)
+                lid, label = ipam.link_save(b, who)
+                db.audit(who, "ipam link saved", label, self.client_ip(), detail=f"link {lid}")
+                return self.json({"ok": True, "id": lid})
+            if m := re.fullmatch(r"/api/ipam/links/(\d+)/delete", path):
+                label = ipam.link_delete(int(m.group(1)))
+                db.audit(who, "ipam link removed", label, self.client_ip())
                 return self.json({"ok": True})
             if path == "/api/ipam/racks/unplace":
                 ipam.rack_unplace(int(b.get("device_id") or 0)); return self.json({"ok": True})

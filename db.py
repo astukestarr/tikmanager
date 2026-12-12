@@ -525,9 +525,19 @@ CREATE TABLE IF NOT EXISTS ipam_rack_items (           -- passive gear in a rack
   name TEXT, ports INTEGER, media TEXT,                 -- ports: patch panels / KVM switches; media: copper | fiber (patch panels)
   vented INTEGER NOT NULL DEFAULT 0,                    -- blanking panels: vented (perforated) or solid
   rack_u INTEGER NOT NULL, rack_height INTEGER NOT NULL DEFAULT 1, notes TEXT,
+  rack_face TEXT NOT NULL DEFAULT 'front',             -- front or rear rails
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL
 );
 CREATE INDEX IF NOT EXISTS ipam_rack_items_rack ON ipam_rack_items(rack_id);
+CREATE TABLE IF NOT EXISTS ipam_links (                -- a cable between two IPAM devices (switch uplinks, router to switch ...), drawn in 3D
+  id INTEGER PRIMARY KEY,
+  a_id INTEGER NOT NULL REFERENCES ipam_devices(id) ON DELETE CASCADE, a_port TEXT,
+  b_id INTEGER NOT NULL REFERENCES ipam_devices(id) ON DELETE CASCADE, b_port TEXT,
+  media TEXT NOT NULL DEFAULT 'copper',                 -- copper | fiber | dac | wireless
+  notes TEXT, created_by TEXT, created_at REAL NOT NULL, updated_at REAL
+);
+CREATE INDEX IF NOT EXISTS ipam_links_a ON ipam_links(a_id);
+CREATE INDEX IF NOT EXISTS ipam_links_b ON ipam_links(b_id);
 CREATE TABLE IF NOT EXISTS ipam_devices (             -- IPAM's own inventory of non-managed endpoints (phpIPAM "devices")
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, type_id INTEGER REFERENCES ipam_device_types(id) ON DELETE SET NULL,
   location_id INTEGER REFERENCES ipam_locations(id) ON DELETE SET NULL, org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL,
@@ -536,6 +546,7 @@ CREATE TABLE IF NOT EXISTS ipam_devices (             -- IPAM's own inventory of
   source_auto INTEGER NOT NULL DEFAULT 0,               -- 1: created by Sync (discovered infrastructure), 0: added by hand
   rack_id INTEGER REFERENCES ipam_racks(id) ON DELETE SET NULL,  -- placement: which rack, starting unit, height in U
   rack_u INTEGER, rack_height INTEGER NOT NULL DEFAULT 1,
+  rack_face TEXT NOT NULL DEFAULT 'front',             -- mounted on the rack's front or rear rails
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL
 );
 CREATE TABLE IF NOT EXISTS ipam_addresses (           -- individual host records / the live-usage overlay
@@ -591,9 +602,12 @@ class DB:
                     c.execute(f"ALTER TABLE ipam_subnets ADD COLUMN {col} {ddl}")
         if "ipam_devices" in tables:
             idcols = {r[1] for r in c.execute("PRAGMA table_info(ipam_devices)")}
-            for col, ddl in (("rack_id", "INTEGER"), ("rack_u", "INTEGER"), ("rack_height", "INTEGER NOT NULL DEFAULT 1")):
+            for col, ddl in (("rack_id", "INTEGER"), ("rack_u", "INTEGER"), ("rack_height", "INTEGER NOT NULL DEFAULT 1"),
+                             ("rack_face", "TEXT NOT NULL DEFAULT 'front'")):
                 if col not in idcols:
                     c.execute(f"ALTER TABLE ipam_devices ADD COLUMN {col} {ddl}")
+        if "ipam_rack_items" in tables and "rack_face" not in {r[1] for r in c.execute("PRAGMA table_info(ipam_rack_items)")}:
+            c.execute("ALTER TABLE ipam_rack_items ADD COLUMN rack_face TEXT NOT NULL DEFAULT 'front'")   # 4.26: rear-mounted gear
         if "ipam_racks" in tables and "room_id" not in {r[1] for r in c.execute("PRAGMA table_info(ipam_racks)")}:
             c.execute("ALTER TABLE ipam_racks ADD COLUMN room_id INTEGER REFERENCES ipam_rooms(id) ON DELETE SET NULL")
         if "ipam_racks" in tables:   # 4.25: rack type, height off the floor and where it stands in its room

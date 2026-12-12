@@ -780,13 +780,136 @@ class Ipam:
         if room_id:
             where.append("r.room_id=?"); args.append(int(room_id))
         wsql = ("WHERE " + " AND ".join(where)) if where else ""
-        return self.db.q(f"""SELECT r.*, l.name AS location, o.name AS org, rm.name AS room, b.name AS building,
-            (SELECT COUNT(*) FROM ipam_devices d WHERE d.rack_id=r.id AND d.rack_u IS NOT NULL) AS devices,
-            (SELECT COALESCE(SUM(d.rack_height), 0) FROM ipam_devices d WHERE d.rack_id=r.id AND d.rack_u IS NOT NULL)
-              + (SELECT COALESCE(SUM(i.rack_height), 0) FROM ipam_rack_items i WHERE i.rack_id=r.id) AS used_u
+        rows = self.db.q(f"""SELECT r.*, l.name AS location, o.name AS org, rm.name AS room, b.name AS building,
+            (SELECT COUNT(*) FROM ipam_devices d WHERE d.rack_id=r.id AND d.rack_u IS NOT NULL) AS devices
             FROM ipam_racks r LEFT JOIN ipam_locations l ON l.id=r.location_id LEFT JOIN orgs o ON o.id=r.org_id
             LEFT JOIN ipam_rooms rm ON rm.id=r.room_id LEFT JOIN ipam_buildings b ON b.id=rm.building_id
             {wsql} ORDER BY r.name""", args)
+        used = self._used_units()
+        return [{**r, "used_u": len(used.get(r["id"], ()))} for r in rows]
+
+    # Gear deep enough to fill a unit front to back: with it in place nothing fits on the other side. Everything else
+    # (switches, patch panels, blanks, PDUs ...) is shallow, so a unit can hold one at the front and one at the rear.
+    FULL_DEPTH_ICONS = ("server", "storage", "ups")
+    FULL_DEPTH_ITEMS = ("console", "shelf")
+
+    def _occupants(self, rid=None):
+        """Everything in racks: (rack_id, id, kind 'dev'|'item', name, u, h, face, full_depth)."""
+        w, a = ("WHERE d.rack_id=?", (int(rid),)) if rid else ("WHERE d.rack_id IS NOT NULL", ())
+        out = [(d["rack_id"], d["id"], "dev", d["name"], d["rack_u"], d["rack_height"] or 1, d["rack_face"] or "front",
+                (d["icon"] or "") in self.FULL_DEPTH_ICONS) for d in self.db.q(
+            f"""SELECT d.id, d.name, d.rack_id, d.rack_u, d.rack_height, d.rack_face, t.icon FROM ipam_devices d
+                LEFT JOIN ipam_device_types t ON t.id=d.type_id {w} AND d.rack_u IS NOT NULL""", a)]
+        w2 = w.replace("d.rack_id", "rack_id")
+        out += [(i["rack_id"], i["id"], "item", i["name"] or self.item_label(i), i["rack_u"], i["rack_height"] or 1, i["rack_face"] or "front",
+                 i["kind"] in self.FULL_DEPTH_ITEMS) for i in self.db.q(f"SELECT * FROM ipam_rack_items {w2}", a)]
+        return out
+
+    def _used_units(self):
+        """rack id -> the set of units with anything in them (front, rear or both - a unit counts once)."""
+        used = {}
+        for rid, _, _, _, u, h, _, _ in self._occupants():
+            used.setdefault(rid, set()).update(range(u, u + h))
+        return used
+
+    # --- links: cables between IPAM devices, for the 3D view ----------------------------------------------------------
+    LINK_MEDIA = ("copper", "fiber", "dac", "wireless")
+
+    def link_save(self, b, user):
+        """Add or change a link between two IPAM devices. Returns (id, "A - B")."""
+        lid = int(b["id"]) if b.get("id") else None
+        if lid and not self.db.one("SELECT id FROM ipam_links WHERE id=?", (lid,)):
+            raise IpamError("That link doesn't exist.")
+        try:
+            a, z = int(b.get("a_id") or 0), int(b.get("b_id") or 0)
+        except (TypeError, ValueError):
+            raise IpamError("Pick both devices.") from None
+        da = self.db.one("SELECT id, name, org_id FROM ipam_devices WHERE id=?", (a,))
+        dz = self.db.one("SELECT id, name, org_id FROM ipam_devices WHERE id=?", (z,))
+        if not da or not dz:
+            raise IpamError("Pick both devices.")
+        if a == z:
+            raise IpamError("A link needs two different devices.")
+        if da["org_id"] and dz["org_id"] and da["org_id"] != dz["org_id"]:
+            raise IpamError("Both devices must belong to the same client.")
+        f = dict(a_id=a, a_port=str(b.get("a_port") or "").strip()[:60] or None, b_id=z, b_port=str(b.get("b_port") or "").strip()[:60] or None,
+                 media=b.get("media") if b.get("media") in self.LINK_MEDIA else "copper", notes=str(b.get("notes") or "")[:500] or None,
+                 updated_at=self._now())
+        if lid:
+            self.db.run(f"UPDATE ipam_links SET {', '.join(f'{k}=?' for k in f)} WHERE id=?", (*f.values(), lid))
+        else:
+            lid = self.db.run(f"INSERT INTO ipam_links (created_by, created_at, {', '.join(f)}) VALUES (?,?,{','.join('?' * len(f))})",
+                              (user, f["updated_at"], *f.values()))
+        return lid, f"{da['name']} - {dz['name']}"
+
+    def link_org(self, lid):
+        """The client a link belongs to (for scoping), and its label."""
+        r = self.db.one("""SELECT a.org_id AS oa, z.org_id AS oz, a.name AS an, z.name AS zn FROM ipam_links k
+            JOIN ipam_devices a ON a.id=k.a_id JOIN ipam_devices z ON z.id=k.b_id WHERE k.id=?""", (int(lid),))
+        if not r:
+            raise IpamError("That link doesn't exist.")
+        return r["oa"] or r["oz"], f"{r['an']} - {r['zn']}"
+
+    def link_delete(self, lid):
+        _, label = self.link_org(lid)
+        self.db.run("DELETE FROM ipam_links WHERE id=?", (int(lid),))
+        return label
+
+    def tree_links(self, units):
+        """Links between the placed devices in the 3D tree (units: their rows): the ones added by hand, plus ones TikManager
+        found itself - a managed router's stored MikroTik neighbours (MNDP / LLDP, refreshed every 15 minutes) matched to
+        another placed device by its management IP, its name or its managed router's name. Found ones that duplicate a
+        hand-made link are left out."""
+        ids = {u["id"] for u in units}
+        if not ids:
+            return []
+        qs = ",".join("?" * len(ids))
+        out, pairs = [], set()
+        for k in self.db.q(f"SELECT * FROM ipam_links WHERE a_id IN ({qs}) AND b_id IN ({qs})", (*ids, *ids)):
+            out.append({"id": k["id"], "a": k["a_id"], "a_port": k["a_port"], "b": k["b_id"], "b_port": k["b_port"],
+                        "media": k["media"], "notes": k["notes"], "auto": False})
+            pairs.add(frozenset((k["a_id"], k["b_id"])))
+        managed = [u for u in units if u.get("device_id")]
+        if not managed:
+            return out
+        devs = {d["id"]: d for d in self.db.q(f"SELECT id, name, identity, neighbors FROM devices WHERE id IN ({','.join('?' * len(managed))})",
+                                                tuple(u["device_id"] for u in managed))}
+        by_ip, by_name = {}, {}
+        for u in units:
+            if u.get("management_ip"):
+                by_ip[str(u["management_ip"]).split("/")[0].strip()] = u["id"]
+            by_name.setdefault(str(u["name"] or "").strip().lower(), u["id"])
+            d = devs.get(u.get("device_id"))
+            for n in (d or {}).get("name"), (d or {}).get("identity"):
+                if n:
+                    by_name.setdefault(str(n).strip().lower(), u["id"])
+        for u in managed:
+            try:
+                nbs = json.loads((devs.get(u["device_id"]) or {}).get("neighbors") or "[]")
+            except ValueError:
+                continue
+            for nb in nbs:
+                other = None
+                for a in (nb.get("address4"), nb.get("address")):
+                    if a and str(a).split("/")[0] in by_ip:
+                        other = by_ip[str(a).split("/")[0]]; break
+                if other is None:
+                    other = by_name.get(str(nb.get("identity") or "").strip().lower())
+                if other is None or other == u["id"] or frozenset((u["id"], other)) in pairs:
+                    continue
+                pairs.add(frozenset((u["id"], other)))
+                out.append({"id": None, "a": u["id"], "a_port": (nb.get("interface") or "").split(",")[0] or None, "b": other,
+                            "b_port": nb.get("interface-name") or None, "media": "copper", "notes": None, "auto": True})
+        return out
+
+    def tree_links_for(self, org_id=None):
+        """tree_links() for every placed device the 3D tree shows (one client, or all)."""
+        where = "AND l.org_id=?" if org_id else ""
+        units = self.db.q(f"""SELECT d.id, d.name, d.management_ip, CASE WHEN m.state='adopted' THEN d.device_id END AS device_id
+            FROM ipam_devices d LEFT JOIN devices m ON m.id=d.device_id JOIN ipam_racks k ON k.id=d.rack_id
+            JOIN ipam_rooms rm ON rm.id=k.room_id JOIN ipam_buildings b ON b.id=rm.building_id JOIN ipam_locations l ON l.id=b.location_id
+            WHERE d.rack_u IS NOT NULL {where}""", (int(org_id),) if org_id else ())
+        return self.tree_links([dict(u) for u in units])
 
     def location_tree(self, org_id=None):
         """The whole Location > Building > Room > Rack > placed device hierarchy in one go, for the Locations tab's 3D
@@ -803,25 +926,27 @@ class Ipam:
             k.pos_x_cm, k.pos_y_cm, k.facing FROM ipam_racks k
             JOIN ipam_rooms rm ON rm.id=k.room_id JOIN ipam_buildings b ON b.id=rm.building_id
             JOIN ipam_locations l ON l.id=b.location_id {where} ORDER BY k.name""", args)
-        units = self.db.q(f"""SELECT d.id, d.name, d.rack_id, d.rack_u, d.rack_height, d.management_ip, d.device_id,
+        units = self.db.q(f"""SELECT d.id, d.name, d.rack_id, d.rack_u, d.rack_height, d.rack_face, d.management_ip, d.device_id,
             t.name AS type, t.icon AS type_icon, m.model, m.online, m.state
             FROM ipam_devices d LEFT JOIN ipam_device_types t ON t.id=d.type_id LEFT JOIN devices m ON m.id=d.device_id
             JOIN ipam_racks k ON k.id=d.rack_id JOIN ipam_rooms rm ON rm.id=k.room_id JOIN ipam_buildings b ON b.id=rm.building_id
             JOIN ipam_locations l ON l.id=b.location_id {where + (' AND' if where else 'WHERE')} d.rack_u IS NOT NULL
             ORDER BY d.rack_u DESC""", args)
-        items = self.db.q(f"""SELECT i.id, i.rack_id, i.kind, i.name, i.ports, i.media, i.vented, i.rack_u, i.rack_height
+        items = self.db.q(f"""SELECT i.id, i.rack_id, i.kind, i.name, i.ports, i.media, i.vented, i.rack_u, i.rack_height, i.rack_face
             FROM ipam_rack_items i JOIN ipam_racks k ON k.id=i.rack_id JOIN ipam_rooms rm ON rm.id=k.room_id
             JOIN ipam_buildings b ON b.id=rm.building_id JOIN ipam_locations l ON l.id=b.location_id {where} ORDER BY i.rack_u DESC""", args)
         by = lambda rows, key: {r[key]: [] for r in rows}
         rack_items = by(racks, "id")
         for i in items:   # patch panels, blanks, KVM ... (drawn in the rack, not counted as devices)
             rack_items.setdefault(i["rack_id"], []).append({**{c: i[c] for c in ("id", "kind", "name", "ports", "media", "vented", "rack_u")},
-                                                            "rack_height": i["rack_height"] or 1, "label": self.item_label(i)})
+                                                            "rack_height": i["rack_height"] or 1, "label": self.item_label(i),
+                                                            "rack_face": i["rack_face"] or "front", "full_depth": i["kind"] in self.FULL_DEPTH_ITEMS})
         rack_units = by(racks, "id")
         for u in units:
             linked = u["device_id"] and u["state"] == "adopted"
             rack_units.setdefault(u["rack_id"], []).append({
                 "id": u["id"], "name": u["name"], "rack_u": u["rack_u"], "rack_height": u["rack_height"] or 1,
+                "rack_face": u["rack_face"] or "front", "full_depth": (u["type_icon"] or "") in self.FULL_DEPTH_ICONS,
                 "management_ip": u["management_ip"], "type": u["type"], "icon": u["type_icon"] or "other",
                 "model": u["model"] if linked else None, "device_id": u["device_id"] if linked else None,
                 "status": ("up" if u["online"] else "down") if linked else None})
@@ -830,7 +955,7 @@ class Ipam:
             us, its = rack_units.get(k["id"], []), rack_items.get(k["id"], [])
             room_racks[k["room_id"]].append({**{c: k[c] for c in ("id", "name", "size_u", "description", "notes", "form", "enclosed",
                                                                   "floor_gap_cm", "pos_x_cm", "pos_y_cm", "facing", "room_id")},
-                                             "used_u": sum(u["rack_height"] for u in us) + sum(i["rack_height"] for i in its),
+                                             "used_u": len({n for x in us + its for n in range(x["rack_u"], x["rack_u"] + x["rack_height"])}),
                                              "units": us, "items": its})
         bldg_rooms = by(bldgs, "id")
         for rm in rooms:
@@ -889,9 +1014,11 @@ class Ipam:
         if not r:
             raise IpamError("That rack doesn't exist.")
         out = dict(r)
-        out["units"] = self.db.q("""SELECT d.id, d.name, d.rack_u, d.rack_height, d.management_ip, t.name AS type
+        out["units"] = [{**d, "full_depth": (d["icon"] or "") in self.FULL_DEPTH_ICONS} for d in self.db.q(
+            """SELECT d.id, d.name, d.rack_u, d.rack_height, d.rack_face, d.management_ip, t.name AS type, t.icon
             FROM ipam_devices d LEFT JOIN ipam_device_types t ON t.id=d.type_id
-            WHERE d.rack_id=? AND d.rack_u IS NOT NULL ORDER BY d.rack_u DESC""", (int(rid),))
+            WHERE d.rack_id=? AND d.rack_u IS NOT NULL ORDER BY d.rack_u DESC""", (int(rid),))]
+        out["used_u"] = len(self._used_units().get(int(rid), ()))
         out["items"] = self.rack_items(rid)
         return out
 
@@ -900,8 +1027,9 @@ class Ipam:
                   "cable": "Cable manager", "shelf": "Shelf"}
 
     def rack_items(self, rid):
-        return self.db.q("SELECT id, kind, name, ports, media, vented, rack_u, rack_height, notes FROM ipam_rack_items "
-                         "WHERE rack_id=? ORDER BY rack_u DESC", (int(rid),))
+        return [{**i, "full_depth": i["kind"] in self.FULL_DEPTH_ITEMS} for i in self.db.q(
+            "SELECT id, kind, name, ports, media, vented, rack_u, rack_height, rack_face, notes FROM ipam_rack_items "
+            "WHERE rack_id=? ORDER BY rack_u DESC", (int(rid),))]
 
     @classmethod
     def item_label(cls, it):
@@ -915,8 +1043,9 @@ class Ipam:
             return "Vented blanking panel" if it.get("vented") else "Blanking panel"
         return cls.ITEM_KINDS.get(k, "Rack item")
 
-    def _check_free(self, rid, u, h, skip_device=None, skip_item=None):
-        """Raise if units u..u+h-1 don't fit rack rid or are taken by a device or another item."""
+    def _check_free(self, rid, u, h, skip_device=None, skip_item=None, face="front", full=False):
+        """Raise if units u..u+h-1 don't fit rack rid or are taken by a device or another item. Something on the other
+        side (front / rear) only gets in the way when either of the two is full depth."""
         r = self.db.one("SELECT size_u FROM ipam_racks WHERE id=?", (int(rid),))
         if not r:
             raise IpamError("That rack doesn't exist.")
@@ -924,14 +1053,15 @@ class Ipam:
             raise IpamError(f"Height must be 1-{r['size_u']} U.")
         if u < 1 or u + h - 1 > r["size_u"]:
             raise IpamError(f"Something {h}U tall at U{u} won't fit in a {r['size_u']}U rack.")
-        taken = [(o["name"], o["rack_u"], o["rack_height"]) for o in self.db.q(
-            "SELECT id, name, rack_u, rack_height FROM ipam_devices WHERE rack_id=? AND rack_u IS NOT NULL", (int(rid),)) if o["id"] != skip_device]
-        taken += [(o["name"] or self.item_label(o), o["rack_u"], o["rack_height"]) for o in self.db.q(
-            "SELECT * FROM ipam_rack_items WHERE rack_id=?", (int(rid),)) if o["id"] != skip_item]
-        for name, lo, oh in taken:
+        if face == "rear" and self.db.one("SELECT form FROM ipam_racks WHERE id=?", (int(rid),))["form"] != "four_post":
+            raise IpamError("Only a 4-post rack has rear rails.")
+        for _, oid, kind, name, lo, oh, oface, ofull in self._occupants(rid):
+            if (kind == "dev" and oid == skip_device) or (kind == "item" and oid == skip_item):
+                continue
             hi = lo + oh - 1
-            if not (u + h - 1 < lo or u > hi):
-                raise IpamError(f"U{u}-U{u + h - 1} overlaps {name} (U{lo}-U{hi}).")
+            if not (u + h - 1 < lo or u > hi) and (oface == face or full or ofull):
+                side = "" if oface == face else (" at the " + oface)
+                raise IpamError(f"U{u}-U{u + h - 1} overlaps {name} (U{lo}-U{hi}{side}).")
 
     def rack_item_save(self, b, user):
         """Add or change a rack item (and move it: rack_u / rack_height). Returns (id, label)."""
@@ -952,11 +1082,12 @@ class Ipam:
             raise IpamError("Unit, height and ports must be whole numbers.") from None
         if ports is not None and not 1 <= ports <= 288:
             raise IpamError("Ports must be between 1 and 288.")
-        self._check_free(rid, u, h, skip_item=iid)
+        face = "rear" if b.get("rack_face") == "rear" else "front"
+        self._check_free(rid, u, h, skip_item=iid, face=face, full=kind in self.FULL_DEPTH_ITEMS)
         f = dict(kind=kind, name=str(b.get("name") or "").strip()[:120] or None,
                  ports=ports if kind in ("patch", "kvm") else None,
                  media=(b.get("media") if b.get("media") in ("copper", "fiber") else "copper") if kind == "patch" else None,
-                 vented=1 if (kind == "blank" and b.get("vented")) else 0, rack_u=u, rack_height=h,
+                 vented=1 if (kind == "blank" and b.get("vented")) else 0, rack_u=u, rack_height=h, rack_face=face,
                  notes=str(b.get("notes") or "")[:1000] or None, updated_at=self._now())
         if iid:
             self.db.run(f"UPDATE ipam_rack_items SET {', '.join(f'{k}=?' for k in f)} WHERE id=?", (*f.values(), iid))
@@ -990,6 +1121,8 @@ class Ipam:
                     description=str(b.get("description") or "")[:300] or None,
                     notes=str(b.get("notes") or "")[:2000] or None, updated_at=now)
         sets.update(self._rack_physical(b))
+        if sid and sets.get("form", "four_post") != "four_post" and any(o[6] == "rear" for o in self._occupants(int(sid))):
+            raise IpamError("Only a 4-post rack has rear rails - move the gear on the rear to the front first.")
         # A rack's room is authoritative: setting it pins the rack's location/client to that room's. Clearing it (or the
         # legacy location/client path) only touches a field the caller actually sent, so a plain name/size edit never detaches.
         if "room_id" in b and b.get("room_id"):
@@ -1091,8 +1224,10 @@ class Ipam:
         if not r or not d:
             raise IpamError("Rack or device not found.")
         u, h = int(b.get("rack_u") or 0), int(b.get("rack_height") or 1)
-        self._check_free(rid, u, h, skip_device=did)   # devices and rack items (patch panels, blanks ...) share the units
-        self.db.run("UPDATE ipam_devices SET rack_id=?, rack_u=?, rack_height=?, updated_at=? WHERE id=?", (rid, u, h, self._now(), did))
+        face = "rear" if b.get("rack_face") == "rear" else "front"
+        t = self.db.one("SELECT icon FROM ipam_device_types WHERE id=?", (d["type_id"],)) if d["type_id"] else None
+        self._check_free(rid, u, h, skip_device=did, face=face, full=bool(t and t["icon"] in self.FULL_DEPTH_ICONS))   # devices and items share units
+        self.db.run("UPDATE ipam_devices SET rack_id=?, rack_u=?, rack_height=?, rack_face=?, updated_at=? WHERE id=?", (rid, u, h, face, self._now(), did))
         return {"id": did}
 
     def rack_unplace(self, did):

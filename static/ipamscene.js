@@ -26,7 +26,7 @@ window.Loc3D = (function () {
   const FORM_NAME = { four_post: "4-post", two_post: "2-post relay rack", wall: "Wall-mount" };
   const FACE_NAME = { 0: "front wall", 90: "left wall", 180: "back wall", 270: "right wall" };
 
-  let data = [], path = [], selDev = null, selItem = null, orgColor = {};   // selItem: a patch panel / blank ... picked in the rack view
+  let data = [], links = [], path = [], selDev = null, selItem = null, orgColor = {};   // links: cables between placed devices   // selItem: a patch panel / blank ... picked in the rack view
   let root, stage, cam, world, side, crumbsBar, legend, tip;
   const view = { rx: 60, rz: -30, zoom: 1, panZ: 0 };
   let fitZoom = 1, labels = [], busy = false, bound = false;
@@ -42,6 +42,19 @@ window.Loc3D = (function () {
   const uSpan = (u) => "U" + u.rack_u + (u.rack_height > 1 ? "–" + (u.rack_u + u.rack_height - 1) : "");
   const key = (kind, o) => kind + ":" + o.id;
   const measured = (r) => !!(r.width_cm && r.depth_cm);
+  // where each placed device is: id -> {u, k (rack), r (room)}
+  function placed() {
+    const at = {};
+    for (const l of data) for (const b of l.buildings) for (const r of b.rooms) for (const k of r.racks) for (const u of k.units) at[u.id] = { u, k, r, l };
+    return at;
+  }
+  const LINK_MEDIA = { copper: "Copper", fiber: "Fiber", dac: "DAC / twinax", wireless: "Wireless" };
+  const linksOf = (u) => links.filter((l) => l.a === u.id || l.b === u.id);
+  function linkTip(l, at) {
+    const end = (id, port) => { const p = at[id]; return p ? p.u.name + (port ? " " + port : "") : "?"; };
+    return [end(l.a, l.a_port) + " ↔ " + end(l.b, l.b_port),
+      [LINK_MEDIA[l.media] || "Copper", l.auto ? "found by neighbour discovery" : ""].filter(Boolean).join(" · "), l.notes || ""];
+  }
   function rackKind(k) {
     const f = FORM_NAME[k.form] || FORM_NAME.four_post;
     return k.form === "two_post" ? f : f + " · " + (k.enclosed ? "enclosed" : "open frame");
@@ -135,7 +148,7 @@ window.Loc3D = (function () {
       B(0, 0, plinth, w, d, 2, "frame", { tip: tp });
       const roof = B(0, 0, dm.h - 3, w, d, 3, "frame roof", { tip: tp });
       B(0, 0, plinth, 2, d, dm.h - plinth, "frame panel", { tip: tp }); B(w - 2, 0, plinth, 2, d, dm.h - plinth, "frame panel", { tip: tp });
-      B(2, 0, plinth, w - 4, 2, dm.h - plinth, "frame panel", { tip: tp });
+      B(2, 0, plinth, w - 4, 2, dm.h - plinth, "frame panel" + (opts.detail && k.form === "four_post" ? " glass" : ""), { tip: tp });   // back door: see-through up close, so rear gear shows
       z0 = plinth + 4; yF = d - (k.form === "wall" ? 4 : 8); maxDep = yF - 4;
       B(dx0 - 3, yF, z0, 3, 2, units, "frame rail", { tip: tp }); B(dx0 + RAIL_W, yF, z0, 3, 2, units, "frame rail", { tip: tp });
       if (opts.fill) {
@@ -157,14 +170,16 @@ window.Loc3D = (function () {
       for (const y of [6, yF]) { B(dx0 - 4, y, 0, RAIL_W + 8, 4, 3, "frame", { tip: tp }); B(dx0 - 4, y, dm.h - 3, RAIL_W + 8, 4, 3, "frame", { tip: tp }); }
     }
     // the devices, each on its units
-    const covered = new Set();
+    const covered = new Set();   // units taken at the front (rear gear only counts when it's full depth)
+    // gear on the rear rails (4-post racks) hangs from the back, its face toward the back of the rack
+    const yR = k.form === "four_post" ? 8 : null, rear = (x) => yR != null && x.rack_face === "rear";
     for (const u of k.units) {
-      for (let i = u.rack_u; i < u.rack_u + u.rack_height; i++) covered.add(i);
+      if (!rear(u) || u.full_depth) for (let i = u.rack_u; i < u.rack_u + u.rack_height; i++) covered.add(i);
       const dep = Math.min(maxDep, tdep(u)), hk = opts.detail ? key("dev", u) : opts.goKey;
-      const b = B(dx0, yF - dep, z0 + (u.rack_u - 1) * U_CM + 0.15, RAIL_W, dep, u.rack_height * U_CM - 0.3, "dev" + (opts.detail ? " full" : "") + (u.status ? " " + u.status : ""),
+      const b = B(dx0, rear(u) ? yR : yF - dep, z0 + (u.rack_u - 1) * U_CM + 0.15, RAIL_W, dep, u.rack_height * U_CM - 0.3, "dev" + (opts.detail ? " full" : "") + (u.status ? " " + u.status : "") + (rear(u) ? " rear" : ""),
         { color: tcol(u), go: hk, hid: hk,
-          tip: [u.name, [u.type, u.model].filter(Boolean).join(" · "), [k.name + " " + uSpan(u), u.management_ip, u.status === "down" ? "offline" : u.status === "up" ? "online" : ""].filter(Boolean).join(" · ")] });
-      const fr = b.faces.front;
+          tip: [u.name, [u.type, u.model].filter(Boolean).join(" · "), [k.name + " " + uSpan(u) + (rear(u) ? " (rear)" : ""), u.management_ip, u.status === "down" ? "offline" : u.status === "up" ? "online" : ""].filter(Boolean).join(" · ")] });
+      const fr = rear(u) ? b.faces.back : b.faces.front;
       if (opts.detail) {
         fr.appendChild(el("span", "nm", u.name));
         fr.appendChild(el("span", ["router", "switch", "firewall", "gateway"].includes(u.icon) ? "ports" : "gap"));
@@ -174,21 +189,40 @@ window.Loc3D = (function () {
     }
     // patch panels, blanking panels, KVM, monitors, cable managers, shelves - each drawn as what it is
     for (const it of k.items || []) {
-      for (let i = it.rack_u; i < it.rack_u + it.rack_height; i++) covered.add(i);
+      if (!rear(it) || it.full_depth) for (let i = it.rack_u; i < it.rack_u + it.rack_height; i++) covered.add(i);
       const dep = Math.min(maxDep, ITEM_DEPTH[it.kind] || 10), hk = opts.detail ? key("item", it) : opts.goKey, z = z0 + (it.rack_u - 1) * U_CM;
-      const tp = [it.name || it.label, [it.name ? it.label : "", uSpan(it)].filter(Boolean).join(" · ")];
-      if (it.kind === "shelf") {   // a tray: thin floor at the bottom of its units, a lip at the front
-        B(dx0, yF - dep, z + 0.2, RAIL_W, dep, 0.6, "item shelf", { go: hk, hid: hk, tip: tp });
-        B(dx0, yF - 1, z + 0.2, RAIL_W, 1, Math.min(3, it.rack_height * U_CM - 0.4), "item shelf", { go: hk, hid: hk, tip: tp });
+      const tp = [it.name || it.label, [it.name ? it.label : "", uSpan(it) + (rear(it) ? " (rear)" : "")].filter(Boolean).join(" · ")];
+      if (it.kind === "shelf") {   // a tray: thin floor at the bottom of its units, a lip at the front (or back, on the rear rails)
+        B(dx0, rear(it) ? yR : yF - dep, z + 0.2, RAIL_W, dep, 0.6, "item shelf", { go: hk, hid: hk, tip: tp });
+        B(dx0, rear(it) ? yR : yF - 1, z + 0.2, RAIL_W, 1, Math.min(3, it.rack_height * U_CM - 0.4), "item shelf", { go: hk, hid: hk, tip: tp });
         continue;
       }
-      const b = B(dx0 - (it.kind === "cable" ? 2 : 0), yF - dep, z + 0.15, RAIL_W + (it.kind === "cable" ? 4 : 0), dep + (it.kind === "cable" ? 6 : 0),
+      const b = B(dx0 - (it.kind === "cable" ? 2 : 0), rear(it) ? yR - (it.kind === "cable" ? 6 : 0) : yF - dep, z + 0.15, RAIL_W + (it.kind === "cable" ? 4 : 0), dep + (it.kind === "cable" ? 6 : 0),
         it.rack_height * U_CM - 0.3, "item " + it.kind + (it.vented ? " vented" : "") + (it.kind === "patch" && it.ports > 24 && it.rack_height === 1 ? " dense" : ""),
         { go: hk, hid: hk, tip: tp });
-      if (opts.detail && U_CM * sc * it.rack_height >= 11 && it.kind !== "blank") b.faces.front.appendChild(el("span", "nm", it.name || shortItem(it)));
+      if (rear(it)) b.classList.add("rear");
+      if (opts.detail && U_CM * sc * it.rack_height >= 11 && it.kind !== "blank") (rear(it) ? b.faces.back : b.faces.front).appendChild(el("span", "nm", it.name || shortItem(it)));
       if (opts.detail && selItem && selItem.id === it.id) b.classList.add("sel");
     }
-    if (opts.detail) {
+    if (opts.detail) {   // cables between devices in this rack: down the right-hand side, with a stub into each device
+      const at = placed(), mid = (u) => z0 + (u.rack_u - 1 + u.rack_height / 2) * U_CM;
+      links.filter((l) => at[l.a]?.k === k && at[l.b]?.k === k).forEach((l, i) => {
+        const za = mid(at[l.a].u), zb = mid(at[l.b].u), lo = Math.min(za, zb), x = dx0 + RAIL_W + 0.6 + (i % 4) * 1.1, y = yF + 0.6 + (i % 4) * 0.5;
+        const ex = { go: null, hid: "link:" + links.indexOf(l), tip: linkTip(l, at) }, c = "cable " + (l.media || "copper") + (l.auto ? " auto" : "");
+        B(x, y, lo, 0.9, 0.9, Math.abs(za - zb) + 0.9, c, ex);
+        B(dx0 + RAIL_W - 6, y, za, x - (dx0 + RAIL_W - 6) + 0.9, 0.9, 0.9, c, ex);
+        B(dx0 + RAIL_W - 6, y, zb, x - (dx0 + RAIL_W - 6) + 0.9, 0.9, 0.9, c, ex);
+      });
+      // cables to other racks: from the device up the right-hand side and out through the top
+      const top = z0 + units + 6;
+      links.filter((l) => (at[l.a]?.k === k) !== (at[l.b]?.k === k) && at[l.a] && at[l.b]).forEach((l, i) => {
+        const mine = at[l.a].k === k ? at[l.a] : at[l.b], far = mine === at[l.a] ? at[l.b] : at[l.a], z = mid(mine.u);
+        const x = dx0 + RAIL_W + 4.6 + (i % 4) * 1.1, y = yF + 0.6 + (i % 4) * 0.5;
+        const ex = { go: null, hid: "link:" + links.indexOf(l), tip: [...linkTip(l, at), "to " + far.k.name + (far.r !== mine.r ? " (" + far.r.name + ")" : "")] };
+        const c = "cable " + (l.media || "copper") + (l.auto ? " auto" : "");
+        B(x, y, z, 0.9, 0.9, top - z, c, ex);
+        B(dx0 + RAIL_W - 6, y, z, x - (dx0 + RAIL_W - 6) + 0.9, 0.9, 0.9, c, ex);
+      });
       for (let u = 1; u <= k.size_u; u++) if (!covered.has(u)) {   // free units: an open slot, so real blanking panels stand out
         const b = B(dx0, yF - 1, z0 + (u - 1) * U_CM, RAIL_W, 1, U_CM, "dev empty", { sides: "f", go: null, hid: null,
           tip: ["U" + u + " free", readonly ? "" : "Open the elevation to place a device, patch panel or blank here"] });
@@ -309,6 +343,26 @@ window.Loc3D = (function () {
       maxTop = Math.max(maxTop, gap + dm.h);
     });
     if (arrange) markClashes();
+    else {   // cables between racks in this room: up out of the roof, across at tray height (right angles), down into the other
+      const at = placed(), trayZ = Math.min(lay.H - 15, maxTop + 35), trays = [];
+      const spot = (k) => ({ x: x0 + lay.spots[k.id].x, y: y0 + lay.spots[k.id].y, z: (k.floor_gap_cm || 0) + rackDims(k).h });
+      links.filter((l) => at[l.a]?.r === r && at[l.b]?.r === r && at[l.a].k !== at[l.b].k).forEach((l, i) => {
+        const A = spot(at[l.a].k), Z = spot(at[l.b].k), o = ((i % 7) - 3) * 4, t = 3, zt = trayZ + (i % 3) * 3;
+        const ex = { hid: "link:" + links.indexOf(l), tip: linkTip(l, at), cls: "cable " + (l.media || "copper") + (l.auto ? " auto" : "") };
+        const seg = (x, y, z, w, d, h) => box({ x, y, z, w: Math.max(w, t), d: Math.max(d, t), h: Math.max(h, t), ...ex });
+        const ax = A.x + o, ay = A.y + o, zx = Z.x + o, zy = Z.y + o;
+        seg(ax, ay, A.z, t, t, zt - A.z);                                  // up from rack A
+        seg(Math.min(ax, zx), ay, zt, Math.abs(zx - ax) + t, t, t);        // across (x)
+        seg(zx, Math.min(ay, zy), zt, t, Math.abs(zy - ay) + t, t);        // across (y)
+        if (Math.abs(zx - ax) > 1) trays.push([Math.min(A.x, Z.x) - 15, A.y - 15, Math.abs(Z.x - A.x) + 30, 30]);
+        if (Math.abs(zy - ay) > 1) trays.push([Z.x - 15, Math.min(A.y, Z.y) - 15, 30, Math.abs(Z.y - A.y) + 30]);
+        seg(zx, zy, Z.z, t, t, zt - Z.z);                                  // down into rack B
+      });
+      // the ladder tray the cables ride in (one per run; overlapping runs share it)
+      const seen = new Set();
+      trays.forEach(([x, y, w, d]) => { const kk = [x, y, w, d].map(Math.round).join(","); if (seen.has(kk)) return; seen.add(kk);
+        box({ x, y, z: trayZ - 3, w, d, h: 2, cls: "tray", tip: ["Cable tray", "at " + fmtLen(trayZ) + " off the floor"] }); });
+    }
     const sc = { rx: 62, rz: -22, span: Math.max(W, D, maxTop * 1.7) + 220, top: "62%" };
     if (arrange) Object.assign(sc, { rx: 38, rz: 0, span: Math.max(W, D) + 160, top: "55%" });
     if (!r.racks.length) sc.empty = "No racks in this room yet.";
@@ -562,11 +616,11 @@ window.Loc3D = (function () {
       side.appendChild(sect("Devices, top to bottom"));
       if (!c.units.length) list.appendChild(el("p", "muted small l3-none", "Nothing placed in this rack yet."));
       c.units.forEach((u) => list.appendChild(row(key("dev", u), tcol(u), u.name,
-        [uSpan(u), u.type, u.management_ip].filter(Boolean).join(" · "), u.status ? pill(u.status) : el("span"))));
+        [uSpan(u) + (u.rack_face === "rear" ? " rear" : ""), u.type, u.management_ip].filter(Boolean).join(" · "), u.status ? pill(u.status) : el("span"))));
       if ((c.items || []).length) {   // patch panels, blanks, KVM ...
         list.appendChild(el("div", "l3-sect l3-sect-in", "Panels & accessories"));
         c.items.forEach((it) => list.appendChild(row(key("item", it), "#59616d", it.name || it.label,
-          [uSpan(it), it.name ? it.label : ""].filter(Boolean).join(" · "), el("span"))));
+          [uSpan(it) + (it.rack_face === "rear" ? " rear" : ""), it.name ? it.label : ""].filter(Boolean).join(" · "), el("span"))));
       }
     }
     if (acts.childNodes.length) hd.appendChild(acts);
@@ -616,7 +670,7 @@ window.Loc3D = (function () {
     sw.style.background = "#59616d"; h.appendChild(sw); h.appendChild(document.createTextNode(it.name || it.label)); card.appendChild(h);
     const kv = el("dl", "l3-kv");
     const add = (k, v) => { if (!v) return; kv.appendChild(el("dt", null, k)); kv.appendChild(el("dd", null, v)); };
-    add("Type", it.label); add("Position", uSpan(it) + " (" + it.rack_height + "U)");
+    add("Type", it.label); add("Position", uSpan(it) + " (" + it.rack_height + "U)" + (it.rack_face === "rear" ? " · rear rails" : ""));
     if (it.kind === "patch") add("Media", it.media === "fiber" ? "Fiber" : "Copper (RJ45)");
     card.appendChild(kv);
     if (!readonly) card.appendChild(el("p", "muted small", "Change or move it from the elevation (Open elevation)."));
@@ -629,12 +683,34 @@ window.Loc3D = (function () {
     card.appendChild(h);
     const kv = el("dl", "l3-kv");
     const add = (k, v, mono) => { if (!v) return; kv.appendChild(el("dt", null, k)); kv.appendChild(el("dd", mono ? "mono" : null, v)); };
-    add("Type", u.type || "Other"); add("Model", u.model); add("Position", uSpan(u) + " (" + u.rack_height + "U)");
+    add("Type", u.type || "Other"); add("Model", u.model); add("Position", uSpan(u) + " (" + u.rack_height + "U)" + (u.rack_face === "rear" ? " · rear rails" : ""));
     add("Mgmt IP", u.management_ip, true);
     add("Status", u.status ? (u.status === "up" ? "Online (managed router)" : "Offline (managed router)") : "Not linked to a managed router");
     card.appendChild(kv);
-    if (u.device_id) {
-      const a = el("div", "l3-acts"), link = el("a", "btn tiny", "Open router"); link.href = "/#router/" + u.device_id; a.appendChild(link); card.appendChild(a);
+    const a = el("div", "l3-acts");
+    if (u.device_id) { const link = el("a", "btn tiny", "Open router"); link.href = "/#router/" + u.device_id; a.appendChild(link); }
+    if (!readonly) a.appendChild(actBtn("+ Link", "newlink", u.id));
+    if (a.childNodes.length) card.appendChild(a);
+    const mine = linksOf(u), at = placed();
+    if (mine.length) {   // its cables: where each one goes
+      card.appendChild(el("div", "l3-sect l3-sect-in", "Links"));
+      const ul = el("div", "l3-links");
+      mine.forEach((l) => {
+        const far = l.a === u.id ? l.b : l.a, myPort = l.a === u.id ? l.a_port : l.b_port, farPort = l.a === u.id ? l.b_port : l.a_port, p = at[far];
+        const row = el("div", "l3-link " + (l.media || "copper")); row.dataset.hid = "link:" + links.indexOf(l);
+        row.appendChild(el("span", "sw"));
+        const tx = el("span", "tx");
+        tx.appendChild(el("b", null, (myPort ? myPort + " → " : "→ ") + (p ? p.u.name : "?") + (farPort ? " " + farPort : "")));
+        tx.appendChild(el("span", null, [LINK_MEDIA[l.media] || "Copper", p ? (p.k.name + (p.r !== at[u.id]?.r ? " · " + p.r.name : "")) : "",
+          l.auto ? "found automatically" : ""].filter(Boolean).join(" · ")));
+        row.appendChild(tx);
+        if (!readonly && !l.auto) {
+          const ed = el("button", "btn tiny", "Edit"); ed.type = "button"; ed.dataset.editlink = l.id; row.appendChild(ed);
+          const x = el("button", "btn tiny", "×"); x.type = "button"; x.dataset.dellink = l.id; x.title = "Remove this link"; row.appendChild(x);
+        }
+        ul.appendChild(row);
+      });
+      card.appendChild(ul);
     }
     return card;
   }
@@ -749,7 +825,7 @@ window.Loc3D = (function () {
     m.textContent = ""; m.appendChild(el("p", "muted pad", "Loading…"));
     let r;
     try { r = await api("/api/ipam/locations/tree"); } catch (e) { m.textContent = e.message; return; }
-    data = r.locations || [];
+    data = r.locations || []; links = r.links || [];
     orgColor = {}; [...new Set(data.map((l) => l.org_id).filter(Boolean))].sort((a, b) => a - b).forEach((id, i) => (orgColor[id] = ORG_COLORS[i % ORG_COLORS.length]));
     const kinds = ["loc", "bldg", "room"]; let p = [];
     for (let i = 0; i < (ids || []).length; i++) { const f = ids[i] && find(kinds[i], ids[i]); if (!f) break; p = f; }
@@ -762,5 +838,9 @@ window.Loc3D = (function () {
   }
   // Leaving the 3D view (another tab, or the List view): forget the rack we were on so the next visit starts fresh.
   function leave() { document.getElementById("main").classList.remove("main-3d"); if (tip) tip.hidden = true; path = []; selDev = null; selItem = null; arrange = null; }
-  return { show, leave };
+  // for ipam.js's link dialog: the placed devices (name, rack, client) and the links between them
+  function devices() { const at = placed(); return Object.values(at).map((p) => ({ id: p.u.id, name: p.u.name, rack: p.k.name, room: p.r.name, org_id: p.l.org_id })); }
+  function link(id) { return links.find((l) => l.id === id) || null; }
+  function here() { return path.slice(0, 3).map((x) => x.id); }
+  return { show, leave, devices, link, here };
 })();

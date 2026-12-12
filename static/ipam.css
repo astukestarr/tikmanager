@@ -261,6 +261,13 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .rack-item-cable { background-image: repeating-linear-gradient(90deg, transparent 0 9px, color-mix(in srgb, var(--text) 25%, transparent) 9px 12px);
   background-size: 50% 70%; background-position: right 8px center; background-repeat: no-repeat; }
 .rack-item-shelf { background: linear-gradient(180deg, transparent 70%, color-mix(in srgb, var(--text) 25%, transparent) 70%); }
+.rack-col { display: flex; flex-direction: column; gap: 8px; }
+.rack-faces { align-self: flex-start; }
+/* full-depth gear mounted on the other side: it fills the unit, so it shows here too (greyed, not editable from this side) */
+.rack-ghost { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--muted) 14%, var(--panel)) 0 6px, color-mix(in srgb, var(--muted) 6%, var(--panel)) 6px 12px);
+  border: 1px dashed color-mix(in srgb, var(--text) 25%, var(--panel)); color: var(--muted); padding: 2px 8px; vertical-align: middle; }
+.rack-ghost .rack-dev-name { color: var(--muted); }
+.rack-behind { font-size: 10px; color: var(--muted); padding-left: 8px; opacity: .8; }
 .rack-side { flex: 1; min-width: 240px; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; }   /* Devices, then Panels & accessories to its right (stacked on narrow screens) */
 .rack-side .rack-palette { flex: 1 1 260px; max-width: 420px; }
 .rack-palette-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -371,6 +378,7 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 /* racks: frames, panels, posts and rails (drawn from their parts by ipamscene.js), devices on the rails */
 .l3-grp { position: absolute; left: 0; top: 0; transform-style: preserve-3d; }
 .l3-box.frame .l3-face { background: #262c35; }
+.l3-box.frame.glass .l3-face { background: rgba(38,44,53,.18); box-shadow: inset 0 0 0 1px rgba(38,44,53,.6); pointer-events: none; }
 .l3-box.frame .l3-face.top { background: #2f3641; }
 .l3-box.frame.post .l3-face, .l3-box.frame.rail .l3-face { background: #3a424e; }
 .l3-box.frame.post .l3-face.front, .l3-box.frame.rail .l3-face.front { background: #4a5361; }
@@ -379,9 +387,9 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .l3-box.roof .fill i.warm { background: var(--warn); } .l3-box.roof .fill i.hot { background: var(--bad); }
 .l3-box.rail-nums .l3-face.front { background: #2c333e; color: #8f9aab; font: 9px/1 var(--mono); }
 .l3-box.rail-nums .u { position: absolute; left: 0; right: 0; display: flex; align-items: center; justify-content: center; border-top: 1px solid rgba(255,255,255,.06); }
-.l3-box.dev .l3-face.front { display: flex; align-items: center; justify-content: flex-end; padding: 0 1px; color: #fff; overflow: hidden;
+.l3-box.dev .l3-face.front, .l3-box.dev.rear .l3-face.back { display: flex; align-items: center; justify-content: flex-end; padding: 0 1px; color: #fff; overflow: hidden;
   background: linear-gradient(180deg, color-mix(in srgb, var(--c2) 95%, #fff), color-mix(in srgb, var(--c2) 80%, #000)); }
-.l3-box.dev.full .l3-face.front { justify-content: flex-start; gap: 8px; padding: 0 8px; }
+.l3-box.dev.full .l3-face.front, .l3-box.dev.rear.full .l3-face.back { justify-content: flex-start; gap: 8px; padding: 0 8px; }
 .l3-box.dev .nm { font-weight: 700; font-size: 10px; text-shadow: 0 1px 1px rgba(0,0,0,.4); flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .l3-box.dev .ports { flex: 1; height: 60%; max-height: 14px; background: repeating-linear-gradient(90deg, #111 0 5px, #555 5px 7px); border-radius: 1px; opacity: .85; }
 .l3-box.dev .gap { flex: 1; }
@@ -392,21 +400,40 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 /* a free unit: an open slot (dark, see-through), so real blanking panels and patch panels stand out */
 .l3-box.dev.empty .l3-face.front { background: rgba(14,17,22,.55); box-shadow: inset 0 -1px 0 rgba(255,255,255,.05); justify-content: flex-start; padding: 0 6px; }
 .l3-box.dev.empty .nm { color: #6b7686; font-weight: 500; text-shadow: none; }
+/* links between devices: cables over the racks (room) and down the side of the rails (rack); colour = media */
+.l3-box.cable .l3-face { background: var(--cab, #2f7cf6); box-shadow: none; }
+.l3-box.cable .l3-face.top { background: color-mix(in srgb, var(--cab, #2f7cf6) 80%, #fff); }
+.l3-box.cable.copper { --cab: #2f7cf6; }
+.l3-box.cable.fiber { --cab: #f2a516; }
+.l3-box.cable.dac { --cab: #3a3f48; }
+.l3-box.cable.wireless { --cab: #9b6cf2; }
+.l3-box.cable.wireless .l3-face { opacity: .55; }
+.l3-box.cable.auto .l3-face { opacity: .8; }
+.l3-box.cable.hi .l3-face { background: #ffd166; filter: none; }
+.l3-box.tray .l3-face { background: repeating-linear-gradient(90deg, #8a94a3 0 2px, rgba(138,148,163,.18) 2px 14px); }
+.l3-box.tray .l3-face.front, .l3-box.tray .l3-face.back, .l3-box.tray .l3-face.left, .l3-box.tray .l3-face.right { background: #8a94a3; }
+.l3-links { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.l3-link { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 12px; }
+.l3-link:hover, .l3-link.hi { background: var(--accent-soft); }
+.l3-link .sw { width: 14px; height: 4px; border-radius: 2px; flex: none; background: #2f7cf6; }
+.l3-link.fiber .sw { background: #f2a516; } .l3-link.dac .sw { background: #3a3f48; } .l3-link.wireless .sw { background: #9b6cf2; }
+.l3-link .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.l3-link .tx span { color: var(--muted); font-size: 11px; }
 /* rack items: patch panels, blanks (solid / vented), KVM, rack monitors, cable managers, shelves */
 .l3-box.item .l3-face { background: #2b313b; }
 .l3-box.item .l3-face.top { background: #323945; }
-.l3-box.item .l3-face.front { display: flex; align-items: center; gap: 8px; padding: 0 6px; color: #dfe5ee; overflow: hidden; background: #2f3640; box-shadow: inset 0 1px 0 rgba(255,255,255,.08); }
+.l3-box.item .l3-face.front, .l3-box.item.rear .l3-face.back { display: flex; align-items: center; gap: 8px; padding: 0 6px; color: #dfe5ee; overflow: hidden; background: #2f3640; box-shadow: inset 0 1px 0 rgba(255,255,255,.08); }
 .l3-box.item .nm { font-size: 9px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; flex: none; text-shadow: 0 1px 1px rgba(0,0,0,.5); }
-.l3-box.item.patch .l3-face.front { background: linear-gradient(90deg, #2f3640 0 46%, transparent 46%),
+.l3-box.item.patch .l3-face.front, .l3-box.item.rear.patch .l3-face.back { background: linear-gradient(90deg, #2f3640 0 46%, transparent 46%),
   repeating-linear-gradient(90deg, #11151a 0 4px, #39414d 4px 6px) right center / 54% 42% no-repeat, #2f3640; }
-.l3-box.item.patch.dense .l3-face.front { background: linear-gradient(90deg, #2f3640 0 46%, transparent 46%),
+.l3-box.item.patch.dense .l3-face.front, .l3-box.item.rear.patch.dense .l3-face.back { background: linear-gradient(90deg, #2f3640 0 46%, transparent 46%),
   repeating-linear-gradient(90deg, #11151a 0 3px, #39414d 3px 5px) right 22% / 54% 26% no-repeat,
   repeating-linear-gradient(90deg, #11151a 0 3px, #39414d 3px 5px) right 78% / 54% 26% no-repeat, #2f3640; }
-.l3-box.item.blank .l3-face.front { background: linear-gradient(180deg, #353c47, #2a3039); }
-.l3-box.item.blank.vented .l3-face.front { background: radial-gradient(circle, #0f1216 1px, transparent 1.4px) 0 0 / 4px 4px, linear-gradient(180deg, #3a414c, #2d333d); }
-.l3-box.item.kvm .l3-face.front { background: repeating-linear-gradient(90deg, #0d1014 0 4px, #2a3039 4px 7px) right 6px center / 40% 40% no-repeat, #1f242c; }
-.l3-box.item.console .l3-face.front { background: linear-gradient(180deg, transparent 0 40%, #5c6676 40% 52%, transparent 52%), linear-gradient(180deg, #424a57, #343b46); }
-.l3-box.item.cable .l3-face.front { background: repeating-linear-gradient(90deg, #15191f 0 6px, #3b434f 6px 9px) right center / 54% 70% no-repeat, #2b313b; }
+.l3-box.item.blank .l3-face.front, .l3-box.item.rear.blank .l3-face.back { background: linear-gradient(180deg, #353c47, #2a3039); }
+.l3-box.item.blank.vented .l3-face.front, .l3-box.item.rear.blank.vented .l3-face.back { background: radial-gradient(circle, #0f1216 1px, transparent 1.4px) 0 0 / 4px 4px, linear-gradient(180deg, #3a414c, #2d333d); }
+.l3-box.item.kvm .l3-face.front, .l3-box.item.rear.kvm .l3-face.back { background: repeating-linear-gradient(90deg, #0d1014 0 4px, #2a3039 4px 7px) right 6px center / 40% 40% no-repeat, #1f242c; }
+.l3-box.item.console .l3-face.front, .l3-box.item.rear.console .l3-face.back { background: linear-gradient(180deg, transparent 0 40%, #5c6676 40% 52%, transparent 52%), linear-gradient(180deg, #424a57, #343b46); }
+.l3-box.item.cable .l3-face.front, .l3-box.item.rear.cable .l3-face.back { background: repeating-linear-gradient(90deg, #15191f 0 6px, #3b434f 6px 9px) right center / 54% 70% no-repeat, #2b313b; }
 .l3-box.item.shelf .l3-face { background: #6b7482; }
 .l3-box.item.shelf .l3-face.top { background: #7d8695; }
 .l3-lab.dim > div { padding: 2px 7px; font-size: 12px; background: color-mix(in srgb, var(--panel) 85%, transparent); }
