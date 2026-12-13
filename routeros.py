@@ -220,6 +220,13 @@ class RouterOS:
         rows = self.get("/routing/bgp/session") or []
         return [{k: r[k] for k in self.BGP_SESSION if k in r} for r in rows if isinstance(r, dict)]
 
+    def ospf_neighbors(self):
+        """(enabled OSPF instances' names, live neighbors) - whitelisted fields. Raises RouterError if either can't be read:
+        a neighbor missing from this list counts as down, so a failed read must never look like an empty one."""
+        inst = [r.get("name") for r in self.get("/routing/ospf/instance") or [] if not _yes(r.get("disabled"))]
+        rows = (self.get("/routing/ospf/neighbor") or []) if inst else []
+        return inst, [{k: r[k] for k in self.ROUTING["ospf_neighbors"][1] if k in r} for r in rows if isinstance(r, dict)]
+
     def reachable(self):
         """Raises RouterError unless the router answers over the tunnel now (strict - unlike optional() reads)."""
         self._req("GET", "/system/identity", timeout=10)
@@ -1096,6 +1103,7 @@ class RouterOS:
         # BGP: what's configured (the live session state is read every minute - bgp_sessions)
         "/routing/bgp/instance": ("name", "as", "router-id", "disabled"),   # RouterOS 7.20+
         "/routing/bgp/connection": ("name", "instance", "remote.address", "remote.as", "as", "local.role", "disabled", "comment"),
+        "/routing/ospf/instance": ("name", "version", "router-id", "disabled"),   # OSPF (its neighbors are read every minute - ospf_neighbors)
     }
 
     def vpn_inventory(self) -> dict:
@@ -2326,6 +2334,17 @@ class SimRouter:
                 "routes": {"active": 14 + self.id, "by_kind": {"connect": 4, "static": 2, **({"bgp": 7} if self.id % 2 == 0 else {}), **({"ospf": 3} if ospf else {})},
                            "defaults": [{"gateway": "203.0.113.1", "distance": "1", "kind": "static", "table": "main"}]}}
 
+    def ospf_neighbors(self):
+        """Routers 1, 4, 7 ... have a fixed neighbor (on router 4 a second one comes and goes), plus whatever the OSPF wizard joined."""
+        inst = [x["name"] for x in self._rt().get("/routing/ospf/instance", []) if x.get("disabled") != "true"]
+        out = [{**n, "interface": n.get("interface") or "ether3"} for n in self._rt_neighbors()]
+        if "default-v2" in inst:
+            out += self.routing()["ospf_neighbors"]
+            if self.id == 4 and not int(time.time() // 300) % 2:
+                out.append({"instance": "default-v2", "area": "backbone", "address": "10.30.0.3", "router-id": "10.255.0.8", "state": "Full",
+                            "adjacency": "4m", "state-changes": "31", "interface": "ether3"})
+        return inst, out
+
     def bgp_sessions(self):
         out = []
         if self.id % 2 == 0:
@@ -2745,6 +2764,7 @@ class SimRouter:
         inv["/snmp"] = [{"enabled": "true" if self.id % 3 == 1 else "false"}]
         inv["/snmp/community"] = [{"security": "none", "disabled": "false"}]
         inv["/system/note"] = [{"show-at-login": "true" if self.id % 2 == 0 else "false", "note": "Authorized use only." if self.id % 2 == 0 else ""}]
+        inv["/routing/ospf/instance"] = [dict(x) for x in self._rt().get("/routing/ospf/instance", [])]
         if self.id % 2 == 0:   # BGP on even-numbered simulated routers
             inv["/routing/bgp/instance"] = [{"name": "default", "as": "65010", "router-id": f"10.255.0.{self.id}", "disabled": "false"}]
             inv["/routing/bgp/connection"] = [

@@ -43,7 +43,7 @@ def network(db, rows, isps=None, now=None):
     ph = ",".join("?" * len(ids)) or "NULL"
     m = {x["device_id"]: x for x in db.q(f"""SELECT device_id, AVG(latency) AS lat, MAX(loss) AS loss, AVG(cpu) AS cpu, AVG(mem_pct) AS mem
                                               FROM metrics WHERE device_id IN ({ph}) AND ts > ? GROUP BY device_id""", (*ids, now - 3600))} if ids else {}
-    links_down, bgp_down, links_total, bgp_total = [], [], 0, 0
+    links_down, bgp_down, links_total, bgp_total, ospf_down, ospf_total = [], [], 0, 0, [], 0
     lte_weak, lte_total = [], 0
     for r in rows:
         if not r["online"]:
@@ -56,6 +56,10 @@ def network(db, rows, isps=None, now=None):
             bgp_total += 1
             if not p.get("up"):
                 bgp_down.append({**_brief(r), "peer": n, "remote": p.get("remote") or "", "since": p.get("since")})
+        for p in (json.loads(r.get("ospf_state") or "null") or {}).values():
+            ospf_total += 1
+            if not p.get("up"):
+                ospf_down.append({**_brief(r), "peer": p.get("router") or p.get("id"), "iface": p.get("iface") or "", "since": p.get("since")})
         for ln in (json.loads(r.get("lte") or "[]") or []):
             if ln.get("disabled"):
                 continue
@@ -74,7 +78,7 @@ def network(db, rows, isps=None, now=None):
             "isp_problems": [{"name": g["name"], "asn": g["asn"], "affected": g["affected"], "links": len(g["links"]), "outage": g["outage"],
                               "radar": any(r.get("ongoing") for r in g["radar"])} for g in groups if g["affected"] or any(r.get("ongoing") for r in g["radar"])],
             "online": sum(1 for r in rows if r["online"]), "total": len(rows), "links_total": links_total, "links_down": links_down,
-            "bgp_total": bgp_total, "bgp_down": bgp_down, "avg_latency": round(sum(lats) / len(lats), 1) if lats else None,
+            "bgp_total": bgp_total, "bgp_down": bgp_down, "ospf_total": ospf_total, "ospf_down": ospf_down, "avg_latency": round(sum(lats) / len(lats), 1) if lats else None,
             "lossy": [x for x in stat("loss") if x["value"] > 0], "latency": stat("lat"), "cpu": stat("cpu"), "mem": stat("mem"), "flaps": flaps,
             "lte_total": lte_total, "lte_weak": lte_weak}
 
@@ -164,6 +168,9 @@ def mobile(db, rows, tech, now=None):
         for n, p in (json.loads(r.get("bgp_state") or "null") or {}).items():
             if not p.get("up"):
                 add(r, 1, "BGP peer down", f"{n} {p.get('remote') or ''}".strip(), p.get("since"))
+        for p in (json.loads(r.get("ospf_state") or "null") or {}).values():
+            if not p.get("up"):
+                add(r, 1, "OSPF neighbor down", f"{p.get('router') or p.get('id')} on {p.get('iface') or '?'}", p.get("since"))
         if tech and (r.get("last_backup_error") or (r.get("last_backup_at") and now - r["last_backup_at"] > BACKUP_STALE)):
             add(r, 3, "Backup problem", r.get("last_backup_error") or "no backup for over 2 days", r.get("last_backup_at"))
     for x in _checks_down(db, rows)[0]:

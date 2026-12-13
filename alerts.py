@@ -22,6 +22,7 @@ import traceback
 from integrations import IntegrationError
 
 STORM = 5
+DROPS = 3   # a BGP / OSPF neighbor that drops this often in an hour is a problem, even if it is never down for long
 
 
 def short(text, n=95):
@@ -50,7 +51,8 @@ KINDS = {   # kind -> (label, on by default, threshold name, default threshold)
     "temperature": ("Router too hot (3 readings in a row, 15 minutes)", False, "celsius", 70),
     "firmware": ("New RouterOS available for a router", False, None, None),
     "unifi": ("UniFi / UISP site has offline devices (one alert per site)", True, "minutes", 10),
-    "bgp": ("BGP peer down (a configured BGP connection without an established session)", True, "minutes", 3),
+    "bgp": ("BGP peer drops 3 times in an hour, or is down (a configured BGP connection without an established session)", True, "minutes", 3),
+    "ospf": ("OSPF neighbor drops 3 times in an hour, or is down (one that was connected is gone, or is stuck connecting)", True, "minutes", 3),
     "isp_outage": ("Possible ISP outage (several routers on the same ISP lost that link or went offline together - Network > ISPs)", True, None, None),
     "critical": ("Critical check down (a router can't reach an address it must - Monitoring > Critical checks)", True, "minutes", 2),
     "remote_access": ("Remote access: someone connected from a new address, or their key was used from two places (clears after an hour)", True, None, None),
@@ -249,12 +251,41 @@ class Alerts:
                 except ValueError:
                     peers = {}
                 for n, p in peers.items():
+                    drops = [t for t in p.get("drops") or [] if t > now - 3600]
+                    if len(drops) >= DROPS and not (not p.get("up") and (p.get("since") or now) < limit):   # (the same key: one ticket for one bad neighbor)
+                        out[f"bgp:{d['id']}:{n}"] = ("bgp", d["id"], d["org_id"], short(f"{label(d)}: BGP peer {n} keeps dropping"),
+                            f"BGP peer {n} ({p.get('remote', '')}" + (f", AS {p['as']}" if p.get("as") else "") + f") dropped {len(drops)} times in the last hour. "
+                            "Check the link to it for packet loss, and the hold time and limits on both ends.")
                     if not p.get("up") and (p.get("since") or now) < limit:
                         up = [x for x, y in peers.items() if y.get("up")]
                         out[f"bgp:{d['id']}:{n}"] = ("bgp", d["id"], d["org_id"], f"{label(d)}: BGP peer {n} is down",
                             f"BGP peer {n} ({p.get('remote', '')}" + (f", AS {p['as']}" if p.get("as") else "") + ") has had no established session since "
                             f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(p.get('since') or now))}. "
                             + (f"Still up: {', '.join(up)}." if up else "No other BGP peer on this router is up."))
+        if k.get("ospf", {}).get("on"):
+            limit = now - k["ospf"]["minutes"] * 60
+            for d in devs:
+                if not d["online"] or d["id"] in upgrading:
+                    continue
+                try:
+                    nbs = json.loads(d.get("ospf_state") or "{}") or {}
+                except ValueError:
+                    nbs = {}
+                for n, p in nbs.items():
+                    who = p.get("router") or p.get("id")
+                    full = f"OSPF neighbor {p.get('id')}" + (f" ({p['router']})" if p.get("router") else "") + f" on {p.get('iface') or '?'}" + (f", address {p['address']}," if p.get("address") else "")
+                    drops = [t for t in p.get("drops") or [] if t > now - 3600]
+                    if not p.get("up") and (p.get("since") or now) < limit:
+                        up = [y.get("router") or y.get("id") for y in nbs.values() if y.get("up")]
+                        stuck = p.get("state")
+                        out[f"ospf:{d['id']}:{n}"] = ("ospf", d["id"], d["org_id"], short(f"{label(d)}: OSPF neighbor {who} {'is stuck connecting' if stuck else 'is down'}"),
+                            f"{full} has {f'been in state {stuck}' if stuck else 'not answered'} since {time.strftime('%Y-%m-%d %H:%M', time.localtime(p.get('since') or now))}. "
+                            + (f"Still connected: {', '.join(up[:8])}. " if up else "No other OSPF neighbor of this router is connected. ")
+                            + ("Check that both ends have the same MTU, area, network type and timers." if stuck else "Check the link and the other router. "
+                               "If it was removed on purpose, press Stop watching on the router's Routing tab."))
+                    elif len(drops) >= DROPS:
+                        out[f"ospf:{d['id']}:{n}"] = ("ospf", d["id"], d["org_id"], short(f"{label(d)}: OSPF neighbor {who} keeps dropping"),
+                            f"{full} dropped {len(drops)} times in the last hour. Check the link for packet loss and for errors on {p.get('iface') or 'the interface'}.")
         checks = getattr(self, "checks", None)
         if k.get("critical", {}).get("on") and checks:
             limit = now - k["critical"]["minutes"] * 60

@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS devices (
   bgp_at REAL,                              -- when the BGP sessions were last read
   flows_on INTEGER NOT NULL DEFAULT 0, flows_prev TEXT, flows_sample INTEGER NOT NULL DEFAULT 1,   -- Flows pilot: on, and the Traffic Flow settings to put back
   bgp_state TEXT,                           -- BGP peers (JSON {name: {up, remote, as, since, uptime, prefixes}}); NULL = no BGP
+  ospf_state TEXT, ospf_at REAL,           -- OSPF neighbors seen (JSON {instance/router id/interface: {up, state, address, since ...}}); NULL = no OSPF
   isp_ifaces TEXT, isp_state TEXT,         -- internet links: chosen interfaces (JSON, null = automatic) and their state
   isp_info TEXT,                            -- which ISP each internet link uses (isp.py): {link: {name, asn, cc, ip, how, at}}
   last_reboot REAL, last_reboot_why TEXT,  -- last restart TikManager noticed (uptime went back): upgrade / unexpected / requested
@@ -770,7 +771,8 @@ class DB:
                              ("cw_config_id", "INTEGER"), ("conn_mode", "TEXT NOT NULL DEFAULT 'wireguard'"),
                              ("certs", "TEXT"), ("certs_at", "REAL"), ("lte", "TEXT"), ("lte_at", "REAL"),
                              ("containers", "TEXT"), ("containers_at", "REAL"), ("fw_audit", "TEXT"), ("fw_audit_at", "REAL"),
-                             ("vrrp", "TEXT"), ("vrrp_at", "REAL"), ("wifi", "TEXT"), ("wifi_at", "REAL")):
+                             ("vrrp", "TEXT"), ("vrrp_at", "REAL"), ("wifi", "TEXT"), ("wifi_at", "REAL"),
+                             ("ospf_state", "TEXT"), ("ospf_at", "REAL")):
                 if col not in info and "name_custom" in info:   # (older schemas are rebuilt below with every column)
                     c.execute(f"ALTER TABLE devices ADD COLUMN {col} {ddl}")
             if info["org_id"][3] == 1 or "name_custom" not in info:   # org_id NOT NULL (old schema)

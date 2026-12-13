@@ -220,6 +220,15 @@ def build(rows, metrics, flaps, now=None):
                 add(d, "high", "Internet", "BGP peer down",
                     f"{n} ({p.get('remote', '')}" + (f", AS {p['as']}" if p.get("as") else "") + f") - no established session for {_ago(now - (p.get('since') or now))}.",
                     "Check the peer and the link to it (/routing/bgp/session on the router shows the last error); the router's events say when it dropped.")
+        try:
+            ospf = json.loads(d.get("ospf_state") or "{}") or {}
+        except ValueError:
+            ospf = {}
+        for p in ospf.values():
+            if not p.get("up"):
+                add(d, "high", "Internet", "OSPF neighbor down",
+                    f"{p.get('id')}" + (f" ({p['router']})" if p.get("router") else "") + f" on {p.get('iface') or '?'} - not connected for {_ago(now - (p.get('since') or now))}.",
+                    "Check the link and the other router. If it was removed on purpose, press Stop watching on the router's Routing tab.")
         if (flaps.get(d["id"]) or 0) >= 3:
             add(d, "medium", "Internet", "Unstable internet link", f"{flaps[d['id']]} link drops in the last 24 hours.",
                 "Check the modem / cabling and ask the ISP to check the line.")

@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.30.0-beta.1 - 2026-12-12
+
+- **Alert when an OSPF neighbor goes down.** TikManager now reads each router's OSPF neighbors every minute and remembers the
+  ones that were connected. If one goes missing or gets stuck connecting for 3 minutes, you get an alert that names the
+  router, the neighbor and the interface. It's on by default (Monitoring > Alerts > Settings) and goes wherever
+  your other alerts go.
+- **Alert when a BGP or OSPF neighbor keeps dropping.** A neighbor that drops 3 times in an hour now raises an alert even if
+  it's back within seconds each time. BGP peers that stay down already had an alert; that one works as before.
+- OSPF neighbors that are down also show on the Network dashboard, in Router health, in the router's events and on its
+  Routing tab. Took a router out for good? Press **Stop watching** there and its alert closes.
+- Routers already running OSPF are picked up within 15 minutes of the upgrade. An OSPF neighbor that's already gone by then
+  isn't known to TikManager, so it can't be reported.
+
 ## 4.29.0 - 2026-12-12
 
 Routing tools, and MikroTik's documentation back in the Help Center. There's nothing you need to do after upgrading. The

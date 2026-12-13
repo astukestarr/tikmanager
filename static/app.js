@@ -346,6 +346,7 @@ function dashNetwork(x) {
       ${dTile(`${x.online}/${x.total}`, "Routers online", x.online < x.total ? "warn" : "good", "", "routers/router")}
       ${dTile(x.links_down.length, "Internet links down", x.links_down.length ? "bad" : "good", `of ${x.links_total}`, "@dnLinks")}
       ${x.bgp_total ? dTile(x.bgp_down.length, "BGP peers down", x.bgp_down.length ? "bad" : "good", `of ${x.bgp_total}`, "@dnBgp") : ""}
+    ${x.ospf_total ? dTile(x.ospf_down.length, "OSPF neighbors down", x.ospf_down.length ? "bad" : "good", `of ${x.ospf_total}`, "@dnOspf") : ""}
       ${x.isps_total ? dTile(x.isp_problems.filter((g) => g.outage || g.radar).length, "ISP outages", x.isp_problems.some((g) => g.outage || g.radar) ? "bad" : "good", `of ${x.isps_total} ISPs`, "isps") : ""}
       ${x.checks_total ? dTile(x.checks_down.length, "Critical checks down", x.checks_down.length ? "bad" : "good", `of ${x.checks_total}`, "@dnChecks") : ""}
       ${dTile(x.avg_latency != null ? `${x.avg_latency} ms` : "—", "Average latency", "", "last hour", "@dnLat")}
@@ -353,6 +354,7 @@ function dashNetwork(x) {
     <div class="dash-grid">
       ${dCard("Internet links down", dTable(x.links_down, [["name", "Router", dRouter], ["link", "Link", (v, r) => `<span class="mono">${esc(v)}</span> <span class="muted">${esc(r.comment)}</span>`], ["since", "Down for", down]], "Every internet link is up."), "", "dnLinks")}
       ${x.bgp_total ? dCard("BGP peers down", dTable(x.bgp_down, [["name", "Router", dRouter], ["peer", "Peer"], ["remote", "Address", (v) => `<span class="mono">${esc(v)}</span>`], ["since", "Down for", down]], "Every BGP peer is established."), "", "dnBgp") : ""}
+      ${x.ospf_total ? dCard("OSPF neighbors down", dTable(x.ospf_down, [["name", "Router", dRouter], ["peer", "Neighbor"], ["iface", "Interface", (v) => `<span class="mono">${esc(v)}</span>`], ["since", "Down for", down]], "Every OSPF neighbor is connected."), "", "dnOspf") : ""}
       ${x.checks_total ? dCard("Critical checks down", dTable(x.checks_down, [["name", "Router", dRouter], ["check_name", "Can't reach", (v, r) => `${esc(v)} <span class="mono muted">${esc(r.target)}</span>`],
         ["since", "Since", (v) => v ? durShort(Date.now() / 1000 - v) : ""]], "Every router reaches its critical addresses."), `<a class="small" href="#checks">Critical checks</a>`, "dnChecks") : ""}
       ${dCard("Highest latency (last hour)", dTable(x.latency, [["name", "Router", dRouter], ["value", "Average", (v) => `${v} ms`]], "No latency readings yet."), "", "dnLat")}
@@ -443,6 +445,7 @@ const netKpis = (x) => `<div class="tiles">
     ${dTile(`${x.online}/${x.total}`, "Routers online", x.online < x.total ? "warn" : "good", "", "routers/router")}
     ${dTile(x.links_down.length, "Internet links down", x.links_down.length ? "bad" : "good", `of ${x.links_total}`, "@dnLinks")}
     ${x.bgp_total ? dTile(x.bgp_down.length, "BGP peers down", x.bgp_down.length ? "bad" : "good", `of ${x.bgp_total}`, "@dnBgp") : ""}
+    ${x.ospf_total ? dTile(x.ospf_down.length, "OSPF neighbors down", x.ospf_down.length ? "bad" : "good", `of ${x.ospf_total}`, "@dnOspf") : ""}
     ${dTile(x.avg_latency != null ? `${x.avg_latency} ms` : "—", "Average latency", "", "last hour", "@dnLat")}
     ${dTile(x.lossy.length, "Routers with packet loss", x.lossy.length ? "warn" : "good", "last hour", "@dnLoss")}
     ${x.lte_total ? dTile(x.lte_weak.length, "Weak cellular", x.lte_weak.length ? "bad" : "good", `of ${x.lte_total} LTE`, "cellular") : ""}</div>`;
@@ -1861,7 +1864,7 @@ async function routingTab(d) {
         ${kv(x.ospf_areas || [], [["name", "Area", (v, r) => esc(v || "") + off(r.disabled)], ["area-id", "Area ID"], ["instance", "Instance"], ["type", "Type"]])}
         <h3>Neighbors</h3>${kv(x.ospf_neighbors || [], [["router-id", "Router ID"], ["address", "Address"], ["interface", "Interface"], ["area", "Area"],
           ["state", "State", ospfState], ["adjacency", "Up for"], ["state-changes", "Changes"]]) || `<p class="small status warn">No OSPF neighbors.</p>`}`
-      : `<p class="small muted">No OSPF on this router.</p>`}</div>
+      : `<p class="small muted">No OSPF on this router.</p>`}${ospfWatch(x)}</div>
     <div class="card"><h2>RIP</h2>${rip.length ? `${kv(rip, [["name", "Instance", (v, r) => esc(v || "") + off(r.disabled)]])}
         <h3>Neighbors</h3>${kv(x.rip_neighbors || [], [["address", "Address"], ["instance", "Instance"], ["routes", "Routes"], ["packets-total", "Packets"],
           ["bad-packets", "Bad packets"], ["timeout", "Timeout"]]) || `<p class="small status warn">No RIP neighbors.</p>`}`
@@ -1872,6 +1875,12 @@ async function routingTab(d) {
         ${(rt.defaults || []).length ? kv(rt.defaults, [["gateway", "Default route via"], ["kind", "Type", (v) => esc(kinds[v] || v || "")], ["distance", "Distance"], ["table", "Table"]])
           : `<p class="small status warn">No active default route.</p>`}` : `<p class="small muted">${x.online ? "Couldn't read the route table." : "The router is offline."}</p>`}</div>`;
   $("rtRefresh").addEventListener("click", () => { $("rtRefresh").disabled = true; routingTab(d).catch(() => {}); });
+  root.querySelectorAll("[data-ospf-forget]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm(`Stop watching OSPF neighbor ${b.dataset.who}? Its alert closes. If it ever connects again, TikManager picks it up by itself.`)) return;
+    b.disabled = true;
+    try { await post(`/api/devices/${d.id}/ospf-forget`, { key: b.dataset.ospfForget }); await routingTab(d); }
+    catch (err) { b.disabled = false; $("ospfSay").textContent = err.message; }
+  }));
   $("bgpCheck")?.addEventListener("click", async (e) => {
     e.target.disabled = true; e.target.textContent = "Checking…";
     try { await post(`/api/devices/${d.id}/bgp-check`); await routingTab(d); }
@@ -1964,6 +1973,23 @@ async function snmpTab(d) {
   });
 }
 
+// OSPF neighbors TikManager remembers (poller.track_ospf): the ones that are down, or dropped lately - the live table can't show those
+function ospfWatch(x) {
+  const all = Object.entries(x.ospf_state || {}), now = Date.now() / 1000;
+  if (!all.length) return "";
+  const lately = (p) => (p.drops || []).filter((t) => t > now - 3600).length;
+  const bad = all.filter(([, p]) => !p.up || lately(p));
+  return `<h3>Watched neighbors</h3>${bad.length ? `<div class="table-wrap"><table><thead><tr><th>Neighbor</th><th>Interface</th><th>Status</th><th>For</th><th title="Times it dropped in the last hour">Drops/h</th><th></th></tr></thead><tbody>
+      ${bad.map(([k, p]) => `<tr><td>${p.router ? `<b>${esc(p.router)}</b> ` : ""}<span class="mono small">${esc(p.id)}</span></td><td class="mono small">${esc(p.iface || "")}</td>
+        <td class="nowrap">${p.up ? `<span class="dot on"></span>connected` : `<span class="dot off"></span><b class="status err">${p.state ? `stuck (${esc(p.state)})` : "down"}</b>`}</td>
+        <td class="small nowrap">${p.since ? durShort(now - p.since) : ""}</td><td class="small">${lately(p) || ""}</td>
+        <td>${!p.up && !p.state && can("config") ? `<button class="btn small nowrap" type="button" data-ospf-forget="${esc(k)}" data-who="${esc(p.router || p.id)}">Stop watching</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="small status ok">All ${all.length} connected.</p>`}
+    <p class="small status err" id="ospfSay"></p>
+    <p class="small muted">${x.ospf_at ? `Checked ${ago(x.ospf_at)}. ` : ""}TikManager remembers every neighbor that was once connected, and alerts (Monitoring > Alerts) when one
+      goes missing, gets stuck connecting or keeps dropping.</p>`;
+}
+
 // BGP peers - only on routers running BGP (poller.track_bgp): each configured connection and whether its session is up
 function bgpCard(d) {
   const peers = Object.entries(d.bgp_state || {});
@@ -1979,7 +2005,7 @@ function bgpCard(d) {
       <td>${p.up ? `<span class="dot on"></span>established` : `<span class="dot off"></span><b class="status err">down</b>`}</td>
       <td class="small nowrap">${p.since ? durShort(now - p.since) : ""}</td><td class="small">${esc(String(p.prefixes || ""))}</td></tr>`).join("")}</tbody></table></div>
     <p class="small muted">Each configured BGP connection and whether its session is established - checked every minute (new peers within 15
-      minutes, or at once with Check now). Events and an alert (Alerts > BGP peer down) when one drops.</p></div>`;
+      minutes, or at once with Check now). Events and an alert (Alerts > BGP peer down) when one is down, or drops 3 times in an hour.</p></div>`;
 }
 function ispSettings(d) {
   const ifs = (d.interfaces || []).filter((i) => !["wg", "bridge", "vlan", "loopback"].includes(i.type) && i.name !== "tikmanager");

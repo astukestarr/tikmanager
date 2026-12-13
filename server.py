@@ -1907,7 +1907,8 @@ class Handler(BaseHTTPRequestHandler):
             s = self.require(tech=True)
             d = self.device_for(s, m.group(1))
             bgp = json.loads(d.get("bgp_state") or "null")
-            out = {"online": d["online"], "bgp_state": bgp, "bgp_at": d.get("bgp_at"), "read_at": time.time()}
+            out = {"online": d["online"], "bgp_state": bgp, "bgp_at": d.get("bgp_at"), "read_at": time.time(),
+                   "ospf_state": json.loads(d.get("ospf_state") or "null"), "ospf_at": d.get("ospf_at")}
             if d["online"]:
                 prefixes = sum(int(p.get("prefixes") or 0) for p in (bgp or {}).values() if str(p.get("prefixes") or "").isdigit())
                 try:
@@ -2765,6 +2766,7 @@ class Handler(BaseHTTPRequestHandler):
             d["isp_state"] = json.loads(d.get("isp_state") or "{}")
             d["isp_info"] = json.loads(d.get("isp_info") or "{}")
             d["bgp_state"] = json.loads(d.get("bgp_state") or "null")
+            d["ospf_state"] = json.loads(d.get("ospf_state") or "null")
             d["isp_ifaces"] = json.loads(d.get("isp_ifaces") or "null")
             d["tags"] = json.loads(d.get("tags") or "[]")
             d["kind"] = device_kind(d.get("model"), d.get("board"), d.get("kind_override"))
@@ -3749,6 +3751,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(400, "The router is offline.")
             r = poller.check_bgp(d)
             return self.json({"ok": True, "bgp_state": json.loads(r["bgp_state"] or "null"), "bgp_at": r["bgp_at"]})
+        if m := re.fullmatch(r"/api/devices/(\d+)/ospf-forget", path):   # Routing tab > Stop watching an OSPF neighbor that's gone for good
+            s = self.require(tech=True, write=True)
+            d = self.device_for(s, m.group(1))
+            gone = poller.forget_ospf(d, str(self.body().get("key") or "")[:300])
+            if not gone:
+                raise HttpError(400, "That neighbor isn't on the list any more, or it's connected again - refresh the page.")
+            db.audit(s["email"], "OSPF neighbor no longer watched", d["name"], self.client_ip(), org_id=d["org_id"], detail=f"{gone['id']} on {gone.get('iface')}")
+            return self.json({"ok": True})
         if m := re.fullmatch(r"/api/devices/(\d+)/mgmt-https", path):   # {on: true} switch TikManager to HTTPS; {on: false} back to HTTP
             s = self.require(tech=True, write=True)
             d = self.device_for(s, m.group(1))

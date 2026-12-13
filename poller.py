@@ -152,13 +152,101 @@ class Poller:
                 or next((x for x in sessions if ra and str(x.get("remote.address") or "").split(":")[0] == ra), None)
             up = bool(s) and yes(s.get("established"))
             o = old.get(name)
+            secs = _dur_s((s or {}).get("uptime")) if up else None
+            drops, bounced = self._drops(o, up, secs, now)
             peer = f"{name} ({ra}" + (f", AS {c.get('remote.as')}" if c.get("remote.as") else "") + ")"
             if o and o.get("up") != up:
                 self.db.event(d["id"], d["org_id"], "bgp up" if up else "bgp down", f"BGP peer {peer} is {'established again' if up else 'down'}")
+            elif bounced:
+                self.db.event(d["id"], d["org_id"], "bgp restarted", f"BGP peer {peer} dropped and came back within a minute")
             new[name] = {"up": up, "remote": ra, "as": c.get("remote.as") or (s or {}).get("remote.as") or "", "role": c.get("local.role") or "",
-                         "since": o["since"] if o and o.get("up") == up and o.get("since") else now, "uptime": (s or {}).get("uptime") or "",
+                         "since": now - secs if bounced else o["since"] if o and o.get("up") == up and o.get("since") else now, "drops": drops, "uptime": (s or {}).get("uptime") or "",
                          "prefixes": (s or {}).get("prefix-count") or "", "comment": c.get("comment") or ""}
         self.db.run("UPDATE devices SET bgp_state=?, bgp_at=? WHERE id=?", (json.dumps(new), now, d["id"]))
+
+    @staticmethod
+    def _drops(o, up, secs, now):
+        """A neighbor's drops in the last hour: ([times], did it drop and come back between two polls?). o: what we knew at
+        the last poll; secs: how long the router says it has been up - going backwards means it restarted in between."""
+        drops, bounced = [t for t in (o or {}).get("drops") or [] if t > now - 3600], False
+        if o and o.get("up"):
+            was = _dur_s(o.get("uptime"))
+            bounced = bool(up and secs is not None and was is not None and secs < was)
+            if bounced or not up:
+                drops.append(now)
+        return drops, bounced
+
+    def track_ospf(self, d, cl, now, ifaces=()):
+        """Only on routers that run OSPF. OSPF has no list of who should be there - routers find each other - so every
+        neighbor that was once connected is remembered, and one that goes missing is down until it's back or someone
+        says to stop watching it (forget_ospf). Connected: Full, or 2-Way (normal between two routers that are
+        neither's designated router). One stuck on the way there counts as down too. Switched off here on purpose
+        (instance or interface disabled): no longer watched."""
+        try:
+            inv = json.loads(d.get("vpn_inv") or "null") or {}
+        except ValueError:
+            inv = {}
+        if not (d.get("ospf_state") or any(str(i.get("disabled")).lower() not in ("true", "yes") for i in inv.get("/routing/ospf/instance") or [])):
+            return
+        try:
+            inst, rows = cl.ospf_neighbors()
+        except RouterError:
+            return   # keep the last known state
+        if not inst:
+            self.db.run("UPDATE devices SET ospf_state=NULL, ospf_at=NULL WHERE id=?", (d["id"],))
+            return
+        try:   # read now, not from d: someone may have pressed Stop watching since the poll began
+            old = json.loads((self.db.one("SELECT ospf_state FROM devices WHERE id=?", (d["id"],)) or {}).get("ospf_state") or "{}") or {}
+        except ValueError:
+            old = {}
+        off = {i.get("name") for i in ifaces if i.get("disabled")}
+        new, spots = {}, set()
+        for r in rows:
+            addr, _, via = str(r.get("address") or "").partition("%")
+            iface, rid = r.get("interface") or via, str(r.get("router-id") or "")
+            if not rid or rid == "0.0.0.0":
+                continue
+            key = f"{r.get('instance') or ''}/{rid}/{iface}"
+            state = str(r.get("state") or "")
+            up = re.sub(r"[^a-z0-9]", "", state.lower()) in ("full", "2way", "twoway")
+            o = old.get(key)
+            secs = _dur_s(r.get("adjacency")) if up else None
+            drops, bounced = self._drops(o, up, secs, now)
+            name = (o or {}).get("router") or self._ospf_router(d, addr)
+            who = f"{rid}{f' - {name}' if name else ''} on {iface or 'an unknown interface'}"
+            if o and o.get("up") != up and (o.get("seen") or up):
+                self.db.event(d["id"], d["org_id"], "ospf up" if up else "ospf down", f"OSPF neighbor {who} is {'connected again' if o.get('seen') else 'connected'}" if up else f"OSPF neighbor {who} is down (state {state or 'unknown'})")
+            elif bounced:
+                self.db.event(d["id"], d["org_id"], "ospf restarted", f"OSPF neighbor {who} dropped and came back within a minute")
+            new[key] = {"id": rid, "router": name, "up": up, "state": state, "address": addr, "iface": iface, "area": r.get("area") or "", "instance": r.get("instance") or "",
+                        "since": now - secs if bounced else o["since"] if o and o.get("up") == up and o.get("since") else now, "drops": drops,
+                        "uptime": r.get("adjacency") or "", "seen": up or bool((o or {}).get("seen"))}
+            spots.add((r.get("instance") or "", iface, addr))
+        for key, o in old.items():
+            if key in new or not o.get("seen") or o.get("instance") not in inst or o.get("iface") in off:
+                continue   # still there / never connected / switched off here
+            if (o.get("instance"), o.get("iface"), o.get("address")) in spots:
+                continue   # the same neighbor with a new router ID
+            if o.get("up"):
+                self.db.event(d["id"], d["org_id"], "ospf down", f"OSPF neighbor {o['id']}{' - ' + o['router'] if o.get('router') else ''} on {o.get('iface')} is down (no longer answering)")
+            new[key] = {**o, "up": False, "state": "", "uptime": "", "drops": self._drops(o, False, None, now)[0], "since": now if o.get("up") or not o.get("since") else o["since"]}
+        self.db.run("UPDATE devices SET ospf_state=?, ospf_at=? WHERE id=?", (json.dumps(new), now, d["id"]))
+
+    def _ospf_router(self, d, addr):
+        """The name of this client's router that has this address, or "" - a router ID alone tells nobody much."""
+        if not addr:
+            return ""
+        x = self.db.one("SELECT name FROM devices WHERE state='adopted' AND id<>? AND org_id IS ? AND instr(networks, ?) > 0", (d["id"], d["org_id"], f'"{addr}/'))
+        return x["name"] if x else ""
+
+    def forget_ospf(self, d, key):
+        """Stop watching a neighbor that's gone for good. True if it was a down one; it's picked up again if it ever returns."""
+        st = json.loads(d.get("ospf_state") or "{}") or {}
+        if key not in st or st[key].get("up"):
+            return False
+        gone = st.pop(key)
+        self.db.run("UPDATE devices SET ospf_state=? WHERE id=?", (json.dumps(st), d["id"]))
+        return gone
 
     def check_bgp(self, d):
         """Check now (router page): read the BGP settings and the sessions straight away instead of waiting for the poll."""
@@ -265,6 +353,7 @@ class Poller:
             self.collect_vpns(d, cl)
             d = self.db.one("SELECT * FROM devices WHERE id=?", (d["id"],)) or d   # the fresh inventory (BGP connections)
         self.track_bgp(d, cl, now)
+        self.track_ospf(d, cl, now, st["interfaces"])
         if now - (d.get("neighbors_at") or 0) > INVENTORY_SECONDS and hasattr(cl, "mikrotik_neighbors"):   # for Discovered
             try:
                 self.db.run("UPDATE devices SET neighbors=?, neighbors_at=? WHERE id=?", (json.dumps(cl.mikrotik_neighbors()), now, d["id"]))
