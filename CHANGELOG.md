@@ -3,6 +3,21 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.28.0 - 2026-12-12
+
+The same as 4.28.0-beta.1, with a What's new tour:
+
+- **Security fix: IPAM locations are private to each client.** If you turned IPAM on for a client, that client's users could
+  open another client's building, room or rack, and its list of devices, by asking TikManager for it by number. The web app
+  never offered them that, but it wasn't refused. It is now. **If any of your clients have IPAM turned on, upgrade soon.**
+  Technicians aren't affected, and neither are installations where no client has IPAM turned on.
+- **Alerts say where the device is.** When a router, or an offline UniFi or UISP device, is placed in IPAM, its alert gives
+  the building, floor, room, rack and unit, with a **Show in 3D** link that opens right at it. ConnectWise tickets, emails,
+  Teams messages and webhooks have it too; custom webhooks get `location` and `location_link`.
+- **Printable site sheets.** **Print sheets** on a location or building makes clean pages to print or save as a PDF: site
+  plan, floor plans with numbered equipment, rack drawings, equipment lists with IP addresses, and cables. Choose what to
+  include; your notes are left out unless you tick them.
+
 ## 4.28.0-beta.1 - 2026-12-12
 
 - **Security fix: IPAM locations are private to each client.** If you turned IPAM on for a client, that client's users could

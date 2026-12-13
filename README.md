@@ -9,6 +9,7 @@ on-demand diagnostics, keep them secure and compliant, and give people remote ac
   managed MikroTiks and UniFi/UISP, with a visual IP map, a capacity dashboard, VLANs, VRFs, devices and more - plus
   your sites, buildings, floors, rooms and racks **in 3D**, drawn to scale: campus site plans, floor plans you draw, every
   device in its rack units, the cables between them, and the cameras, access points and panels that aren't in a rack.
+  Print any of it as clean **site sheets**, and let alerts tell you which rack to walk to.
 - **Network collectors** - a lightweight agent you push from PowerShell or an RMM to a box at a client that has **no**
   MikroTik or UniFi, so its network (and, over SNMP, its devices and VLANs) still shows up in IPAM.
 - **A global Customer selector** - pick one client and the whole app follows, so you can focus on one at a time.
@@ -38,7 +39,7 @@ the roadmap; I just build the changes myself so the auth and router-management c
 - [Install on a server](#install-on-a-server-ubuntu-2604-lts) · [First run](#first-run) ·
   [Microsoft sign-in](#microsoft-sign-in-for-your-technicians) · [What is configured where](#what-is-configured-where)
 - [Updating TikManager](#updating-tikmanager) - what changed in each version: [CHANGELOG.md](CHANGELOG.md)
-- Using it: [Routers](#routers) · [Maps](#maps-where-routers-are-and-whats-behind-them) · [WireGuard port](#changing-the-wireguard-port) · [Winbox](#winbox-through-tikmanager) · [Firewall & NAT](#firewall--nat-rules) · [IPAM](#ipam-ip-address-management) ([sites, floors & equipment](#site-plans-floor-plans-and-equipment)) · [Collectors](#network-collectors-clients-with-no-mikrotik-or-unifi) · [Discovered](#discovered-mikrotiks-not-in-tikmanager-yet) · [Security](#security-sign-in-attempts-everywhere) · [Alerts](#alerts-connectwise-tickets-and-teams) · [Clients and their users](#clients-and-their-users) ·
+- Using it: [Routers](#routers) · [Maps](#maps-where-routers-are-and-whats-behind-them) · [WireGuard port](#changing-the-wireguard-port) · [Winbox](#winbox-through-tikmanager) · [Firewall & NAT](#firewall--nat-rules) · [IPAM](#ipam-ip-address-management) ([sites, floors & equipment](#site-plans-floor-plans-and-equipment), [site sheets](#printable-site-sheets)) · [Collectors](#network-collectors-clients-with-no-mikrotik-or-unifi) · [Discovered](#discovered-mikrotiks-not-in-tikmanager-yet) · [Security](#security-sign-in-attempts-everywhere) · [Alerts](#alerts-connectwise-tickets-teams-and-email) · [Clients and their users](#clients-and-their-users) ·
   [Configuration backups](#configuration-backups) · [Router upgrades](#router-upgrades-routeros-and-firmware) ·
   [Site-to-site VPN](#site-to-site-vpn) · [Router Wizard](#router-wizard-wireguard-and-ipsec-tunnels) · [Remote access](#remote-access-wireguard-for-windows) · [Router health](#router-health-dashboard) · [Diagnostics](#diagnostics-traffic-watch-packet-sniffer-link-test) · [Compliance](#compliance) · [Tasks](#tasks-scripts-groups-schedules-automatic-firmware-updates) ·
   [Integrations](#integrations) · [Admin](#admin)
@@ -519,6 +520,15 @@ All in **IPAM > Locations > 3D**:
 
 ![Adding a camera in a room's 3D view](docs/releases/4.27.0/equipment.jpg)
 
+### Printable site sheets
+
+**Print sheets**, on a location or a building (3D or List), makes pages to print or save as a PDF - for a client handover
+or the binder in the truck: the site plan, each floor plan with its equipment numbered and listed, close-ups of small
+rooms, front and rear rack drawings with what's in every unit, and the cables. Tick what to include; IP addresses can be
+left off, and your notes are left out unless you tick them.
+
+![Site sheets: the site plan of a campus](docs/releases/4.28.0/sheet-site.jpg)
+
 ## Network collectors: clients with no MikroTik or UniFi
 
 Some client sites have nothing TikManager manages. A **collector** fixes that: a lightweight agent you install on a
@@ -556,6 +566,8 @@ discovery turned on (IP > Neighbors > Discovery Settings). **Adopt routers** on 
   close a ticket when the alert clears (full list of ConnectWise security-role options under **Integrations** below).
 - **Teams**: in the channel, **...** > **Workflows** > **Post to a channel when a webhook request is received**; paste
   the URL it gives you. It's stored encrypted like the other integration keys.
+- **Where it is**: if the device is placed in IPAM (in a rack, on a shelf or on a floor plan), the alert, ticket, email, Teams
+  message and webhook say which building, floor, room, rack and unit, with a **Show in 3D** link straight to it.
 - When more than 5 routers drop in the same minute you get one grouped alert, not a ticket each.
 - **Email**: set up email first (Integrations, below), then list the addresses (comma-separated).
 - **Webhooks**: Slack, Discord, Telegram (a bot token from @BotFather and a chat id), ntfy (phone push), TikManager JSON

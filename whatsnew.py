@@ -12,8 +12,8 @@ from pathlib import Path
 
 from version import __version__
 
-RELEASE = "4.27.0"   # the release these slides describe
-SINCE = "4.26.0"     # the full release before it
+RELEASE = "4.28.0"   # the release these slides describe
+SINCE = "4.27.0"     # the full release before it
 
 # id, title, text, screenshot (static/whatsnew/<img>.jpg) or None, where "Show me" goes (a page) or None, who: tech / all
 SLIDES_2_0 = [
@@ -385,12 +385,28 @@ SLIDES_4_27 = [
              "Double-click a device to open its properties. Links between switches now show which ones are really cabled together; "
              "Hide on a device's card removes one that's wrong."},
 ]
-SLIDES = SLIDES_4_27   # the current release line's slides (what's new since the last full release, 4.26.0)
+SLIDES_4_28 = [
+    {"id": "alert-where", "title": "Alerts tell you where to go", "img": "alert-where", "view": "alerts", "who": "tech",
+     "text": "An alert about a device you've placed in IPAM now gives its building, floor, room, rack and unit, with a Show in 3D "
+             "link straight to it. ConnectWise tickets, emails, Teams messages and webhooks say it too. To get it for a router, "
+             "put it in a rack in IPAM > Racks."},
+    {"id": "site-sheets", "title": "Print your sites", "img": "sheet-site", "view": None, "who": "tech",
+     "text": "Open a location or building in IPAM > Locations and click Print sheets: the site plan, each floor plan with its "
+             "equipment numbered, close-ups of small rooms, and the cables, ready to print or save as a PDF. Handy for a client "
+             "handover or the binder in the truck."},
+    {"id": "site-sheets-racks", "title": "Rack drawings, front and back", "img": "sheet-rack", "view": None, "who": "tech",
+     "text": "The sheets draw every rack that has something in it, with a list of what's in each unit and its IP address. Tick what to "
+             "include at the top. Your own notes are left out unless you tick Our notes, as these often go to a client."},
+    {"id": "ipam-client-private", "title": "Security fix for client logins", "img": None, "view": None, "who": "tech",
+     "text": "If a client has IPAM turned on, their users could read another client's buildings, rooms and racks by asking the "
+             "server for them by number. The pages never offered it, but it wasn't refused. Now it is. There's nothing you need to do."},
+]
+SLIDES = SLIDES_4_28   # the current release line's slides (what's new since the last full release, 4.27.0)
 IDS = {s["id"] for s in SLIDES}
 
 # Every release's tour stays here, so Admin > Settings > Version & updates can show past ones. When a new release line
 # starts, add its tour as a new entry (keep its screenshots under their own names) and point RELEASE / SINCE / SLIDES at it.
-TOURS = {"4.27.0": {"since": "4.26.0", "slides": SLIDES_4_27}, "4.26.0": {"since": "4.25.0", "slides": SLIDES_4_26}, "4.25.0": {"since": "4.24.0", "slides": SLIDES_4_25}, "4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
+TOURS = {"4.28.0": {"since": "4.27.0", "slides": SLIDES_4_28}, "4.27.0": {"since": "4.26.0", "slides": SLIDES_4_27}, "4.26.0": {"since": "4.25.0", "slides": SLIDES_4_26}, "4.25.0": {"since": "4.24.0", "slides": SLIDES_4_25}, "4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
          "2.0.0": {"since": "1.46.1", "slides": SLIDES_2_0}, "1.46.0": {"since": "1.45.1", "slides": SLIDES_1_46}}
 CHANGELOG = Path(__file__).resolve().parent / "CHANGELOG.md"
 STABLE = re.compile(r"^## (\d+)\.(\d+)\.(\d+)(?: - (\S+))?\s*$")
