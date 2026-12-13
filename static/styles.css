@@ -1297,5 +1297,5 @@ pre.cfg .rw-hit { background: var(--accent-soft); font-weight: 700; }
 .tr-chart circle { cursor: pointer; stroke: var(--panel); stroke-width: 2; } .tr-chart .miss { cursor: pointer; }
 .tr-chart circle.ok { fill: #22c55e; } .tr-chart circle.info { fill: #38bdf8; } .tr-chart circle.warn { fill: #f59e0b; } .tr-chart circle.bad { fill: #ef4444; }
 .tr-chart circle.sel { stroke: var(--text); stroke-width: 3; }
-.tr-more { margin: 4px 0 10px; } .tr-more summary { cursor: pointer; color: var(--muted); }
+.tr-more { margin: 4px 0 10px; } .tr-more summary { cursor: pointer; color: var(--muted); } .tr-more[open] summary { margin-bottom: 10px; }
 @media (max-width: 1000px) { .tr-top { grid-template-columns: minmax(0, 1fr); } .globe { height: 62vh; min-height: 340px; } }

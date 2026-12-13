@@ -484,8 +484,8 @@ function traceChart(hops) {
   const ok = hops.filter((h) => h.avg != null);
   if (ok.length < 2) return "";
   const W = 720, H = 170, L = 44, R = 12, T = 10, B = 24, n = hops.length;
-  const top = Math.max(...ok.map((h) => h.avg)) * 1.15, cap = Math.max(1, Math.min(Math.max(...ok.map((h) => h.worst ?? h.avg)), top * 1.6));
-  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find((v) => cap / v <= 4) || 1000;
+  const top = Math.max(...ok.map((h) => h.avg)) * 1.1, high = Math.max(1, top, Math.min(Math.max(...ok.map((h) => h.worst ?? h.avg)), top * 1.5));
+  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find((v) => high / v <= 5) || 1000, cap = Math.ceil(high / step) * step;   // the top line is a round number
   const x = (h) => L + (n > 1 ? (h.n - hops[0].n) * (W - L - R) / (n - 1) : 0), y = (v) => H - B - Math.min(v, cap) / cap * (H - B - T);
   const pt = (h, v) => `${x(h).toFixed(1)},${y(v).toFixed(1)}`;
   let grid = "";

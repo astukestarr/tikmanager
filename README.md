@@ -3,7 +3,7 @@
 A self-hosted **network management platform** for MSPs and IT teams, built around MikroTik RouterOS: adopt routers with
 one command, monitor them (health, uptime, ISPs, packet loss), back up their configuration nightly, upgrade firmware
 safely on a schedule, push scripts and run commands, build WireGuard and IPsec tunnels and BGP / OSPF routing with guided
-wizards, run on-demand diagnostics (even a traceroute on a 3D globe), keep them secure and compliant, and give people
+wizards, alert when BGP or OSPF neighbors go down, run on-demand diagnostics (even a traceroute on a 3D globe), keep them secure and compliant, and give people
 remote access. On top of that it gives you:
 
 - **IPAM** - a full IP Address Management workspace that **discovers** subnets, live IP usage and VLANs from your
@@ -307,7 +307,13 @@ default routes), read live with Refresh.
 **BGP:** on routers running BGP (an enabled instance on RouterOS 7.20+, or configured connections on older 7.x), every
 BGP connection is checked each minute against its session: a BGP card on the router's Overview, events when a peer drops
 or comes back, a **BGP peer down** alert and a finding on Router health. Listening ranges (dynamic peers) are
-left out.
+left out. A peer that drops 3 times in an hour raises an alert too, even if it's back within seconds each time.
+
+**OSPF:** every router with an enabled OSPF instance has its neighbors read each minute, and the ones that were connected
+are watched: one that goes missing or is stuck connecting for 3 minutes raises an **OSPF neighbor down** alert (naming the
+interface, with what to check), shows on the Network dashboard and Router health, and is listed on the router's Routing
+tab under **Watched neighbors** - **Stop watching** forgets one you took out for good. Disabling the interface on the
+router itself counts as deliberate. Neighbors that drop 3 times in an hour alert like BGP peers.
 
 **Flagged routers:** RouterOS 7.13+ flags itself when it finds signs of unauthorized access in its configuration
 (device-mode); MikroTik says to treat such a router as compromised. TikManager reads the flag hourly and shows it on the
@@ -807,7 +813,10 @@ interactive session).
 - **Traceroute** - pick a router and an address and follow the path on a 3D globe: every hop, its time and packet loss, and
   where a delay really starts. It allows for distance, so an ocean crossing isn't called slow. Hops are placed from router
   names, timing and country data (connect IPinfo in Admin > Integrations for countries), so places can be off. Set the
-  router's location on its page for better results.
+  router's location on its page for better results. **More options** traces from one of the router's addresses or over
+  one of its routing tables (to test each internet connection), with UDP instead of ICMP probes, or with more hops. A
+  traceroute to an address the router traced before is **compared with last time** (faster or slower, where the way
+  changed, links to earlier runs); a chart shows every hop's time, and **Save picture** downloads the globe.
 - **BGP Config Checker** - reads a router's BGP connections, filters and sessions and lists what's wrong or risky, with how to
   fix it: missing or wide-open filters, rules that are never reached, and networks on your announce list (up to 200 IPv4 per
   connection) that the output filter stops. It only reads.

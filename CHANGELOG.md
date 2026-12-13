@@ -3,6 +3,23 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.30.0 - 2026-12-13
+
+Routing alerts and a better traceroute. There's nothing you need to do after upgrading.
+
+- **Alert when an OSPF neighbor goes down.** TikManager reads each router's OSPF neighbors every minute and remembers the
+  ones that were connected. One that goes missing or is stuck connecting for 3 minutes raises an alert naming the router,
+  the neighbor and the interface. It's on by default (Monitoring > Alerts > Settings). Down neighbors also show on the
+  Network dashboard, in Router health and on the router's Routing tab, where **Stop watching** forgets one for good.
+  Routers already running OSPF are picked up within 15 minutes of the upgrade.
+- **Alert when a BGP or OSPF neighbor keeps dropping:** 3 drops in an hour, even if it's back within seconds each time.
+- **Traceroute** (Diagnostics), with ideas from Open Visual Traceroute:
+  - **More options**: trace from one of the router's addresses or over one of its routing tables (test each internet
+    connection), use UDP probes instead of ICMP, and change the max hops.
+  - **Compared with last time**: faster or slower than the last traceroute to the same address, where the way changed, and
+    links to earlier runs. A clear slowdown or a target that stopped answering shows under What we found.
+  - A **time chart** of every hop, linked to the globe and the table, and **Save picture** to download the globe.
+
 ## 4.30.0-beta.2 - 2026-12-13
 
 Traceroute improvements, with ideas from Open Visual Traceroute.
