@@ -43,6 +43,10 @@ def gather(r, version=""):
     conns = [effective(c, data["templates"]) for c in data["connections"]]
     lists = {c["output.network"] for c in conns if c.get("output.network")}
     data["lists"] = {n: [] for n in lists}
+    for x in data["rules"]:   # lists that filter rules look networks up in
+        for n in re.findall(r"\bdst\s+in\s+\"?([A-Za-z_][^\s\"(){};&|]*)", str(x.get("rule") or "")):
+            data["lists"].setdefault(n, [])
+    lists = set(data["lists"])
     if lists:
         for x in r.rt_list(ALIST):
             if x.get("list") in lists and not yes(x.get("disabled")):
@@ -117,6 +121,217 @@ def chain_kind(rules, chain, seen=()):
                 return ("some" if rejects else "all"), dead
             return ("some" if accepts else "none"), dead
     return ("some" if accepts else "none"), []
+
+
+# --- following one route through a filter chain -----------------------------------------------------------------------
+# Rules are "if (matchers) { commands } else { commands }" or just commands. A matcher that can't be known from here (RPKI,
+# the comment of a route ...) is None, and both ways are followed: the answer is the set of what could happen.
+TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|&&|\|\||[(){};]|[<>=!]=|[<>!]|[^\s(){};&|<>=!"]+|\S')
+OPS = {"==": lambda a, b: a == b, "!=": lambda a, b: a != b, ">": lambda a, b: a > b, "<": lambda a, b: a < b, ">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b}
+
+
+def parse_rule(text):
+    """Rule text -> [("if", condition, then, else) | ("jump", chain) | ("accept",) | ("reject",) | ("return",) | ("other",)].
+    Raises ValueError when it isn't understood."""
+    toks, pos = TOKEN.findall(str(text or "").replace("\\$", "$")), 0
+
+    def peek():
+        return toks[pos] if pos < len(toks) else ""
+
+    def take(want=None):
+        nonlocal pos
+        t = peek()
+        if not t or (want and t != want):
+            raise ValueError(f"expected {want or 'more'}")
+        pos += 1
+        return t
+
+    def either():
+        out = ["or", both()]
+        while peek() == "||":
+            take()
+            out.append(both())
+        return out
+
+    def both():
+        out = ["and", one()]
+        while peek() == "&&":
+            take()
+            out.append(one())
+        return out
+
+    def one():
+        if peek() in ("not", "!"):
+            take()
+            return ["not", one()]
+        if peek() == "(":
+            take()
+            x = either()
+            take(")")
+            return x
+        words, depth = [], 0
+        while peek() and (depth or peek() not in ("&&", "||", ")")):   # (a regexp may hold brackets of its own)
+            t = take()
+            depth += (t == "(") - (t == ")")
+            words.append(t)
+        if not words:
+            raise ValueError("empty matcher")
+        return ["is", words]
+
+    def block():
+        out = []
+        while peek() and peek() != "}":
+            t = take()
+            if t == ";":
+                continue
+            if t == "if":
+                take("(")
+                cond = either()
+                take(")")
+                take("{")
+                then, other = block(), []
+                take("}")
+                if peek() == "else":
+                    take()
+                    if peek() == "if":
+                        other = block_one()
+                    else:
+                        take("{")
+                        other = block()
+                        take("}")
+                out.append(("if", cond, then, other))
+            elif t in ("accept", "reject", "return"):
+                out.append((t,))
+            elif t == "jump":
+                out.append(("jump", take().strip('"')))
+            elif re.fullmatch(r"[a-z][a-z-]*", t):
+                while peek() and peek() not in (";", "}"):
+                    take()
+                out.append(("other",))
+            else:
+                raise ValueError(f"unexpected {t}")
+        return out
+
+    def block_one():   # "else if": just that one statement
+        nonlocal toks
+        rest = toks
+        depth, end = 0, pos
+        while end < len(rest):
+            depth += (rest[end] == "{") - (rest[end] == "}")
+            end += 1
+            if rest[end - 1] == "}" and not depth and (end >= len(rest) or rest[end] != "else"):
+                break
+        toks = rest[:end]
+        out = block()
+        toks = rest
+        return out
+
+    out = block()
+    if pos < len(toks):
+        raise ValueError("unbalanced }")
+    return out
+
+
+class Follow:
+    """Where a network from the announce list ends up in a filter chain. Such a route is ours: no AS path, and no communities
+    unless a rule adds them."""
+    def __init__(self, rules, lists, remote_as="", local_as=""):
+        self.chains, self.lists = {}, lists
+        self.nums = {"bgp-path-len": 0, **{k: int(v) for k, v in (("bgp-output-remote-as", remote_as), ("bgp-output-local-as", local_as)) if str(v).isdigit()}}
+        rows = [x for x in rules if not yes(x.get("disabled"))]
+        self.adds = any(re.search(r"\b(set|append)\s+bgp-[a-z-]*communities", str(x.get("rule") or "")) for x in rows)
+        for x in rows:
+            try:
+                parsed = parse_rule(x.get("rule"))
+            except ValueError:
+                parsed = None
+            self.chains.setdefault(x.get("chain"), []).append(parsed)
+
+    def network(self, net, chain):
+        """({"accept"} / {"reject"} / both when it depends, number of the rule that rejected it - 0: no rule accepted it)"""
+        self.dst = ipaddress.IPv4Network(net)
+        got, by = self.chain(chain, ())
+        return {"reject" if x == "fall" else x for x in got}, by
+
+    def chain(self, name, seen):
+        out, by = set(), 0
+        if name in seen or name not in self.chains:
+            return {"accept", "reject", "fall"}, 0
+        for n, rule in enumerate(self.chains[name], 1):
+            got = {"accept", "reject", "fall"} if rule is None else self.block(rule, (*seen, name))
+            if "reject" in got and not by:
+                by = n
+            out |= got - {"fall"}
+            if "fall" not in got:
+                break
+        else:
+            out.add("fall")
+        if "return" in out:
+            out = (out - {"return"}) | {"fall"}
+        return out, by
+
+    def block(self, steps, seen):
+        out = set()
+        for s in steps:
+            if s[0] == "other":
+                continue
+            if s[0] == "if":
+                c = self.test(s[1], seen)
+                got = (self.block(s[2], seen) if c is not False else set()) | (self.block(s[3], seen) if c is not True else set())
+            else:
+                got = self.chain(s[1], seen)[0] if s[0] == "jump" else {s[0]}
+            out |= got - {"fall"}
+            if "fall" not in got:
+                return out
+        return out | {"fall"}
+
+    def test(self, c, seen):
+        if c[0] == "is":
+            return self.match(c[1], seen)
+        got = [self.test(x, seen) for x in c[1:]]
+        if c[0] == "not":
+            return None if got[0] is None else not got[0]
+        stop = c[0] == "or"   # or: one True decides; and: one False decides
+        return stop if stop in got else None if None in got else not stop
+
+    def match(self, w, seen):
+        k, rest = w[0], w[1:]
+        if k == "dst" and len(rest) == 2:
+            op, v = rest[0], rest[1].strip('"')
+            if ":" in v and op in ("in", "==", "!="):
+                return op == "!="   # an IPv6 network
+            try:
+                net = ipaddress.IPv4Network(v, strict=False) if re.match(r"\d", v) else None
+            except ValueError:
+                return None
+            if net and op in ("in", "==", "!="):
+                return self.dst.subnet_of(net) if op == "in" else (self.dst == net) == (op == "==")
+            if op == "in" and not net:
+                if v not in self.lists:
+                    return None
+                nets = [as_net(x) for x in self.lists[v]]
+                hit = any(n and (ipaddress.IPv4Network(n) == self.dst or (self.dst.prefixlen == 32 and self.dst.subnet_of(ipaddress.IPv4Network(n)))) for n in nets)
+                return True if hit else None if None in nets else False
+            return None
+        if k == "dst-len" or k in self.nums:
+            mine, v = self.dst.prefixlen if k == "dst-len" else self.nums[k], rest[1] if len(rest) == 2 else ""
+            if rest and rest[0] == "in" and (m := re.fullmatch(r"(\d+)(?:-|\.\.)(\d+)", v)):
+                return int(m[1]) <= mine <= int(m[2])
+            other = int(v) if v.isdigit() else self.dst.prefixlen if v == "dst-len" else self.nums.get(v)
+            return OPS[rest[0]](mine, other) if rest and rest[0] in OPS and other is not None else None
+        if k in ("bgp-network", "active") and not rest:
+            return True
+        if k == "afi" and len(rest) == 1:
+            return "ipv4" in rest[0].split(",")
+        if k in ("bgp-as-path", "bgp-as-path-slow-legacy"):
+            return False   # a route without an AS path matches no regexp, not even ^$
+        if re.fullmatch(r"bgp-(ext-|large-)?communities(-empty)?", k) and not self.adds:
+            op = rest[0] if rest else ""
+            return k.endswith("-empty") or op.startswith("subset") if k.endswith("-empty") or op.startswith(("any", "includes", "subset")) else None
+        if k == "chain" and len(rest) == 1:
+            got = self.chain(rest[0].strip('"'), seen)[0]
+            return None if len(got) > 1 and "accept" in got else "accept" in got
+        return None
 
 
 def public_as(n):
@@ -246,6 +461,26 @@ def check(data):
                     add("warn", name, f"{len(miss)} listed network{'s' if len(miss) != 1 else ''} not announced",
                         f"BGP only announces a network when the router has an active route that is exactly the same. There is none for {', '.join(miss[:5])}{' ...' if len(miss) > 5 else ''}.",
                         "Correct the network, or let RouterOS add a blackhole route for it.", find + "output.network-blackhole=yes")
+            if outf and chain_kind(data["rules"], outf)[0] in ("some", "all"):   # (missing or blocking everything: said above)
+                way, blocked, unsure = Follow(data["rules"], data["lists"], ras, local_as), [], []
+                sent = list(dict.fromkeys(p for p in map(as_net, entries) if p))[:200]
+                for p in sent:
+                    got, by = way.network(p, outf)
+                    if got == {"reject"}:
+                        blocked.append((p, by))
+                    elif len(got) > 1:
+                        unsure.append(p)
+                if blocked:
+                    every = len(blocked) == len(sent)
+                    add("fail" if every else "warn", name, f"The output filter blocks {'every network' if every else f'{len(blocked)} of the {len(sent)} networks'} you announce",
+                        f"They're in the list {lst}, but {outf} doesn't let them out, so the neighbor never learns them: "
+                        + ", ".join(f"{p} ({f'rejected by rule {by}' if by else 'no rule accepts it'})" for p, by in blocked[:6]) + (" ..." if len(blocked) > 6 else "") + ".",
+                        "Accept these networks in the filter, above any rule that rejects them - or take them off the list if they shouldn't go to this neighbor.",
+                        f"/routing/filter/rule print where chain=\"{outf}\"")
+                if unsure:
+                    add("info", name, f"Couldn't tell whether the output filter lets {len(unsure)} network{'s' if len(unsure) != 1 else ''} out",
+                        f"It depends on something that can't be seen from here, such as a route's source or RPKI state: {', '.join(unsure[:6])}{' ...' if len(unsure) > 6 else ''}.",
+                        "Check on the neighbor whether it learns them.")
         elif not redist and c.get("output.default-originate", "never") == "never" and not others:
             add("info", name, "Nothing is announced", "The neighbor doesn't learn any network from this router. That's fine if you only need to receive routes.")
         if c.get("output.default-originate") == "always" and e:

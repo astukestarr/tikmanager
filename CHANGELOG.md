@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.29.0-beta.2 - 2026-12-12
+
+- **Official MikroTik docs work again** (Help Center). MikroTik moved its documentation to manual.mikrotik.com, so the list
+  could no longer be refreshed and pages didn't open. TikManager now reads the new site: nearly 2,000 pages, including the
+  command reference and the hardware guides. The new list is fetched by itself soon after the upgrade.
+- Links between pages open inside TikManager, search also looks at each page's description, and the list on the left is
+  grouped in MikroTik's own order. If a refresh fails, the page now says why and keeps the list you have.
+- **BGP Config Checker follows your announced networks through the output filter.** Until now it looked at each filter as a
+  whole. Now it checks every network you announce against the rules, jumps and address lists included, and tells you which
+  ones never reach the neighbor and which rule stops them. When the answer depends on something it can't see, it says so.
+
 ## 4.29.0-beta.1 - 2026-12-12
 
 Five new tools, all marked **Experimental**. Try them on a router that isn't critical first.

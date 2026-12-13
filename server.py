@@ -200,7 +200,7 @@ alerts.ipam = ipam   # where a router stands (rack, room, floor), for the alert 
 alerts.webhooks = Webhooks(db, backups.vault)   # alerts to Slack, Discord, ntfy, JSON or custom endpoints
 lifecycle = Lifecycle(db, settings.data_dir, thumbs)   # router age and discontinued models (from mikrotik.com)
 rossec = RosSecurity(db, settings.data_dir)   # known CVEs and missed MikroTik security releases per router
-mdocs = MikrotikDocs(settings.data_dir)   # MikroTik's own documentation (help.mikrotik.com) in the Help Center
+mdocs = MikrotikDocs(settings.data_dir)   # MikroTik's own documentation (manual.mikrotik.com) in the Help Center
 autoblock = AutoBlock(db, settings, poller.client, secev)   # addresses guessing router passwords: blocked on every router
 geo = GeoIP(settings.data_dir, lambda: integ.config("ipinfo").get("token", ""), dev=settings.dev)   # IPinfo Lite, per country
 tracer = Tracer(diag, geo, STATIC / "map" / "codes.json")   # Diagnostics > Traceroute
@@ -2282,13 +2282,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(library.get(q.get("path", "")[:300], repo=q.get("repo", "")[:80] or None))
             except LibraryError as e:
                 raise HttpError(400, str(e)) from None
-        if path == "/api/mikrotik-docs":   # MikroTik's own documentation index (help.mikrotik.com, cached)
+        if path == "/api/mikrotik-docs":   # MikroTik's own documentation index (manual.mikrotik.com, cached)
             s = self.require(tech=True)
             return self.json({**mdocs.index(), "can_refresh": self.can(s, "settings")})
         if path == "/api/mikrotik-docs/page":   # one doc page's body, sanitised
             self.require(tech=True)
             try:
-                return self.json(mdocs.page(q.get("id", "")[:12]))
+                return self.json(mdocs.page(q.get("id", "")[:300]))
             except DocsError as e:
                 raise HttpError(502, str(e)) from None
         if path == "/api/mikrotik-docs/img":   # CSP-safe proxy for an image on a MikroTik doc page
@@ -4760,10 +4760,12 @@ class Handler(BaseHTTPRequestHandler):
             def run():
                 try:
                     mdocs.refresh()
+                except DocsError:
+                    pass   # kept as "error" in the index, and shown on the page
                 except Exception:  # noqa: BLE001
                     traceback.print_exc()
             threading.Thread(target=run, daemon=True, name="mikrotik-docs-refresh").start()
-            db.audit(s["email"], "MikroTik documentation refresh", "help.mikrotik.com", self.client_ip())
+            db.audit(s["email"], "MikroTik documentation refresh", "manual.mikrotik.com", self.client_ip())
             return self.json({"ok": True, **mdocs.status(), "running": True})
         if path == "/api/admin/update-channel":   # stable (default) or beta - which releases this installation is offered
             s = self.require(tech=True, admin=True)

@@ -126,7 +126,7 @@ const MANUAL = [
         "**Traffic Watch** — a live look at who is using the connection right now (a torch-style capture), with a short who's-using-it report.",
         "**Speed Test** — a download / latency check from the router.",
         "**Traceroute** *(experimental)* — pick a router and an address, and see every stop on the way on a globe, with its time. It points out where the delay or packet loss really starts: one slow or silent router in the middle is usually harmless, and distance alone takes time. Drag to turn, scroll or pinch to zoom, click a hop to go there, or **Fly along the path**.",
-        "**BGP Config Checker** *(experimental)* — reads a router's BGP settings, filters and sessions and lists what's wrong or risky, with how to fix it. It changes nothing.",
+        "**BGP Config Checker** *(experimental)* — reads a router's BGP settings, filters and sessions and lists what's wrong or risky, with how to fix it. It also follows every network you announce through the output filter, and names the rule that stops it. It changes nothing.",
       ] },
       "Places in a traceroute are worked out from the city names carriers put in their routers' names, the answer times and country data, so they can be off. Saving the router's location makes the first part exact.",
       "Diagnostics is technician-only. Each run is kept so you can compare before and after a change.",
@@ -408,7 +408,7 @@ const MANUAL = [
     { id: "help", title: "This Help Center", body: [
       "You're in it. The **Manual** (this tab) explains the app page by page and ships with TikManager. The **Knowledge Base** is your team's own growing set of how-to articles — a client quirk, a workaround, a step list — that administrators add and edit right here. Reach both from the **?** menu in the top bar anywhere in the app, including IPAM.",
       { h: "MikroTik docs" },
-      "The **Official MikroTik docs** tab brings MikroTik's own documentation (help.mikrotik.com) inside TikManager — pick a topic from the list on the **left** and it opens on the right, with the list still there to jump around; the search box filters every RouterOS topic. An administrator keeps it current with **Refresh from MikroTik** (it also refreshes itself daily), and every page has a **View on MikroTik** link for the original. It's a reference for technicians; client users don't see it.",
+      "The **Official MikroTik docs** tab brings MikroTik's own documentation (manual.mikrotik.com) inside TikManager — pick a topic from the list on the **left** and it opens on the right, with the list still there to jump around; the search box filters every RouterOS topic. An administrator keeps it current with **Refresh from MikroTik** (it also refreshes itself daily), and every page has a **View on MikroTik** link for the original. It's a reference for technicians; client users don't see it.",
     ] },
   ] },
 ];
@@ -443,11 +443,13 @@ function renderMdToc() {
   const items = mdocs.items.filter(mdMatch);
   const bySpace = {};
   for (const it of items) (bySpace[it.spaceName] = bySpace[it.spaceName] || []).push(it);
-  const groups = Object.keys(bySpace).sort((a, b) => a.localeCompare(b));
+  const groups = Object.keys(bySpace);   // in MikroTik's own menu order; closed until searched, as there are nearly 2,000 pages
+  const opened = new Set(toc.dataset.q ? [] : [...toc.querySelectorAll("details[open]")].map((d) => d.dataset.g));   // a search opens them all; that doesn't stick
+  toc.dataset.q = query;
   const refresh = mdocs.can_refresh ? `<div class="toc-group"><button class="btn block" type="button" id="mdRefresh" ${mdocs.running ? "disabled" : ""}>${mdocs.running ? "Refreshing…" : "Refresh from MikroTik"}</button></div>` : "";
   if (!mdocs.items.length) { toc.innerHTML = refresh + `<p class="muted pad">${mdocs.running ? "Pulling the index…" : "Nothing pulled yet."}</p>`; return; }
-  toc.innerHTML = refresh + (groups.length ? groups.map((g) => `<div class="toc-group"><div class="toc-label">${esc(g)}</div>
-      ${bySpace[g].map((it) => `<button class="toc-item${it.id === mdPage ? " active" : ""}" type="button" data-mdpage="${esc(it.id)}">${esc(it.title)}</button>`).join("")}</div>`).join("")
+  toc.innerHTML = refresh + (groups.length ? groups.map((g) => `<details class="toc-group" data-g="${esc(g)}" ${query || opened.has(g) || bySpace[g].some((it) => it.id === mdPage) ? "open" : ""}><summary class="toc-label">${esc(g)}</summary>
+      ${bySpace[g].map((it) => `<button class="toc-item${it.id === mdPage ? " active" : ""}" type="button" data-mdpage="${esc(it.id)}">${esc(it.title)}</button>`).join("")}</details>`).join("")
     : `<p class="muted pad">Nothing matches “${esc(query)}”.</p>`);
 }
 
@@ -530,7 +532,7 @@ function render() {
 }
 
 // --- MikroTik documentation (mikrotikdocs.py): searchable index + in-app reader -------------------------------
-function mdMatch(it) { return !query || (it.title + " " + it.spaceName).toLowerCase().includes(query); }
+function mdMatch(it) { return !query || (it.title + " " + it.spaceName + " " + (it.desc || "")).toLowerCase().includes(query); }
 function mdWhen(ts) { return ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "never"; }
 async function loadMdocs() { mdocs = { ...(await api("/api/mikrotik-docs")), loaded: true }; }
 
@@ -539,9 +541,9 @@ async function loadMdocs() { mdocs = { ...(await api("/api/mikrotik-docs")), loa
 function renderMikrotik() {
   const main = $("main");
   const head = `<div class="kb-head"><h2>Official MikroTik docs</h2><span class="spacer"></span>
-      <a class="btn" href="${esc(mdocs.home || "https://help.mikrotik.com/docs")}" target="_blank" rel="noopener noreferrer">help.mikrotik.com ↗</a></div>
-    <p class="small muted">MikroTik's <b>own, official</b> documentation from <a href="${esc(mdocs.home || "https://help.mikrotik.com/docs")}" target="_blank" rel="noopener noreferrer">help.mikrotik.com</a>, mirrored here and kept in step on a daily refresh.
-      ${mdocs.fetched_at ? ` Last updated ${esc(mdWhen(mdocs.fetched_at))}.` : " Not pulled yet."} <span id="mdStatus" class="status"></span></p>`;
+      <a class="btn" href="${esc(mdocs.home || "https://manual.mikrotik.com")}" target="_blank" rel="noopener noreferrer">manual.mikrotik.com ↗</a></div>
+    <p class="small muted">MikroTik's <b>own, official</b> documentation from <a href="${esc(mdocs.home || "https://manual.mikrotik.com")}" target="_blank" rel="noopener noreferrer">manual.mikrotik.com</a>, mirrored here and kept in step on a daily refresh.
+      ${mdocs.fetched_at ? ` Last updated ${esc(mdWhen(mdocs.fetched_at))}.` : " Not pulled yet."} <span id="mdStatus" class="status err">${mdocs.running ? "" : esc(mdocs.error || "")}</span></p>`;
   if (!mdocs.items.length) {
     main.innerHTML = head + `<div class="kb-empty card"><p class="muted">${mdocs.running
       ? "Pulling the documentation index from MikroTik…"
@@ -556,6 +558,7 @@ async function openMdPage(id) {
   const main = $("main");
   mdPage = id;
   renderMdToc();   // keep the left nav, mark this page active
+  $("toc").querySelector(".toc-item.active")?.scrollIntoView({ block: "nearest" });
   main.innerHTML = `<p class="muted pad">Loading…</p>`;
   let p;
   try { p = await api(`/api/mikrotik-docs/page?id=${encodeURIComponent(id)}`); }
@@ -648,7 +651,13 @@ async function init() {
 
   $("main").addEventListener("click", async (e) => {
     const md = e.target.closest("[data-mdpage], #mdRefresh");
-    if (md) { if (md.id === "mdRefresh") return doMdRefresh(); return openMdPage(md.dataset.mdpage); }
+    if (md) {
+      if (md.id === "mdRefresh") return doMdRefresh();
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;   // a link in a page, opened in a new tab on purpose: MikroTik's own page
+      e.preventDefault();
+      scrollTo({ top: 0 });
+      return openMdPage(md.dataset.mdpage);
+    }
     const t = e.target.closest("[data-arttoggle], [data-artedit], [data-artdel], [data-cat], #kbNew");
     if (!t) return;
     if (t.id === "kbNew") return kbDialog(null);
