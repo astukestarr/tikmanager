@@ -6,6 +6,7 @@ SimRouter stands in for real routers in dev mode (TM_DEV=1) so the whole app can
 """
 import base64
 import copy
+import ipaddress
 import json
 import math
 import random
@@ -26,6 +27,9 @@ WGB_TAG = "TikManager WG"   # WireGuard Builder wizard; each build's objects car
 IPSEC_TAG = "TikManager IPsec"   # IPsec Tunnel wizard; each build's objects carry "TikManager IPsec #<id>"
 MPLS_TAG = "TikManager MPLS"   # MPLS/VPLS wizard (experimental); each build's objects carry "TikManager MPLS #<id>"
 MPLS_CORE_TAG = "TikManager MPLS-Core"   # MPLS Core wizard (experimental); each core's objects carry "TikManager MPLS-Core #<id>"
+BGP_TAG = "TikManager BGP"   # Routing wizards (experimental, routingbuild.py): "TikManager BGP #<id>" ...; the bare tag = the shared BGP instance
+OSPF_TAG = "TikManager OSPF"
+FILTER_TAG = "TikManager Filter"
 DUALWAN_TAG = "TikManager Dual-WAN"   # Dual-WAN wizard (experimental); each build's objects carry "TikManager Dual-WAN #<id>"
 
 
@@ -1475,6 +1479,72 @@ class RouterOS:
             return "primary" if best[1] in pri_ids else "secondary" if best[1] in sec_ids else "down"
         return "down"
 
+    # --- Routing wizards and BGP checker (experimental: routingbuild.py, bgpcheck.py) ----------------------------------
+    # A small generic door to the routing menus, so the wizards' logic lives in one place and runs the same on a SimRouter.
+    # Only these menus; keys are replaced by "set" / nothing before anything else sees the rows.
+    RT_READ = ("/interface", "/ip/address", "/routing/bgp/session", "/routing/bgp/template", "/routing/ospf/neighbor", "/routing/id")
+    RT_WRITE = ("/routing/bgp/connection", "/routing/bgp/instance", "/routing/filter/rule", "/routing/ospf/instance", "/routing/ospf/area",
+                "/routing/ospf/interface-template", "/ip/firewall/filter", "/ip/firewall/address-list")
+    RT_KEYS = ("tcp-md5-key", "auth-key")
+
+    def _rt_path(self, menu, rid=None):
+        if menu not in self.RT_WRITE or (rid is not None and not re.fullmatch(r"\*[0-9A-Fa-f]{1,16}", str(rid))):
+            raise RouterError(f"Not a menu the routing wizards may change: {menu}")
+        return menu if rid is None else f"{menu}/{rid}"
+
+    def rt_list(self, menu):
+        """The rows of one routing menu ([] when this RouterOS doesn't have it), without any key."""
+        if menu not in self.RT_WRITE + self.RT_READ:
+            raise RouterError(f"Not a menu the routing wizards may read: {menu}")
+        try:
+            rows = self.get(menu)
+        except (NoConnection, CutOff, CertChanged):
+            raise
+        except RouterError as e:
+            if str(e).startswith("HTTP 404") or "no such command" in str(e):   # a package or version without this menu
+                return []
+            raise
+        return [{k: ("set" if v else "") if k in self.RT_KEYS else v for k, v in x.items()} for x in rows or [] if isinstance(x, dict)]
+
+    def rt_add(self, menu, body):
+        return self._req("PUT", self._rt_path(menu), body, timeout=20)
+
+    def rt_set(self, menu, rid, body):
+        self._req("PATCH", self._rt_path(menu, rid), body, timeout=20)
+
+    def rt_unset(self, menu, rid, prop):
+        self._rt_path(menu, rid)
+        try:
+            self._req("POST", f"{menu}/unset", {"numbers": rid, "value-name": prop}, timeout=20)
+        except (NoConnection, CutOff):
+            raise
+        except RouterError:   # menus without "unset": an empty value does the same
+            self.rt_set(menu, rid, {prop: ""})
+
+    def rt_del(self, menu, rid):
+        self._req("DELETE", self._rt_path(menu, rid), timeout=20)
+
+    def rt_routes(self, prefixes):
+        """Which of these exact prefixes have an active route (one small read each - never the whole table)."""
+        have = set()
+        for p in prefixes[:200]:
+            if self.get(f"/ip/route?active=true&.proplist=dst-address&dst-address={urllib.parse.quote(p, safe='')}"):
+                have.add(p)
+        return have
+
+    def traceroute(self, address, count=1, max_hops=30):
+        """One pass of /tool/traceroute: [{n, address, loss, sent, last, avg, best, worst}] - address "" where nothing answered."""
+        rows = self._req("POST", "/tool/traceroute", {"address": address, "count": str(count), "max-hops": str(max_hops),
+                                                      "use-dns": "no", "duration": "50s"}, timeout=58, safe=True)
+        rows = [x for x in rows or [] if isinstance(x, dict)]
+        last = rows[-1].get(".section") if rows else None   # every screen refresh comes back as a section: the last one is the result
+        out = []
+        for x in (x for x in rows if x.get(".section") == last):
+            ms = lambda k: (lambda v: None if v is None else round(v, 2))(_trace_ms(x.get(k)))
+            out.append({"n": len(out) + 1, "address": str(x.get("address") or "").split("%")[0], "loss": float(str(x.get("loss") or "0").rstrip("%") or 0),
+                        "sent": int(float(x.get("sent") or 0)), "last": ms("last"), "avg": ms("avg"), "best": ms("best"), "worst": ms("worst")})
+        return out
+
     def bgp_instance(self):
         """The router's existing BGP instance as {name, as}, or None. A router has one AS, so the builder reuses this
         instance (and its AS) rather than configuring a second one."""
@@ -1838,18 +1908,18 @@ class RouterOS:
     # Safe-mode for REST: RouterOS Safe Mode belongs to an interactive Winbox / terminal session, which the REST API
     # doesn't have, so TikManager does the same with a script that restores the rules and a scheduler that runs it
     # unless the change is kept in time.
-    def undo_arm(self, name, script=None, delay="5m"):
+    def undo_arm(self, name, script=None, delay="5m", what="firewall"):
         q = urllib.parse.quote(name)
         if script is not None:
             for s in self.get(f"/system/script?name={q}") or []:
                 self._req("DELETE", f"/system/script/{s['.id']}", timeout=20)
             self._req("PUT", "/system/script", {"name": name, "source": script, "policy": "read,write",
-                                                "comment": "TikManager: puts the firewall back if a change isn't kept"}, timeout=30)
+                                                "comment": f"TikManager: puts the {what} back if a change isn't kept"}, timeout=30)
         for s in self.get(f"/system/scheduler?name={q}") or []:
             self._req("DELETE", f"/system/scheduler/{s['.id']}", timeout=20)
         self._req("PUT", "/system/scheduler", {"name": name, "interval": delay, "on-event": f"/system script run {name}",
                                                "policy": "read,write",
-                                               "comment": "TikManager: undoes a firewall change unless it is kept"}, timeout=20)
+                                               "comment": f"TikManager: undoes a {what} change unless it is kept"}, timeout=20)
 
     def undo_run(self, name):
         self._req("POST", "/system/script/run", {"number": name}, timeout=60)
@@ -2228,6 +2298,17 @@ _DEMO_STATIC: dict = {}    # demo only: device id -> set of lease ids a tech tur
 _DEMO_COMMENTS: dict = {}  # demo only: device id -> {lease id: comment} a tech typed
 
 
+def _trace_ms(v):
+    """A traceroute time: "12.3" (ms), "12.3ms" or "timeout"."""
+    s = str(v or "").strip()
+    if not s or s == "timeout":
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return _duration_ms(s)
+
+
 class SimRouter:
     """A pretend router: stable identity per device, drifting CPU/traffic, and ~5% of devices offline at any time."""
     MODELS = [("RB5009UG+S+", "rb5009"), ("hAP ax3", "hap-ax3"), ("CCR2004-16G-2S+", "ccr2004"), ("hEX S", "hex-s"), ("CHR", "chr")]
@@ -2252,6 +2333,7 @@ class SimRouter:
             out = [{"name": "isp-a-1", "remote.address": "203.0.113.1", "remote.as": "64500", "established": "true", "uptime": "3d2h", "prefix-count": "1"}]
             if core_up:
                 out.append({"name": "core-1", "remote.address": "10.10.7.100", "remote.as": "65001", "established": "true", "uptime": "41m", "prefix-count": "12"})
+        out += self._rt_sessions()
         for tag, b in (self._sim().get("wgb") or {}).items():   # WireGuard Builder tunnels using BGP
             bg = (b.get("cfg") or {}).get("bgp")
             if bg:
@@ -2517,10 +2599,10 @@ class SimRouter:
         else:
             rules.append(rule)
 
-    def undo_arm(self, name, script=None, delay="5m"):
+    def undo_arm(self, name, script=None, delay="5m", what="firewall"):
         st = self._fw()
         if script is not None and name not in st["undo"]:   # the state before the test's first change
-            st["undo"][name] = copy.deepcopy({"fw": st["fw"], "sw": self._sim().get("sw")})
+            st["undo"][name] = copy.deepcopy({"fw": st["fw"], "sw": self._sim().get("sw"), "rt": self._sim().get("rt")})
         st["sched"][name] = time.time() + int(delay.rstrip("m")) * 60
 
     def undo_run(self, name):
@@ -2530,6 +2612,8 @@ class SimRouter:
             st["fw"] = saved["fw"]
             if saved.get("sw") is not None:
                 self._sim()["sw"] = saved["sw"]
+            if saved.get("rt") is not None:
+                self._sim()["rt"] = saved["rt"]
         self.undo_cancel(name)
 
     def undo_cancel(self, name):
@@ -2747,6 +2831,147 @@ class SimRouter:
 
     def dualwan_status(self, tag, pri_ids, sec_ids):
         return "primary" if (self._sim().get("dualwan") or {}).get(tag) else "down"
+
+    # Routing wizards / BGP checker: the router's routing menus as plain rows. Even routers already run BGP (with some
+    # typical mistakes for the checker to find); every router has ether3 in 10.30.0.0/24, so OSPF between them "works".
+    RT_READ, RT_WRITE, RT_KEYS, _rt_path = RouterOS.RT_READ, RouterOS.RT_WRITE, RouterOS.RT_KEYS, RouterOS._rt_path
+
+    def _rt(self):
+        st = self._sim()
+        if "rt" not in st:
+            up = [(i, "true") for i in ("ether1", "ether2", "ether3", "ether4", "bridge", "vlan20-guest")] + [("ether5", "false"), ("tikmanager", "true")]
+            rt = {"/interface": [{"name": n, "type": "bridge" if n == "bridge" else "vlan" if "vlan" in n else "wg" if n == "tikmanager" else "ether",
+                                  "running": r, "disabled": "false"} for n, r in up],
+                  "/ip/address": [{"address": f"203.0.113.{self.id % 200 + 20}/24", "interface": "ether1"}, {"address": f"10.30.0.{self.id % 250}/24", "interface": "ether3"},
+                                  {"address": f"10.10.7.{self.id % 90 + 1}/24", "interface": "ether4"}, {"address": f"10.77.0.{self.id % 250 + 1}/16", "interface": "tikmanager"}]
+                  + [{"address": n["address"], "interface": n["interface"]} for n in self.networks() if n["interface"] in ("bridge", "vlan20-guest")]}
+            if self.id % 2 == 0:
+                lan = self.networks()[0]["network"]
+                rt["/routing/bgp/instance"] = [{"name": "bgp1", "as": "65010", "router-id": f"10.255.0.{self.id}"}]
+                rt["/routing/bgp/connection"] = [
+                    {"name": "isp-a", "instance": "bgp1", "remote.address": "203.0.113.1/32", "remote.as": "64500", "local.role": "ebgp", "output.network": "bgp-nets",
+                     "output.redistribute": "connected,static"},
+                    {"name": "core", "instance": "bgp1", "remote.address": "10.10.7.100/32", "remote.as": "65001", "local.role": "ebgp", "tcp-md5-key": "demo",
+                     "input.filter": "core-in", "output.filter-chain": "core-out", "input.limit-process-routes-ipv4": "100", "output.network": "bgp-nets"},
+                    {"name": "old-site", "instance": "bgp1", "remote.address": "10.99.0.1/32", "remote.as": "65020", "local.role": "ibgp", "input.filter": "site-in",
+                     "output.filter-chain": "site-out"}]
+                rt["/routing/filter/rule"] = [{"chain": "core-in", "rule": "if (dst in 10.0.0.0/8) { accept }"}, {"chain": "core-in", "rule": "reject"},
+                                              {"chain": "core-out", "rule": "reject"}, {"chain": "core-out", "rule": f"if (dst == {lan}) {{ accept }}"},
+                                              {"chain": "site-in", "rule": "accept"}]
+                rt["/ip/firewall/address-list"] = [{"list": "bgp-nets", "address": lan}, {"list": "bgp-nets", "address": "198.51.100.0/24"}]
+            if self.id % 3 == 1:
+                rt["/routing/ospf/instance"] = [{"name": "default-v2", "version": "2", "router-id": f"10.255.0.{self.id}"}]
+                rt["/routing/ospf/area"] = [{"name": "backbone", "instance": "default-v2", "area-id": "0.0.0.0"}]
+                rt["/routing/ospf/interface-template"] = [{"interfaces": "ether4", "area": "backbone"}]
+            n = 0
+            for rows in rt.values():
+                for x in rows:
+                    n += 1
+                    x[".id"] = f"*{n:X}"
+            st["rt"], st["rt_next"] = rt, n + 1
+        self._fw_expire()
+        return st["rt"]
+
+    def _rt_rows(self, menu):
+        return self._fw()["fw"]["filter"] if menu == "/ip/firewall/filter" else self._rt().setdefault(menu, [])
+
+    def rt_list(self, menu):
+        if menu not in self.RT_WRITE + self.RT_READ:
+            raise RouterError(f"Not a menu the routing wizards may read: {menu}")
+        self._rt()
+        if menu == "/routing/ospf/neighbor":
+            return self._rt_neighbors()
+        rows = self.bgp_sessions() if menu == "/routing/bgp/session" else self._rt_rows(menu)
+        return [{k: ("set" if v else "") if k in self.RT_KEYS else v for k, v in x.items()} for x in rows]
+
+    def _rt_links(self):
+        """[(instance, /24 of the link, router id, address)] of this router's active OSPF links."""
+        rt, out = self._rt(), []
+        area = {a["name"]: a for a in rt.get("/routing/ospf/area", [])}
+        inst = {i["name"]: i for i in rt.get("/routing/ospf/instance", [])}
+        for t in rt.get("/routing/ospf/interface-template", []):
+            a = area.get(t.get("area"))
+            for x in rt["/ip/address"]:
+                if a and x["interface"] == t.get("interfaces") and t.get("passive") != "yes":
+                    out.append((a["instance"], x["address"].rsplit(".", 1)[0], inst[a["instance"]]["router-id"], x["address"].split("/")[0], a["area-id"], t.get("auth-key")))
+        return out
+
+    def _rt_neighbors(self):
+        out, mine = [], self._rt_links()
+        for did in [k for k in SimRouter.SIM if k != self.id and "rt" in SimRouter.SIM[k]]:
+            for inst, net, rid, addr, area, key in SimRouter(did)._rt_links():
+                out += [{"instance": m[0], "address": addr, "router-id": rid, "state": "Full"} for m in mine if m[1] == net and m[4] == area and m[5] == key]
+        return out
+
+    def _rt_sessions(self):
+        """Sessions of the connections the BGP wizard made: up when the neighbor is the demo ISP or the other end is set up too."""
+        out, own = [], {x["address"].split("/")[0] for x in self._rt()["/ip/address"]}
+        for c in self._rt().get("/routing/bgp/connection", []):
+            if not str(c.get("comment") or "").startswith(BGP_TAG):
+                continue
+            far = c["remote.address"].split("/")[0]
+            up = far == "203.0.113.1" or any(
+                o["remote.address"].split("/")[0] in own and o.get("tcp-md5-key") == c.get("tcp-md5-key")
+                for k, st in list(SimRouter.SIM.items()) if k != self.id and "rt" in st and far in {x["address"].split("/")[0] for x in st["rt"]["/ip/address"]}
+                for o in st["rt"].get("/routing/bgp/connection", []))
+            if up:
+                out.append({"name": f"{c['name']}-1", "remote.address": far, "remote.as": c["remote.as"], "established": "true", "uptime": "2m", "prefix-count": "3",
+                            "local.role": c["local.role"]})
+        return out
+
+    def rt_add(self, menu, body):
+        self._rt_path(menu)
+        time.sleep(0.05)
+        self._rt()
+        rows, st = self._rt_rows(menu), self._sim()
+        if menu != "/ip/firewall/address-list" and body.get("name") and any(x.get("name") == body["name"] for x in rows):
+            raise RouterError("HTTP 400: failure: already have such name")
+        st["rt_next"] += 1
+        row = {**{k: v for k, v in body.items() if k != "place-before"}, ".id": f"*{0x10000 + st['rt_next']:X}", "disabled": "false", "dynamic": "false"}
+        at = next((k for k, x in enumerate(rows) if x.get(".id") == body.get("place-before")), len(rows))
+        rows.insert(at, row)
+        return row
+
+    def _rt_find(self, menu, rid):
+        self._rt_path(menu, rid)
+        self._rt()
+        x = next((x for x in self._rt_rows(menu) if x.get(".id") == rid), None)
+        if not x:
+            raise RouterError("HTTP 404: no such item")
+        return x
+
+    def rt_set(self, menu, rid, body):
+        self._rt_find(menu, rid).update(body)
+
+    def rt_unset(self, menu, rid, prop):
+        self._rt_find(menu, rid).pop(prop, None)
+
+    def rt_del(self, menu, rid):
+        self._rt_rows(menu).remove(self._rt_find(menu, rid))
+
+    def rt_routes(self, prefixes):
+        have = {str(ipaddress.ip_interface(x["address"]).network) for x in self._rt()["/ip/address"]}
+        return {p for p in prefixes if p in have}
+
+    def traceroute(self, address, count=1, max_hops=30):
+        """Three made-up paths (example.net names, documentation addresses), picked by target: a healthy short one, one
+        across the Atlantic with a slow stretch, and one to Tokyo with a hop that never answers and a lossy end."""
+        time.sleep(0.6)
+        near = [("192.168.88.1", "", 0.4, "", ""), ("203.0.113.1", "cpe-gw.example.net", 6, "Example Fiber", "US"), ("198.51.100.5", "ae1.cr1.chi2.example.net", 14, "Example Backbone", "US")]
+        paths = [near + [("198.51.100.9", "ae5.er2.dfw1.example.net", 31, "Example Backbone", "US"), (address, "one.example.org", 32, "Example CDN", "US")],
+                 near + [("198.51.100.13", "ae2.cr3.nyc4.example.net", 33, "Example Backbone", "US"), ("198.51.100.17", "ae9.cr1.lon3.example.net", 168, "Example Backbone", "GB"),
+                         ("198.51.100.21", "be4.cr2.ams1.example.net", 176, "Example Backbone", "NL"), ("192.0.2.9", "xe-0-1.edge1.fra2.example.net", 182, "Example Hosting", "DE"),
+                         (address, "web1.example.org", 183, "Example Hosting", "DE")],
+                 near + [("198.51.100.29", "ae3.cr2.sea1.example.net", 58, "Example Backbone", "US"), ("", "", None, "", ""), ("192.0.2.33", "ae1.cr1.nrt2.example.net", 148, "Example Asia", "JP"),
+                         (address, "app.example.org", 151, "Example Asia", "JP")]]
+        pick = {"8.8.8.8": 0, "1.1.1.1": 0}.get(address, 1 + sum(map(ord, address)) % 2)
+        out, r = [], random.Random()
+        for n, (ip, host, ms, org, cc) in enumerate(paths[pick], 1):
+            ts = [] if ms is None else [round(ms + abs(r.gauss(0, ms * 0.03 + 0.2)) + (90 if n == 3 and pick == 1 else 0), 1) for _ in range(count)]
+            lost = count if ms is None else sum(r.random() < 0.3 for _ in range(count)) if pick == 2 and n >= 6 else 0
+            out.append({"n": n, "address": ip, "loss": 100.0 * lost / count, "sent": count, "last": ts[-1] if ts else None, "avg": round(sum(ts) / len(ts), 1) if ts else None,
+                        "best": min(ts) if ts else None, "worst": max(ts) if ts else None, "demo": {"host": host, "org": org, "cc": cc, "asn": 64500 + len(org) if org else 0}})
+        return out
 
     def bgp_existing_as(self):
         return None   # simulated routers have no pre-existing BGP, so the wizard exercises the create-new path

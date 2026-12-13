@@ -7457,6 +7457,12 @@ const WIZARDS = [
     desc: "Stretch a LAN between two sites over MPLS - an L2 VPLS pseudowire, self-contained or riding an MPLS core." },
   { view: "dualwan", title: "Dual-WAN failover", icon: "network", experimental: true,
     desc: "Fail over between two internet uplinks on one router - traffic moves to the backup when the primary's internet is actually down, not just the cable." },
+  { view: "bgpwiz", title: "BGP", icon: "network", experimental: true,
+    desc: "Connect a router to a BGP neighbor - an internet provider or another of your routers - with safe filters built in." },
+  { view: "ospfwiz", title: "OSPF", icon: "sites", experimental: true,
+    desc: "Let a client's routers learn each other's networks by themselves: one area across several routers, with a key on every link." },
+  { view: "filterwiz", title: "Route Filter", icon: "security", experimental: true,
+    desc: "Choose which routes a BGP connection or OSPF instance takes in or sends out, and try a route against the rules first." },
 ];
 function wizardsLanding() {
   $("main").innerHTML = `<div class="row"><h1>Router Wizard</h1></div>
@@ -8676,10 +8682,14 @@ const DIAG_TESTS = [
     desc: "Capture packet metadata for a few seconds (who talked to whom, protocols and ports) - in the router's memory, no contents saved. Needs the Winbox permission." },
   { kind: "link", title: "Link test", icon: "vpns", exp: true,
     desc: "Measure real throughput between two of your routers (RAM-to-RAM, 20 TCP streams) over the LAN, WAN or a tunnel - can show gigabit." },
+  { kind: "trace", title: "Traceroute", icon: "network", exp: true,
+    desc: "Follow the way from a router to any address on a 3D globe: every stop, its time, and where it gets slow." },
+  { kind: "bgpcheck", title: "BGP Config Checker", icon: "security", exp: true,
+    desc: "Read a router's BGP settings, filters and sessions, and list what's wrong or risky with how to fix it. Changes nothing." },
 ];
 const fmtBytes = (b) => { b = Math.max(0, b || 0); const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; } return `${b.toFixed(i === 0 || b >= 100 ? 0 : 1)} ${u[i]}`; };
 const fmtBps = (b) => { b = Math.max(0, b || 0); const u = ["bps", "Kbps", "Mbps", "Gbps"]; let i = 0; while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; } return `${b.toFixed(i === 0 || b >= 100 ? 0 : 1)} ${u[i]}`; };
-const diagKind = (r) => r.kind === "torch" ? "Traffic Watch" : r.kind === "link" ? "Link test" : r.kind === "sniff" ? "Packet Sniffer" : "Speed Test";
+const diagKind = (r) => r.kind === "torch" ? "Traffic Watch" : r.kind === "link" ? "Link test" : r.kind === "sniff" ? "Packet Sniffer" : r.kind === "trace" ? "Traceroute" : r.kind === "bgpcheck" ? "BGP Config Checker" : "Speed Test";
 const diagStatus = (r) => r.status === "running" ? `<span class="pill up-run">running${r.progress ? ` ${Math.round(r.progress * 100)}%` : ""}</span>`
   : r.status === "done" ? `<span class="pill up-done">done</span>` : r.status === "cancelled" ? `<span class="pill">stopped</span>` : `<span class="status err">failed</span>`;
 function diagSummary(r) {
@@ -8688,6 +8698,8 @@ function diagSummary(r) {
   if (r.kind === "torch") return `${fmtBytes(x.total)} · peak ${fmtBps(x.peak_bps)} · ${x.hosts_seen} hosts`;
   if (r.kind === "link") return `${x.down_mbps ?? "—"}↓ / ${x.up_mbps ?? "—"}↑ Mbps → ${esc(x.target || "")}`;
   if (r.kind === "sniff") return `${(x.packets || 0).toLocaleString()} packets · ${fmtBytes(x.bytes)} · ${x.hosts_seen} hosts`;
+  if (r.kind === "trace") return `${esc(x.target)} · ${x.reached ? `${Math.round(x.total_ms || 0)} ms` : "no answer from the target"} · ${x.hops.length} hops${x.findings.some((f) => f.sev === "bad") ? ` · <span class="status err">trouble on the way</span>` : ""}`;
+  if (r.kind === "bgpcheck") return x.configured ? `${x.connections.length} connection${x.connections.length === 1 ? "" : "s"} · ${x.counts.fail || 0} problems · ${x.counts.warn || 0} warnings` : "BGP isn't set up";
   return `${x.down_mbps} Mbps down${x.latency && x.latency.avg != null ? ` · ${x.latency.avg} ms` : ""}`;
 }
 
@@ -8695,6 +8707,8 @@ async function diagView(arg) {
   if (arg === "traffic") return diagForm(arg);
   if (arg === "link") return diagLinkForm();
   if (arg === "sniff") return diagSniffForm();
+  if (arg === "trace") return diagTraceForm();
+  if (arg === "bgpcheck") return diagBgpForm();
   if (/^\d+$/.test(arg || "")) return diagReport(arg);
   return diagLanding();
 }
@@ -8880,22 +8894,12 @@ function diagSpeedReport(x) {
       <p class="small muted">${esc(x.note || "")}</p></div>`;
 }
 
-async function diagReport(id) {
-  let r;
-  try { r = await api(`/api/diag/runs/${id}`); } catch { return go("diag"); }
-  const x = r.result, running = r.status === "running";
-  const head = `<p><a href="#diag">← Diagnostics</a></p><div class="row"><h1>${diagKind(r)}</h1><span class="spacer"></span>${diagStatus(r)}</div>
-    <p class="muted">${esc(r.device || "")}${r.org ? ` — ${esc(r.org)}` : ""}${x && x.scope ? ` · ${esc(x.scope)}` : ""} · started ${when(r.started_at || r.created_at)}</p>`;
-  let body;
-  if (r.status === "failed") body = `<div class="card"><p class="status err">${esc(r.error || "The test failed.")}</p></div>`;
-  else if (!x) body = `<div class="card"><p class="muted">Running… the report will fill in as data comes in.${r.progress ? ` (${Math.round(r.progress * 100)}%)` : ""}</p></div>`;
-  else body = r.kind === "torch" ? diagTorchReport(x, running, r.progress) : r.kind === "link" ? diagLinkReport(x) : r.kind === "sniff" ? diagSniffReport(x) : diagSpeedReport(x);
-  const cancel = running ? `<div class="actions"><button class="btn" type="button" id="dCancel">Stop test</button></div>` : "";
-  const share = r.status === "done" ? `<div class="actions"><a class="btn" href="/api/diag/runs/${r.id}/csv">Download CSV</a>
+// under every report: Stop while it runs, then CSV and email
+const diagShare = (r) => r.status === "running" ? `<div class="actions"><button class="btn" type="button" id="dCancel">Stop test</button></div>` : r.status === "done" ? `<div class="actions"><a class="btn" href="/api/diag/runs/${r.id}/csv">Download CSV</a>
       <button class="btn" type="button" id="dEmail">Email report</button></div>
       <div id="dEmailBox" hidden><label class="field">Send to <input id="dTo" type="email" placeholder="name@example.com"></label>
         <div class="actions"><button class="btn primary" type="button" id="dSend">Send</button></div><p class="small status" id="dSendMsg"></p></div>` : "";
-  $("main").innerHTML = head + body + cancel + share;
+function bindDiagShare(r) {
   $("dCancel")?.addEventListener("click", async () => { $("dCancel").disabled = true; try { await post(`/api/diag/runs/${r.id}/cancel`); } catch (e) { } diagReport(r.id); });
   $("dEmail")?.addEventListener("click", () => { const box = $("dEmailBox"); if (box) box.hidden = !box.hidden; });
   $("dSend")?.addEventListener("click", async () => {
@@ -8903,8 +8907,24 @@ async function diagReport(id) {
     try { await post(`/api/diag/runs/${r.id}/email`, { to: $("dTo").value.trim() }); $("dSendMsg").textContent = "Sent."; $("dSendMsg").className = "small status ok"; }
     catch (e) { $("dSendMsg").textContent = e.message; $("dSendMsg").className = "small status err"; $("dSend").disabled = false; }
   });
+}
+
+async function diagReport(id) {
+  let r;
+  try { r = await api(`/api/diag/runs/${id}`); } catch { return go("diag"); }
+  const x = r.result, running = r.status === "running";
   clearTimeout(window._diagRT);
+  if (location.hash !== `#diag/${id}`) return;   // the page moved on while this was loading
   if (running) window._diagRT = setTimeout(() => { if (location.hash === `#diag/${r.id}`) diagReport(r.id); }, 3000);
+  if (r.kind === "trace") return diagTracePage(r);
+  const head = `<p><a href="#diag">← Diagnostics</a></p><div class="row"><h1>${diagKind(r)}</h1><span class="spacer"></span>${diagStatus(r)}</div>
+    <p class="muted">${esc(r.device || "")}${r.org ? ` — ${esc(r.org)}` : ""}${x && x.scope ? ` · ${esc(x.scope)}` : ""} · started ${when(r.started_at || r.created_at)}</p>`;
+  let body;
+  if (r.status === "failed") body = `<div class="card"><p class="status err">${esc(r.error || "The test failed.")}</p></div>`;
+  else if (!x) body = `<div class="card"><p class="muted">Running… the report will fill in as data comes in.${r.progress ? ` (${Math.round(r.progress * 100)}%)` : ""}</p></div>`;
+  else body = r.kind === "torch" ? diagTorchReport(x, running, r.progress) : r.kind === "link" ? diagLinkReport(x) : r.kind === "sniff" ? diagSniffReport(x) : r.kind === "bgpcheck" ? diagBgpReport(x) : diagSpeedReport(x);
+  $("main").innerHTML = head + body + diagShare(r);
+  bindDiagShare(r);
 }
 
 // ===== ConnectWise billing reconciliation (server billing_report / integrations.cw_*) ==============================
@@ -9480,7 +9500,7 @@ function renderNav() {
 }
 function navActive() {
   const [h, arg] = location.hash.slice(1).split("/");
-  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan") ? "wizards" : h || "dashboard";
+  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "bgpwiz" || h === "ospfwiz" || h === "filterwiz") ? "wizards" : h || "dashboard";
   const a = h === "routers" ? arg || "" : "";
   document.querySelectorAll("#navItems [data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === v && (v !== "routers" || (b.dataset.arg || "") === a)));
   document.querySelectorAll("#navItems .nav-group").forEach((g) => {   // the open page's group stays open
@@ -9615,7 +9635,7 @@ async function refreshNavCounts() {
   } catch (e) { return; }
   renderNav();
 }
-const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, gwmaster: gatewayMasterPage, gwtunnel: gwTunnelWizard, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
+const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, gwmaster: gatewayMasterPage, gwtunnel: gwTunnelWizard, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, bgpwiz: bgpWizView, ospfwiz: ospfWizView, filterwiz: filterWizView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
 let navSeq = 0;   // bumped on every go(); a page load that finishes after a newer go() is stale and must not arm its auto-refresh
 async function go(v, arg) {
   const seq = ++navSeq;
@@ -9747,7 +9767,7 @@ async function init() {
   whatsNew(false);
   const route = () => {
     const [h, arg] = location.hash.slice(1).split("/");
-    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if (h === "gateway" && arg) go("gateway", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
+    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if (h === "gateway" && arg) go("gateway", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "bgpwiz" || h === "ospfwiz" || h === "filterwiz" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
   };
   window.addEventListener("hashchange", route);   // links, typed URLs and Back (go() uses replaceState, which doesn't fire this)
   let next = "";   // a link (an alert's "Show in 3D", a router's page) that had to go through sign-in first: login.js kept it

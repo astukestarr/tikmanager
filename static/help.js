@@ -113,7 +113,11 @@ const MANUAL = [
       { ul: [
         "**WireGuard Builder** — a point-to-point WireGuard tunnel between two routers (hub and client end, which can even be a different customer). TikManager generates the keys, addresses and peers, tags the tunnel so it can be tracked and removed cleanly, and names each peer after the router at the far end.",
         "**IPsec Tunnel** — the MikroTik end of an IPsec tunnel to an any-brand remote end (one-sided), for connecting to a firewall that isn't a MikroTik.",
+        "**BGP** *(experimental)* — connect a router to a BGP neighbor: an internet provider, someone else's router, or another of your routers (both ends are then set up together). Only the networks you list are announced and only the routes you choose are accepted. Needs RouterOS 7.20 or newer.",
+        "**OSPF** *(experimental)* — let a client's routers learn each other's networks by themselves. Pick the routers, the interfaces that join them and the networks to share.",
+        "**Route Filter** *(experimental)* — choose which routes a BGP connection or OSPF instance takes in or sends out, and change their preference on the way. **Try a route** shows what your rules would do with it before anything touches the router.",
       ] },
+      "The three routing wizards show every command first (**Check and preview**), back the routers up, and set a timer on the router itself: if the change cuts it off from TikManager, the router undoes it within 5 minutes. **Disable** or **Delete** takes everything off again.",
       "Anything a wizard builds is tracked, so you can see it and remove it later without hunting through the config.",
     ] },
     { id: "diagnostics", title: "Diagnostics", body: [
@@ -121,7 +125,10 @@ const MANUAL = [
       { ul: [
         "**Traffic Watch** — a live look at who is using the connection right now (a torch-style capture), with a short who's-using-it report.",
         "**Speed Test** — a download / latency check from the router.",
+        "**Traceroute** *(experimental)* — pick a router and an address, and see every stop on the way on a globe, with its time. It points out where the delay or packet loss really starts: one slow or silent router in the middle is usually harmless, and distance alone takes time. Drag to turn, scroll or pinch to zoom, click a hop to go there, or **Fly along the path**.",
+        "**BGP Config Checker** *(experimental)* — reads a router's BGP settings, filters and sessions and lists what's wrong or risky, with how to fix it. It changes nothing.",
       ] },
+      "Places in a traceroute are worked out from the city names carriers put in their routers' names, the answer times and country data, so they can be off. Saving the router's location makes the first part exact.",
       "Diagnostics is technician-only. Each run is kept so you can compare before and after a change.",
     ] },
     { id: "devices", title: "Devices (routers, switches, APs)", body: [

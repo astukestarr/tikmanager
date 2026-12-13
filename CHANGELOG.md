@@ -3,6 +3,27 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.29.0-beta.1 - 2026-12-12
+
+Five new tools, all marked **Experimental**. Try them on a router that isn't critical first.
+
+- **Traceroute on a globe** (Diagnostics). Pick a router and an address, and watch the way there appear on a 3D globe: every
+  stop, its time, and where the delay or packet loss really starts. It knows how long the distance alone takes, so an
+  ocean crossing isn't called slow and one router that just answers late isn't blamed. Click a hop to go to it, or fly
+  along the whole path. Places are worked out from router names, timing and country data (connect IPinfo in Admin >
+  Integrations for countries), so they can be off.
+- **BGP Config Checker** (Diagnostics). Reads a router's BGP settings, filters and sessions, and lists what's wrong or
+  risky with how to fix it. It changes nothing.
+- **BGP wizard** (Router Wizard). Connects a router to an internet provider, someone else's router, or another of your
+  own routers, where it sets up both ends. Filters are built in: only the networks you list go out, only the routes you
+  choose come in. Needs RouterOS 7.20 or newer.
+- **OSPF wizard** (Router Wizard). One area across several of a client's routers, with a key on every link.
+- **Route Filter wizard** (Router Wizard). Builds the rules for a BGP connection or OSPF instance, and lets you try a
+  route against them before anything touches the router.
+
+The wizards show every command first and back the routers up. While a change is made, a timer on the router undoes it
+within 5 minutes if TikManager can't reach the router any more. Disable or Delete takes everything off again.
+
 ## 4.28.0 - 2026-12-12
 
 The same as 4.28.0-beta.1, with a What's new tour:

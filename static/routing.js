@@ -1,0 +1,448 @@
+"use strict";
+// Routing pages (experimental): Router Wizard > BGP, OSPF and Route Filter (routingbuild.py), and Diagnostics > Traceroute
+// (traceroute.py, drawn by globe.js) and BGP Config Checker (bgpcheck.py). Loaded before app.js; uses its helpers (api, post,
+// esc, go, can ...) only once a page is opened.
+
+const RW = {
+  bgp: { view: "bgpwiz", title: "BGP", add: "New connection", what: "Connection", icon: "network",
+    intro: `Connect a router to a BGP neighbor: your internet provider, another company's router, or another of your own routers (both ends are then set up together).
+      Filters are part of it: only the networks you list are announced, and only the routes you choose are accepted.` },
+  ospf: { view: "ospfwiz", title: "OSPF", add: "New area", what: "Setup", icon: "sites",
+    intro: `Let a client's routers learn each other's networks by themselves. Pick the routers, the interfaces that join them and the networks to share -
+      one area, the same settings and key everywhere.` },
+  filter: { view: "filterwiz", title: "Route Filter", add: "New filter", what: "Filter", icon: "security",
+    intro: `Choose which routes a BGP connection or OSPF instance takes in or sends out, and change them on the way (preference, MED, AS path).
+      Try a route against the rules before anything touches the router.` },
+};
+let rwEdit = false;   // "Edit settings" on an applied setup re-opens the form filled in
+const bgpWizView = (arg) => rwView("bgp", arg), ospfWizView = (arg) => rwView("ospf", arg), filterWizView = (arg) => rwView("filter", arg);
+const rwHere = (kind, arg) => location.hash === `#${RW[kind].view}${arg ? `/${arg}` : ""}`;
+
+async function rwView(kind, arg) {
+  if (!arg) { rwEdit = false; return rwList(kind); }
+  if (arg === "new") return rwForm(kind, null, []);
+  let x;
+  try { x = await api(`/api/routing-builds/${arg}`); } catch { return go(RW[kind].view); }
+  if (x.build.kind !== kind) return go(RW[x.build.kind].view, String(x.build.id));
+  if (x.build.status !== "draft" && !rwEdit) return rwStatus(kind, x.build);
+  return rwForm(kind, x.build, x.candidates);
+}
+
+async function rwList(kind) {
+  const k = RW[kind], rows = await api(`/api/routing-builds?kind=${kind}`);
+  $("main").innerHTML = `<p><a href="#wizards">← Router Wizard</a></p>
+    <div class="row"><h1>${k.title}</h1> <span class="pill">Experimental</span><span class="spacer"></span>
+      ${can("config") ? `<button class="btn primary" type="button" id="rwNew">${k.add}</button>` : ""}</div>
+    <p class="muted">${k.intro} Routers are backed up first, a change that cuts a router off is undone by the router itself, and everything is tagged so it can be removed again.
+      <b>Experimental - try it on a router that isn't critical first.</b></p>
+    <div class="card">${rows.length ? `<div class="table-wrap"><table><thead><tr><th>${k.what}</th><th>Client</th><th>Routers</th><th>Status</th><th>Working</th><th>Last applied</th></tr></thead><tbody>
+      ${rows.map((b) => `<tr class="click" data-rw="${b.id}"><td><b>${esc(b.name)}</b></td><td>${esc(b.org)}</td><td>${b.devices.map((d) => esc(d.name)).join(", ") || "—"}</td>
+        <td>${vpnPill(b.status)}${b.last_error ? `<div class="small status err">${esc(b.last_error)}</div>` : ""}</td><td>${rwLive(b)}</td>
+        <td class="small">${b.last_applied ? ago(b.last_applied) : "never"}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">Nothing here yet.${can("config") ? ` Click ${k.add} to start.` : ""}</p>`}</div>`;
+  $("rwNew")?.addEventListener("click", () => go(k.view, "new"));
+  document.querySelectorAll("[data-rw]").forEach((r) => r.addEventListener("click", () => go(k.view, r.dataset.rw)));
+  clearTimeout(window._rwT);
+  if (rows.some((b) => b.busy)) window._rwT = setTimeout(() => { if (rwHere(kind)) rwList(kind); }, 3000);
+}
+const rwLive = (b) => b.status !== "active" ? "—" : !b.live.length ? `<span class="muted">Checking…</span>`
+  : b.live.every((l) => l.ok) ? `<span class="status ok">Yes</span>` : `<span class="status warn">${b.live.filter((l) => !l.ok).length} of ${b.live.length} not yet</span>`;
+
+// --- the status page of something that has been applied -----------------------------------------------------------------
+function rwSummary(kind, c, names) {
+  const kv = (a, b) => `<div class="kv"><span>${a}</span><span>${b}</span></div>`, dev = (id) => esc(names[id] || "?");
+  if (kind === "bgp") {
+    const recv = Object.fromEntries(RW_RECEIVE), side = (p) => kv("Announces", c[p + "networks"].map(esc).join(", ") || "nothing") + kv("Accepts", esc(recv[c[p + "receive"]]) + (c[p + "accept"].length ? `: ${c[p + "accept"].map(esc).join(", ")}` : ""))
+      + (c[p + "originate"] !== "never" ? kv("Default route", "given to the neighbor") : "");
+    return `<div class="grid2"><div><h3>${dev(c.device_id)}</h3>${kv("AS", c.local_as)}${kv("Address", esc(c.local_addr || "automatic"))}${side("")}</div>
+      <div><h3>${c.peer_device_id ? dev(c.peer_device_id) : "Neighbor"}</h3>${kv("AS", c.remote_as)}${kv("Address", esc(c.remote_addr))}${c.peer_device_id ? side("peer_") : ""}</div></div>`;
+  }
+  if (kind === "ospf") return kv("Area", esc(c.area)) + kv("Key on the links", c.auth ? "yes" : "no") + `<div class="table-wrap"><table><thead><tr><th>Router</th><th>Router ID</th><th>Links</th><th>Shared networks</th></tr></thead><tbody>
+    ${c.members.map((m) => `<tr><td>${dev(m.device_id)}</td><td class="mono small">${esc(m.router_id)}</td><td class="small">${m.links.map(esc).join(", ")}</td><td class="small">${m.lans.map(esc).join(", ") || "—"}</td></tr>`).join("")}</tbody></table></div>`;
+  return kv("Router", dev(c.device_id)) + kv("Used by", c.target.type === "none" ? "nothing yet" : esc(c.target.name)) + kv("Direction", c.direction === "in" ? "routes coming in" : "routes going out")
+    + kv("Rules", c.rules.length) + kv("Everything else", c.final === "accept" ? "accepted" : "rejected");
+}
+
+function rwStatus(kind, b) {
+  const k = RW[kind], names = Object.fromEntries(b.devices.map((d) => [d.id, d.name]));
+  $("main").innerHTML = `<p><a href="#${k.view}">← ${k.title}</a></p>
+    <div class="row"><h1>${esc(b.name)}</h1> <span class="pill">Experimental</span> ${vpnPill(b.status)}</div>
+    ${b.busy ? `<div class="card"><p class="muted">${esc(b.step || "Working…")}</p></div>` : b.last_error ? `<div class="card"><p class="status err">${esc(b.last_error)}</p></div>` : ""}
+    ${b.status === "active" ? `<div class="card"><div class="row"><h2>Is it working?</h2><span class="spacer"></span><span class="small muted">${b.checked_at ? `checked ${ago(b.checked_at)}` : ""}</span></div>
+      ${b.live.length ? b.live.map((l) => `<div class="kv"><span>${esc(l.device)}</span><span class="status ${l.ok ? "ok" : "warn"}">${esc(l.text)}</span></div>`).join("") : `<p class="muted">Checking…</p>`}</div>` : ""}
+    <div class="card"><h2>Settings</h2><div class="kv"><span>Client</span><span>${esc(b.org)}</span></div>${rwSummary(kind, b.config, names)}
+      ${can("config") ? `<div class="actions"><button class="btn primary" type="button" data-act="edit" ${b.busy ? "disabled" : ""}>Edit settings</button><button class="btn" type="button" data-act="apply" ${b.busy ? "disabled" : ""}>${b.status === "disabled" ? "Turn on" : "Apply again"}</button>
+        ${b.status !== "disabled" ? `<button class="btn" type="button" data-act="disable" ${b.busy ? "disabled" : ""}>Disable</button>` : ""}<button class="btn danger" type="button" data-act="delete" ${b.busy ? "disabled" : ""}>Delete</button>
+        <span class="status" id="rwSay"></span></div>` : ""}</div>`;
+  let armed = false;
+  document.querySelectorAll("[data-act]").forEach((x) => x.addEventListener("click", async () => {
+    const act = x.dataset.act;
+    if (act === "edit") { rwEdit = true; return rwView(kind, String(b.id)); }
+    if (act === "delete" && !armed) { armed = true; x.textContent = "Click again to delete"; return; }
+    try {
+      await post(`/api/routing-builds/${b.id}/${act}`);
+      if (act === "delete") go(k.view); else rwView(kind, String(b.id));
+    } catch (e) { $("rwSay").textContent = e.message; $("rwSay").className = "status err"; }
+  }));
+  clearTimeout(window._rwT);
+  window._rwT = setTimeout(function again() {
+    if (!rwHere(kind, b.id) || rwEdit) return;
+    if (armed) { window._rwT = setTimeout(again, 4000); return; }   // don't redraw the button someone is about to click again
+    rwView(kind, String(b.id));
+  }, b.busy ? 2000 : 8000);
+}
+
+// --- the form -------------------------------------------------------------------------------------------------------------
+const RW_RECEIVE = [["private", "Private networks only (10.x, 172.16-31.x, 192.168.x)"], ["list", "Only the networks I list"], ["default", "Only a default route"],
+  ["internet", "The full internet table (bogus routes removed)"], ["all", "Everything"], ["none", "Nothing"]];
+const RW_LIMITS = [["", "No limit"], ["10", "10 routes"], ["100", "100 routes"], ["1000", "1,000 routes"], ["10000", "10,000 routes"], ["100000", "100,000 routes"], ["1000000", "1 million routes"], ["10000000", "10 million routes"]];
+const RW_EMPTY = {
+  bgp: () => ({ rel: "isp", device_id: 0, peer_device_id: 0, local_as: "", remote_as: "", local_addr: "", remote_addr: "", router_id: "", peer_router_id: "", multihop: false, firewall: true,
+    networks: "", receive: "default", accept: "", originate: "never", pass_on: false, peer_networks: "", peer_receive: "private", peer_accept: "", peer_originate: "never", peer_pass_on: false,
+    blackhole: false, prefer: "normal", limit: "100" }),
+  ospf: () => ({ area: "0.0.0.0", net_type: "broadcast", auth: true, firewall: true, members: [rwMember(), rwMember()] }),
+  filter: () => ({ device_id: 0, direction: "in", target: { type: "none", name: "" }, final: "reject", rules: [rwRule()] }),
+};
+const rwMember = () => ({ device_id: 0, router_id: "", links: [], lans: [], cost: "", default: false, static: false });
+const rwRule = (match = {}, action = "accept", note = "", set = {}) => ({ match: { how: "within", ...match }, set, action, note });
+const rwNet = (cidr) => {   // "192.168.88.1/24" -> "192.168.88.0/24"
+  const [a, p] = String(cidr).split("/"), n = a.split(".").reduce((x, o) => x * 256 + +o, 0), size = 2 ** (32 - (p == null ? 32 : +p)), f = Math.floor(n / size) * size;
+  return `${[24, 16, 8, 0].map((s) => Math.floor(f / 2 ** s) % 256).join(".")}/${p == null ? 32 : p}`;
+};
+const rwAddrs = (f) => (f?.interfaces || []).filter((i) => !i.disabled).flatMap((i) => i.addresses.map((a) => ({ a, ip: a.split("/")[0], net: rwNet(a), iface: i.name })));
+
+async function rwForm(kind, build, cands) {
+  const k = RW[kind], here = build ? String(build.id) : "new";
+  let orgs = [];
+  if (!build) {
+    try { orgs = await api("/api/orgs"); } catch { orgs = []; }
+    if (!orgs.length) { $("main").innerHTML = `<p><a href="#${k.view}">← ${k.title}</a></p><div class="card"><p class="muted">Add a client first.</p></div>`; return; }
+  }
+  const cfg = { ...RW_EMPTY[kind](), ...(build ? JSON.parse(JSON.stringify(build.config)) : {}) };
+  if (kind === "bgp" && build) {
+    for (const f of ["networks", "accept", "peer_networks", "peer_accept"]) cfg[f] = [].concat(cfg[f] || []).join("\n");
+    cfg.rel = cfg.peer_device_id ? "own" : ["default", "internet"].includes(cfg.receive) ? "isp" : "other";
+  }
+  const st = { org_id: build ? build.org_id : orgs[0].id, name: build ? build.name : "", key: "", clear_key: false, cfg, facts: {}, err: {}, preview: null, route: { prefix: "", protocol: "bgp", as_path: "", communities: "" }, tried: null };
+  const alive = () => rwHere(kind, here) && (!build || build.status === "draft" || rwEdit);
+  const picked = () => kind === "ospf" ? cfg.members.map((m) => m.device_id) : [cfg.device_id, kind === "bgp" && cfg.rel === "own" ? cfg.peer_device_id : 0];
+  const loadCands = async () => { try { cands = (await api(`/api/routing-candidates?org_id=${st.org_id}`)).candidates; } catch { cands = []; } };
+  const loadFacts = async (id) => {
+    if (!id || st.facts[id] || st.err[id] === "") return;
+    st.err[id] = "";
+    try { st.facts[id] = await api(`/api/devices/${id}/routing-facts`); delete st.err[id]; } catch (e) { st.err[id] = e.message; }
+    if (!alive()) return;
+    suggest(); draw();
+  };
+  const set = (path, v) => { const p = path.split("."), last = p.pop(); p.reduce((o, x) => o[x], cfg)[last] = v; };
+  const get = (path) => path.split(".").reduce((o, x) => o?.[x], cfg) ?? "";
+
+  // fill in what the routers themselves can tell; never over something typed
+  const suggest = () => {
+    const rid = (id) => { const f = st.facts[id]; return f ? f.bgp[0]?.router_id || f.ospf[0]?.router_id || (rwAddrs(f).find((x) => /^(10|192|172)\./.test(x.ip)) || rwAddrs(f)[0] || {}).ip || "" : ""; };
+    if (kind === "ospf") return cfg.members.forEach((m) => { if (!m.router_id) m.router_id = rid(m.device_id); });
+    if (kind !== "bgp") return;
+    const a = st.facts[cfg.device_id], b = cfg.rel === "own" && st.facts[cfg.peer_device_id];
+    if (a) { cfg.local_as ||= a.bgp[0]?.as || ""; cfg.router_id ||= rid(cfg.device_id); }
+    if (b) { cfg.remote_as ||= b.bgp[0]?.as || ""; cfg.peer_router_id ||= rid(cfg.peer_device_id); }
+    if (a && b && !cfg.local_addr && !cfg.remote_addr) {   // the two share a network: that's where they meet
+      const inside = (x) => /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(x.ip);   // rather a private network than the internet side
+      for (const x of rwAddrs(a).sort((p, q) => inside(q) - inside(p))) { const y = rwAddrs(b).find((q) => q.net === x.net && q.ip !== x.ip); if (y) { cfg.local_addr = x.ip; cfg.remote_addr = y.ip; break; } }
+    }
+  };
+
+  // --- small pieces of markup; data-f = where the value lives in cfg, data-r = redraw when it changes
+  const inp = (label, f, o = {}) => `<label class="field">${label} <input data-f="${f}" maxlength="${o.max || 60}" value="${esc(get(f))}" placeholder="${esc(o.ph || "")}" spellcheck="false" autocomplete="off" ${o.list ? `list="${o.list}"` : ""} ${o.num ? `inputmode="numeric"` : ""}></label>`;
+  const sel = (label, f, opts, redraw) => `<label class="field">${label} <select data-f="${f}" ${redraw ? "data-r" : ""}>${opts.map(([v, t]) => `<option value="${esc(v)}" ${String(get(f)) === String(v) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
+  const chk = (label, f, redraw) => `<label class="chk"><input type="checkbox" data-f="${f}" ${redraw ? "data-r" : ""} ${get(f) ? "checked" : ""}> ${label}</label>`;
+  const area = (label, f, ph) => `<label class="field">${label} <textarea data-f="${f}" rows="3" spellcheck="false" placeholder="${esc(ph)}">${esc(get(f))}</textarea></label>`;
+  const router = (label, f) => sel(label, f, [["0", "Pick a router…"], ...cands.map((d) => [d.id, d.name + (d.online ? "" : " (offline)")])], true)
+    + (+get(f) && !st.facts[get(f)] ? `<p class="small ${st.err[get(f)] ? "status err" : "muted"}">${esc(st.err[get(f)] || "Reading the router…")}</p>` : "");
+  const list = (id, f) => `<datalist id="${id}">${rwAddrs(f).map((x) => `<option value="${esc(x.ip)}">${esc(x.iface)}</option>`).join("")}</datalist>`;
+  const netChips = (f, id) => { const nets = [...new Set(rwAddrs(st.facts[id]).map((x) => x.net))].filter((n) => !String(get(f)).includes(n)); return nets.length ? `<div class="rw-chips">${nets.slice(0, 12).map((n) => `<button type="button" class="btn small" data-net="${f}" data-v="${esc(n)}">+ ${esc(n)}</button>`).join("")}</div>` : ""; };
+  const ifChips = (f, facts) => `<div class="rw-chips">${facts.interfaces.filter((i) => !i.disabled && (i.addresses.length || get(f).includes(i.name))).map((i) =>
+    `<label class="chk rw-if"><input type="checkbox" data-list="${f}" data-v="${esc(i.name)}" ${get(f).includes(i.name) ? "checked" : ""}> ${esc(i.name)} <span class="small muted">${esc(i.addresses[0] || "")}</span></label>`).join("") || `<span class="small muted">No interface with an address.</span>`}</div>`;
+
+  const side = (p, id) => `${area("Networks to announce", p + "networks", "One per line, such as 192.0.2.0/24")}${netChips(p + "networks", id)}
+    ${sel("Routes to accept from the other side", p + "receive", RW_RECEIVE, true)}${get(p + "receive") === "list" ? area("Networks to accept", p + "accept", "One per line") : ""}
+    ${sel("Give the other side a default route", p + "originate", [["never", "No"], ["if-installed", "Yes, while this router has one"], ["always", "Yes, always"]])}
+    ${chk("Also pass on routes learned from other BGP neighbors", p + "pass_on")}`;
+
+  const body = {
+    bgp: () => {
+      const own = cfg.rel === "own", a = st.facts[cfg.device_id], ibgp = cfg.local_as && String(cfg.local_as) === String(cfg.remote_as);
+      return `<div class="card"><h2>Who is the neighbor?</h2><div class="seg" role="group">${[["isp", "Internet provider"], ["own", "Another of our routers"], ["other", "Someone else's router"]].map(([v, t]) => `<button type="button" data-rel="${v}" class="${cfg.rel === v ? "on" : ""}" aria-pressed="${cfg.rel === v}">${t}</button>`).join("")}</div>
+          <p class="small muted">${own ? "Both routers are set up together, with matching settings and filters." : "Only your router is set up. The other side needs your AS, your address, and the same key if you use one."}</p></div>
+        <div class="grid2 rw-sides"><div class="card"><h2>This router</h2>${router("Router", "device_id")}${list("rwA", a)}
+            ${inp("AS number", "local_as", { ph: "e.g. 65001", num: 1 })}${inp(`Address the session uses${own || cfg.multihop ? "" : " (optional)"}`, "local_addr", { list: "rwA", ph: "e.g. 10.0.0.1" })}${inp("Router ID", "router_id", { list: "rwA", ph: "an address of this router" })}
+            ${side("", cfg.device_id)}</div>
+          <div class="card"><h2>The neighbor</h2>${own ? router("Router", "peer_device_id") + list("rwB", st.facts[cfg.peer_device_id]) : ""}
+            ${inp("AS number", "remote_as", { ph: "e.g. 65002", num: 1 })}${inp("Address", "remote_addr", { list: "rwB", ph: "e.g. 10.0.0.2" })}
+            ${own ? inp("Router ID", "peer_router_id", { list: "rwB" }) + side("peer_", cfg.peer_device_id) : ""}
+            ${ibgp ? `<p class="small muted">Same AS on both sides: this is an internal (iBGP) session.</p>` : ""}</div></div>
+        <div class="card"><h2>Options</h2><div class="grid2"><div>${keyBox("Key (MD5, optional)", "Both sides need exactly the same key.")}
+            ${sel("Shut the session down above", "limit", RW_LIMITS)}${sel("Use of this neighbor", "prefer", [["normal", "Normal"], ["preferred", "Preferred over other neighbors"], ["backup", "Backup: only when others are gone"]])}</div>
+          <div class="rw-checks">${chk("The neighbor is more than one hop away", "multihop", true)}${chk("Allow BGP from this neighbor in the firewall", "firewall")}${chk("Announce my networks even without a route for them", "blackhole")}</div></div></div>`;
+    },
+    ospf: () => `<div class="card"><h2>Area</h2><div class="grid2"><div>${inp("Area", "area", { ph: "0.0.0.0" })}${sel("Links between routers are", "net_type", [["broadcast", "Ordinary networks (Ethernet, VLAN, bridge)"], ["ptp", "Point to point (tunnels, or two routers on a cable)"]])}</div>
+          <div class="rw-checks">${chk("Protect the links with a key", "auth", true)}${cfg.auth ? keyBox("Key", "Leave empty to have one made. The same key goes on every router here.") : ""}${chk("Allow OSPF on the links in the firewall", "firewall")}</div></div></div>
+      ${cfg.members.map((m, i) => { const f = st.facts[m.device_id]; return `<div class="card"><div class="row"><h2>Router ${i + 1}</h2><span class="spacer"></span>${cfg.members.length > 1 ? `<button class="btn small" type="button" data-del="members.${i}">Remove</button>` : ""}</div>
+        <div class="grid2"><div>${router("Router", `members.${i}.device_id`)}${list(`rwM${i}`, f)}${inp("Router ID", `members.${i}.router_id`, { list: `rwM${i}`, ph: "an address of this router" })}${inp("Cost of its links (optional)", `members.${i}.cost`, { num: 1, ph: "automatic" })}</div>
+          <div>${f ? `<b class="small">Links to the other routers</b>${ifChips(`members.${i}.links`, f)}<b class="small">Networks to share (no OSPF is spoken there)</b>${ifChips(`members.${i}.lans`, f)}` : ""}
+            <div class="rw-checks">${chk("Give the others a default route while this router has one", `members.${i}.default`)}${chk("Share its static routes too", `members.${i}.static`)}</div></div></div></div>`; }).join("")}
+      ${cfg.members.length < 12 ? `<p><button class="btn" type="button" id="rwAddM">Add a router</button></p>` : ""}`,
+    filter: () => {
+      const f = st.facts[cfg.device_id], bgp = cfg.target.type !== "ospf", inn = cfg.direction === "in";
+      const targets = [["none|", "Nothing yet - only create the rules"], ...(f ? f.connections.map((c) => [`bgp|${c.name}`, `BGP connection ${c.name}${c.wizard ? " (made by the BGP wizard)" : ""}`]).concat(f.ospf.map((o) => [`ospf|${o.name}`, `OSPF instance ${o.name}`])) : [])];
+      const cur = `${cfg.target.type}|${cfg.target.name}`;
+      if (!targets.some(([v]) => v === cur)) targets.push([cur, cfg.target.name]);
+      return `<div class="card"><h2>Where is it used?</h2><div class="grid2"><div>${router("Router", "device_id")}</div><div>
+            <label class="field">For <select id="rwTarget">${targets.map(([v, t]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+            ${sel("Routes", "direction", [["in", "Coming in (what this router learns)"], ["out", "Going out (what it tells others)"]], true)}</div></div></div>
+        <div class="card"><div class="row"><h2>Rules</h2><span class="spacer"></span><label class="small">Start from <select id="rwTpl"><option value="">a template…</option>${RW_TPL.filter((t) => (!t.dir || t.dir === cfg.direction) && (bgp || !t.bgp)).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}</select></label></div>
+          <p class="small muted">A route goes through the rules from the top; the first rule that accepts or rejects it decides.</p>
+          ${cfg.rules.map((r, i) => ruleBox(r, i, bgp, inn)).join("")}
+          <p><button class="btn" type="button" id="rwAddR">Add a rule</button></p>
+          ${sel("Every route no rule decided", "final", [["reject", "Reject it"], ["accept", "Accept it"]], true)}</div>
+        <div class="card"><h2>Try a route</h2><p class="small muted">See what these rules would do with a route. Nothing is sent to the router.</p>
+          <div class="grid2"><label class="field">Network <input data-t="prefix" value="${esc(st.route.prefix)}" placeholder="e.g. 203.0.113.0/24" spellcheck="false"></label>
+            ${bgp ? `<label class="field">AS path (optional) <input data-t="as_path" value="${esc(st.route.as_path)}" placeholder="e.g. 65001 65010" spellcheck="false"></label><label class="field">Communities (optional) <input data-t="communities" value="${esc(st.route.communities)}" placeholder="e.g. 65001:100" spellcheck="false"></label>` : ""}</div>
+          <div class="actions"><button class="btn" type="button" id="rwTry">Try it</button></div><div id="rwTried">${st.tried || ""}</div></div>`;
+    },
+  };
+  const ruleBox = (r, i, bgp, inn) => { const p = `rules.${i}.`; return `<div class="rw-rule" data-rule="${i + 1}"><div class="row"><b>Rule ${i + 1}</b><input class="grow" data-f="${p}note" maxlength="80" value="${esc(r.note || "")}" placeholder="What it's for (optional)" aria-label="Note for rule ${i + 1}">
+      <button class="btn small" type="button" data-up="${i}" ${i ? "" : "disabled"} aria-label="Move rule ${i + 1} up">↑</button><button class="btn small" type="button" data-down="${i}" ${i < cfg.rules.length - 1 ? "" : "disabled"} aria-label="Move rule ${i + 1} down">↓</button>
+      <button class="btn small" type="button" data-del="rules.${i}">Remove</button></div>
+    <div class="grid2"><div><b class="small">If the route…</b>${inp("is for network (empty = any)", p + "match.prefix", { ph: "e.g. 10.0.0.0/8" })}
+        ${sel("matching", p + "match.how", [["within", "it and anything inside it"], ["exact", "exactly that network"], ["longer", "only smaller networks inside it"], ["range", "by prefix length, from - to"]], true)}
+        ${r.match.how === "range" ? `<div class="row">${inp("from /", p + "match.min", { num: 1, max: 2 })}${inp("to /", p + "match.max", { num: 1, max: 2 })}</div>` : ""}
+        ${bgp ? inp("started in AS", p + "match.as_from", { num: 1, ph: "any" }) + inp("passes through AS", p + "match.as_via", { num: 1, ph: "any" }) + inp("has community", p + "match.community", { ph: "any, e.g. 65001:100" }) : ""}
+        ${inn ? "" : sel("was learned from", p + "match.protocol", [["", "anywhere"], ["connected", "a connected network"], ["static", "a static route"], ["bgp", "BGP"], ["ospf", "OSPF"], ["rip", "RIP"], ["dhcp", "DHCP"], ["vpn", "a VPN"]])}</div>
+      <div><b class="small">…then</b>${sel("do this", p + "action", [["accept", "Accept it"], ["reject", "Reject it"], ["continue", "Change it and go on to the next rule"]], true)}
+        ${r.action === "reject" ? "" : `${bgp ? inp("set local preference (higher wins)", p + "set.local_pref", { num: 1, ph: "don't change" }) + inp("set MED (lower wins)", p + "set.med", { num: 1, ph: "don't change" }) : ""}
+          ${bgp && !inn ? inp("add our AS this many extra times (makes the way look longer)", p + "set.prepend", { num: 1, ph: "don't change" }) : ""}${inn ? inp("set distance", p + "set.distance", { num: 1, ph: "don't change" }) : ""}
+          ${!bgp && !inn ? inp("set metric", p + "set.metric", { num: 1, ph: "don't change" }) : ""}${bgp ? inp("add community", p + "set.community", { ph: "none" }) : ""}`}</div></div></div>`; };
+  const keyBox = (label, hint) => `<label class="field">${label} <input id="rwKey" type="password" maxlength="64" autocomplete="new-password" value="${esc(st.key)}" placeholder="${build?.has_key ? "saved - type to replace" : ""}"></label><p class="small muted">${hint}</p>
+    ${build?.has_key && kind === "bgp" ? `<label class="chk"><input type="checkbox" id="rwClear" ${st.clear_key ? "checked" : ""}> Remove the saved key</label>` : ""}`;
+
+  const draw = () => {
+    const focus = document.activeElement?.dataset?.f, y = scrollY;
+    $("main").innerHTML = `<p><a href="#${k.view}">← ${k.title}</a></p>
+      <div class="row"><h1>${build ? esc(build.name) : k.add}</h1> <span class="pill">Experimental</span></div>
+      <div id="rwForm"><div class="card"><div class="grid2">
+          ${build ? `<div class="kv"><span>Client</span><span>${esc(build.org)}</span></div>` : `<label class="field">Client <select id="rwOrg">${orgs.map((o) => `<option value="${o.id}" ${o.id === st.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>`}
+          <label class="field">Name <input id="rwName" maxlength="80" value="${esc(st.name)}" placeholder="${{ bgp: "e.g. Main internet line", ospf: "e.g. Head office and branches", filter: "e.g. Only our networks" }[kind]}"></label></div></div>
+        ${body[kind]()}
+        <div class="actions"><button class="btn primary" type="button" id="rwCheck">Check and preview</button><button class="btn" type="button" id="rwSave">Save as draft</button><span class="status" id="rwSay"></span></div>
+        <div id="rwPreview"></div></div>`;
+    if (focus) document.querySelector(`[data-f="${focus}"]`)?.focus({ preventScroll: true });
+    scrollTo(0, y);
+    bind();
+  };
+  const say = (m, ok) => { const s = $("rwSay"); if (s) { s.textContent = m; s.className = `status ${ok ? "ok" : "err"}`; } };
+  const payload = () => {
+    const c = JSON.parse(JSON.stringify(cfg));
+    if (kind === "bgp" && cfg.rel !== "own") c.peer_device_id = 0;
+    delete c.rel;
+    return { id: build?.id || null, org_id: st.org_id, kind, name: st.name, config: c, key: st.key, clear_key: st.clear_key };
+  };
+  const save = async (apply) => {
+    try { const r = await post("/api/routing-builds", { ...payload(), apply }); rwEdit = false; if (rwHere(kind, r.id)) rwView(kind, String(r.id)); else go(k.view, apply ? String(r.id) : ""); } catch (e) { say(e.message); $("rwSay")?.scrollIntoView({ block: "center" }); }
+  };
+  const bind = () => {
+    const form = $("rwForm"), stale = () => { if ($("rwPreview")) $("rwPreview").innerHTML = ""; };
+    form.addEventListener("input", (e) => {
+      const t = e.target;
+      if (t.dataset.t) { st.route[t.dataset.t] = t.value; return; }
+      if (t.id === "rwName") st.name = t.value;
+      if (t.id === "rwKey") st.key = t.value;
+      if (t.dataset.f && t.type !== "checkbox" && t.tagName !== "SELECT") set(t.dataset.f, t.value);
+      stale();
+    });
+    form.addEventListener("change", async (e) => {
+      const t = e.target;
+      if (t.id === "rwClear") st.clear_key = t.checked;
+      if (t.id === "rwOrg") { st.org_id = +t.value; Object.assign(cfg, RW_EMPTY[kind](), kind === "bgp" ? { rel: cfg.rel } : {}); await loadCands(); if (alive()) draw(); return; }
+      if (t.id === "rwTarget") { const i = t.value.indexOf("|"); cfg.target = { type: t.value.slice(0, i), name: t.value.slice(i + 1) }; st.tried = null; return draw(); }
+      if (t.id === "rwTpl" && t.value) { const x = RW_TPL.find((q) => q.id === t.value).make(); cfg.rules = x.rules; cfg.final = x.final; st.tried = null; return draw(); }
+      if (t.dataset.list) { const l = get(t.dataset.list); set(t.dataset.list, t.checked ? [...l, t.dataset.v] : l.filter((x) => x !== t.dataset.v)); return; }
+      if (!t.dataset.f || (t.type !== "checkbox" && t.tagName !== "SELECT")) return;
+      const dev = t.dataset.f.endsWith("device_id");
+      if (dev) {   // what was filled in for the old router doesn't fit the new one
+        if (kind === "bgp") Object.assign(cfg, t.dataset.f === "device_id" ? { router_id: "", local_addr: "", local_as: "" } : { peer_router_id: "", remote_addr: "", remote_as: "" });
+        if (kind === "ospf") Object.assign(cfg.members[+t.dataset.f.split(".")[1]], { router_id: "", links: [], lans: [] });
+        if (kind === "filter") cfg.target = { type: "none", name: "" };
+      }
+      set(t.dataset.f, t.type === "checkbox" ? t.checked : dev ? +t.value : t.value);
+      if (t.dataset.f.endsWith(".action") && t.value === "reject") set(t.dataset.f.replace("action", "set"), {});
+      if (t.dataset.f === "direction") { cfg.rules.forEach((r) => { r.set = {}; delete r.match.protocol; }); st.tried = null; }
+      stale();
+      if (dev) { suggest(); draw(); loadFacts(+t.value); } else if ("r" in t.dataset) draw();
+    });
+    form.addEventListener("click", async (e) => {
+      const t = e.target.closest("button");
+      if (!t) return;
+      if (t.dataset.rel) {
+        cfg.rel = t.dataset.rel;
+        if (!build) { cfg.receive = { isp: "default", own: "private", other: "list" }[cfg.rel]; cfg.limit = cfg.rel === "isp" ? "100" : "1000"; }
+        suggest(); return draw();
+      }
+      if (t.dataset.net) { set(t.dataset.net, (String(get(t.dataset.net)).trim() + "\n" + t.dataset.v).trim()); return draw(); }
+      if (t.dataset.del) { const [l, i] = t.dataset.del.split("."); cfg[l].splice(+i, 1); return draw(); }
+      const mv = t.dataset.up ?? t.dataset.down;
+      if (mv != null) { const i = +mv, j = t.dataset.up != null ? i - 1 : i + 1; [cfg.rules[i], cfg.rules[j]] = [cfg.rules[j], cfg.rules[i]]; return draw(); }
+      if (t.id === "rwAddM") { cfg.members.push(rwMember()); return draw(); }
+      if (t.id === "rwAddR") { cfg.rules.push(rwRule()); return draw(); }
+      if (t.id === "rwTry") {
+        try {
+          const r = await post("/api/routing-builds/try", { config: payload().config, route: { ...st.route, protocol: cfg.target.type === "ospf" ? "ospf" : "bgp" } });
+          const ch = { local_pref: "local preference", med: "MED", prepend: "extra AS entries", distance: "distance", metric: "metric", community: "community added" };
+          st.tried = `<p class="status ${r.verdict === "accept" ? "ok" : "err"}">${r.verdict === "accept" ? "Accepted" : "Rejected"} ${r.rule ? `by rule ${r.rule}` : "- no rule decided, so the last line does"}${Object.keys(r.changes).length ? `, with ${Object.entries(r.changes).map(([a, b]) => `${ch[a]} ${esc(b)}`).join(", ")}` : ""}.</p>
+            <pre class="cfg">${r.lines.map((l, i) => `<span class="${(r.rule || r.lines.length) === i + 1 ? "rw-hit" : ""}">${esc(l)}</span>`).join("")}</pre>`;
+        } catch (err) { st.tried = `<p class="status err">${esc(err.message)}</p>`; }
+        if ($("rwTried")) $("rwTried").innerHTML = st.tried;
+        return;
+      }
+      if (t.id === "rwSave") return save(false);
+      if (t.id === "rwCheck") {
+        t.disabled = true; say("Checking against the routers…", true);
+        try {
+          const { routers } = await post("/api/routing-builds/preview", payload());
+          if (!alive() || !$("rwPreview")) return;
+          const bad = routers.some((r) => r.errors.length);
+          say("", true);
+          $("rwPreview").innerHTML = `<div class="card"><h2>What will change</h2>${routers.map((r) => `<h3>${esc(r.device)}</h3>
+              ${r.errors.map((x) => `<p class="status err">${esc(x)}</p>`).join("")}${r.warnings.map((x) => `<p class="status warn">${esc(x)}</p>`).join("")}
+              ${r.lines.length ? `<pre class="cfg">${r.lines.map((l) => `<span>${esc(l)}</span>`).join("")}</pre>` : ""}`).join("")}
+            <p class="small muted">${bad ? "Nothing can be applied until the problems above are solved." : "Each router is backed up first. If a router can't be reached after its change, the change is taken off again."}</p>
+            ${bad ? "" : `<div class="actions"><button class="btn primary" type="button" id="rwApply">Apply to ${routers.length > 1 ? `${routers.length} routers` : "the router"}</button></div>`}</div>`;
+          $("rwApply")?.addEventListener("click", () => { $("rwApply").disabled = true; save(true); });
+          $("rwPreview").scrollIntoView({ block: "nearest", behavior: "smooth" });
+        } catch (err) { say(err.message); }
+        if (t.isConnected) t.disabled = false;
+      }
+    });
+  };
+  if (!build) await loadCands();
+  draw();
+  picked().filter(Boolean).forEach(loadFacts);
+}
+const RW_TPL = [
+  { id: "default", name: "Only a default route", dir: "in", make: () => ({ final: "reject", rules: [rwRule({ prefix: "0.0.0.0/0", how: "exact" }, "accept", "Default route")] }) },
+  { id: "private", name: "Only private networks", make: () => ({ final: "reject", rules: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"].map((p) => rwRule({ prefix: p }, "accept", "Private networks")) }) },
+  { id: "internet", name: "Internet routes, without bogus ones", dir: "in", bgp: true, make: () => ({ final: "accept", rules: [...["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3"].map((p) => rwRule({ prefix: p }, "reject", "Never valid on the internet")),
+    rwRule({ how: "range", min: 25, max: 32 }, "reject", "Smaller than /24")] }) },
+  { id: "backup", name: "Make this the backup way in", dir: "out", bgp: true, make: () => ({ final: "reject", rules: [rwRule({ prefix: "" }, "accept", "Your network here - looks 3 steps longer", { prepend: 3 })] }) },
+];
+
+// ===== Diagnostics > BGP Config Checker =============================================================================
+async function diagBgpForm() {
+  const online = (await api("/api/diag/candidates")).routers.filter((r) => r.online);
+  $("main").innerHTML = `<p><a href="#diag">← Diagnostics</a></p><div class="row"><h1>BGP Config Checker</h1> <span class="pill">Experimental</span></div>
+    <p class="muted">Reads a router's BGP settings, filters and session states, and lists what's wrong or risky with how to fix it. It only reads - nothing is changed.</p>
+    <div class="card">${diagRouterPick(online)}<div class="actions"><button class="btn primary" type="button" id="dStart" ${online.length ? "" : "disabled"}>Check this router</button></div><p class="small status" id="dMsg"></p></div>`;
+  diagStart("/api/diag/bgpcheck", () => ({}));
+}
+const diagRouterPick = (online) => `<label class="field">Router <select id="dRouter">${online.map((r) => `<option value="${r.id}">${esc(r.name)}${r.org ? ` — ${esc(r.org)}` : ""}</option>`).join("")}</select></label>${online.length ? "" : `<p class="small status err">No routers are online right now.</p>`}`;
+function diagStart(path, extra) {
+  $("dStart").addEventListener("click", async () => {
+    $("dStart").disabled = true; $("dMsg").textContent = "Starting…"; $("dMsg").className = "small status";
+    try { go("diag", (await post(path, { device_id: +$("dRouter").value, ...extra() })).id); }
+    catch (e) { $("dMsg").textContent = e.message; $("dMsg").className = "small status err"; $("dStart").disabled = false; }
+  });
+}
+function diagBgpReport(x) {
+  if (!x.configured) return `<div class="card"><p>BGP isn't set up on this router.</p>${can("config") ? `<p class="small muted">The <a href="#bgpwiz">BGP wizard</a> can set it up.</p>` : ""}</div>`;
+  const pill = { fail: `<span class="pill up-failed">Problem</span>`, warn: `<span class="pill up-run">Warning</span>`, info: `<span class="pill">Note</span>` };
+  return `<div class="tiles">${diagKpi(x.connections.length, "Connections")}${diagKpi(x.connections.filter((c) => c.up).length, "Connected")}${diagKpi(x.counts.fail || 0, "Problems")}${diagKpi(x.counts.warn || 0, "Warnings")}</div>
+    <div class="card"><h2>Connections</h2>${diagTbl(x.connections, [["name", "Name"], ["remote", "Neighbor", (c) => `<span class="mono">${esc(String(c.remote).replace(/\/32$/, ""))}</span>`], ["local_as", "Our AS"], ["remote_as", "Their AS"],
+      ["up", "State", (c) => c.disabled ? `<span class="muted">Disabled</span>` : c.up ? `<span class="status ok">Connected${c.uptime ? ` for ${esc(c.uptime)}` : ""}</span>` : `<span class="status err">Not connected</span>`], ["prefixes", "Routes received", (c) => c.prefixes == null ? "—" : Number(c.prefixes).toLocaleString()]], "No connections.")}</div>
+    <div class="card"><h2>Findings</h2>${x.findings.length ? x.findings.map((f) => `<div class="rw-find ${f.sev}"><div>${pill[f.sev] || ""} <b>${esc(f.title)}</b>${f.conn ? ` <span class="small muted">${esc(f.conn)}</span>` : ""}</div>
+      <p class="small">${esc(f.detail)}</p>${f.fix ? `<p class="small"><b>Fix:</b> ${esc(f.fix)}</p>` : ""}${f.cmd ? `<pre class="cfg">${esc(f.cmd)}</pre>` : ""}</div>`).join("") : `<p class="status ok">Nothing to fix.</p>`}</div>`;
+}
+
+// ===== Diagnostics > Traceroute ======================================================================================
+async function diagTraceForm() {
+  const online = (await api("/api/diag/candidates")).routers.filter((r) => r.online);
+  $("main").innerHTML = `<p><a href="#diag">← Diagnostics</a></p><div class="row"><h1>Traceroute</h1> <span class="pill">Experimental</span></div>
+    <p class="muted">Follow the way from a router to any address, see every stop on a globe with its time, and find out where it gets slow.</p>
+    <div class="card">${diagRouterPick(online)}<label class="field">Trace to <input id="dTarget" maxlength="250" value="8.8.8.8" placeholder="e.g. 8.8.8.8 or www.example.com" spellcheck="false" autocapitalize="off"></label>
+      <div class="actions"><button class="btn primary" type="button" id="dStart" ${online.length ? "" : "disabled"}>Start traceroute</button></div><p class="small status" id="dMsg"></p></div>`;
+  diagStart("/api/diag/trace", () => ({ target: $("dTarget").value.trim() }));
+  $("dTarget").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dStart").click(); });
+}
+const miles = (km) => `${Math.round(km * 0.6214).toLocaleString()} mi`;
+const trMs = (v) => v == null ? "—" : `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`;
+
+// Hops -> points on the globe. Hops in one place are one stop; a hop known only by country joins the stop beside it in that
+// country (its "place" is just the middle of the map) and gets a dashed point of its own only when nothing better is there.
+function traceStops(hops) {
+  const key = (l) => `${l.lat.toFixed(1)},${l.lon.toFixed(1)}`, RANK = { bad: 3, warn: 2, info: 1, ok: 0 };
+  const sure = (h) => h.loc && h.loc.how !== "country", stops = [], legs = [];
+  let gap = 0, gapLevel = "ok";   // delay of hops that have no place, counted on the next line drawn
+  hops.forEach((h, i) => {
+    const level = h.level || (h.added >= 25 ? "info" : "ok"), prev = stops[stops.length - 1];
+    const next = hops.slice(i + 1).find(sure);
+    const join = prev && (!h.loc || h.loc.how === "time" || (!sure(h) && prev.cc === h.loc.cc) || key(h.loc) === prev.key);
+    if (join) { if (h.address) { prev.hops.push(h.n); prev.ms = h.avg ?? prev.ms; } if (!h.loc || !sure(h)) { gap += h.added || 0; } if (RANK[level] > RANK[prev.level]) prev.level = level; return; }
+    if (!h.loc || (!sure(h) && next && next.loc.cc === h.loc.cc)) { gap += h.added || 0; if (RANK[level] > RANK[gapLevel]) gapLevel = level; return; }
+    if (prev) legs.push({ ms: (h.added || 0) + gap, level: RANK[level] > RANK[gapLevel] ? level : gapLevel, approx: !!h.loc.approx });
+    stops.push({ key: key(h.loc), cc: h.loc.cc, lat: h.loc.lat, lon: h.loc.lon, name: h.loc.name, approx: !sure(h), router: h.loc.how === "router", level, ms: h.avg, added: (h.added || 0) + gap, hops: [h.n] });
+    gap = 0; gapLevel = "ok";
+  });
+  return { legs, stops: stops.map((s) => ({ ...s, n: s.hops.length > 1 ? `${s.hops[0]}+` : String(s.hops[0]), label: s.name,
+    sub: s.router ? "your router" : `${trMs(s.ms)}${s.added >= 1 ? ` · +${trMs(s.added)}` : ""}` })) };
+}
+
+let trace = null;   // the traceroute on screen: { id, globe, sig } - kept between refreshes, so the globe doesn't jump
+async function diagTracePage(r) {
+  const x = r.result, running = r.status === "running";
+  if (!trace || trace.id !== r.id || !trace.globe.cv.isConnected) {
+    $("main").innerHTML = `<p><a href="#diag">← Diagnostics</a></p><div class="row"><h1>Traceroute</h1> <span class="pill">Experimental</span><span class="spacer"></span><span id="trState"></span></div>
+      <p class="muted" id="trHead"></p>
+      <div class="tr-top"><div id="trGlobe"></div><div class="card" id="trSide"></div></div>
+      <div class="card"><h2>Every hop</h2><div id="trHops"></div>
+        <p class="small muted">Places are worked out, not measured: from the city names carriers put in their routers' names, the answer time (a signal can't outrun light) and country data. Dashed points are only known by country.</p></div><div id="trShare"></div>`;
+    trace = { id: r.id, sig: "", touched: false, share: "" };
+    trace.globe = new Globe($("trGlobe"), { onSelect: (s) => traceMark(s.hops), onPlay: (on) => { const b = $("trFly"); if (b) b.textContent = on ? "Stop" : "Fly along the path"; } });
+    Globe.load().then(() => { if (trace) trace.globe.dirty = true; }).catch((e) => { $("trHead").textContent = e.message; });
+  }
+  const t = trace, hops = x?.hops || [];
+  $("trState").innerHTML = diagStatus(r);
+  $("trHead").textContent = `${r.device || ""}${r.org ? ` — ${r.org}` : ""} · ${x?.scope || "starting"} · started ${when(r.started_at || r.created_at)}`;
+  const sig = JSON.stringify(x);
+  if (x && t.sig !== sig) {
+    const { stops, legs } = traceStops(hops), first = !t.stops, shape = stops.map((s) => s.key).join(">");
+    t.stops = stops;
+    t.globe.setPath(stops, legs);
+    if (t.shape !== shape) { t.shape = shape; t.globe.fit(first); }   // only move the view when the way itself changed
+    t.sig = sig;
+    const max = Math.max(1, ...hops.map((h) => h.avg || 0));
+    $("trHops").innerHTML = `<div class="table-wrap"><table class="tr-hops"><thead><tr><th>#</th><th>Router</th><th>Place</th><th>Time</th><th>Added</th><th>Loss</th><th></th></tr></thead><tbody>
+      ${hops.map((h) => `<tr class="click ${h.level || ""}" data-hop="${h.n}" tabindex="0"><td><b>${h.n}</b></td>
+        <td>${h.address ? `<span class="mono small">${esc(h.address)}</span>${h.host ? `<div class="small">${esc(h.host)}</div>` : ""}${h.org ? `<div class="small muted">${esc(h.org)}${h.asn ? ` (AS${h.asn})` : ""}</div>` : ""}` : `<span class="muted">No answer</span>`}</td>
+        <td class="small">${h.loc ? `${esc(h.loc.name)}${h.loc.approx ? ` <span class="muted">${h.loc.how === "country" ? "(country only)" : "(nearby)"}</span>` : ""}` : "—"}${h.km ? `<div class="muted">${miles(h.km)} on</div>` : ""}</td>
+        <td class="small" title="${h.best == null ? "" : `fastest ${h.best} ms, slowest ${h.worst} ms`}">${trMs(h.avg)}<div class="tr-bar"><i data-w="${h.avg ? Math.round(100 * h.avg / max) : 0}"></i></div></td>
+        <td class="small">${h.added >= 0.5 ? `+${trMs(h.added)}` : "—"}</td><td class="small">${h.address ? `${h.loss}%` : "—"}</td><td class="small">${esc(h.note || "")}</td></tr>`).join("")}</tbody></table></div>`;
+    $("trHops").querySelectorAll("[data-w]").forEach((b) => { b.style.width = `${b.dataset.w}%`; });
+    $("trHops").querySelectorAll("[data-hop]").forEach((row) => {
+      const pick = () => { const n = +row.dataset.hop, i = t.stops.findIndex((s) => s.hops.includes(n)); traceMark([n]); if (i >= 0) t.globe.select(i); };
+      row.addEventListener("click", pick);
+      row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+    });
+    $("trSide").innerHTML = `<div class="tr-kpis"><div><b>${x.reached ? trMs(x.total_ms) : "—"}</b><span>there and back</span></div><div><b>${hops.length}</b><span>hops</span></div><div><b>${x.km ? miles(x.km) : "—"}</b><span>at least</span></div></div>
+      <h2>${running ? "So far" : "What we found"}</h2>${x.findings.map((f) => `<p class="rw-find ${f.sev === "bad" ? "fail" : f.sev}">${esc(f.text)}${f.hop ? ` <button type="button" class="btn small" data-goto="${f.hop}">Show</button>` : ""}</p>`).join("")}
+      ${t.stops.length > 1 ? `<div class="actions"><button type="button" class="btn primary" id="trFly">Fly along the path</button></div>` : ""}
+      <p class="small tr-key"><i class="ok"></i>normal <i class="info"></i>long distance <i class="warn"></i>unclear delay <i class="bad"></i>slow or losing packets</p>
+      ${x.origin && !x.origin.approx ? "" : `<p class="small muted">This router has no saved location, so delays near it can't be compared with distance. Set it on the router's page.</p>`}
+      ${x.geo ? "" : `<p class="small muted">Hops without a city in their name have no place: connect IPinfo in Admin > Integrations to add countries.</p>`}`;
+    $("trFly")?.addEventListener("click", () => { if (t.globe.playing) t.globe.stop(); else { $("trGlobe").scrollIntoView({ block: "nearest" }); t.globe.play(); } });
+    $("trSide").querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => $("trHops").querySelector(`[data-hop="${b.dataset.goto}"]`)?.click()));
+  }
+  if (!x) $("trSide").innerHTML = r.status === "failed" ? `<p class="status err">${esc(r.error || "The traceroute failed.")}</p>` : `<p class="muted">${running ? "Asking the first routers on the way…" : "Stopped before anything answered."}</p>`;
+  else if (r.status === "failed" && !$("trErr")) $("trSide").insertAdjacentHTML("afterbegin", `<p class="status err" id="trErr">${esc(r.error || "The traceroute failed.")}</p>`);
+  if (t.share !== r.status) { t.share = r.status; $("trShare").innerHTML = diagShare(r); bindDiagShare(r); }
+}
+function traceMark(list) {
+  $("trHops").querySelectorAll("[data-hop]").forEach((row) => row.classList.toggle("sel", list.includes(+row.dataset.hop)));
+}

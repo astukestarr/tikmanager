@@ -9,6 +9,8 @@
 - Speed Test (fetch): measure the router's own internet download speed by fetching a CDN endpoint sized to the router's
   free storage, plus latency and jitter. Upload isn't included: RouterOS /tool/fetch can't source a large POST body.
 
+- Traceroute (traceroute.py) and BGP Config Checker (bgpcheck.py) run through start_job().
+
 Each run is a row in diag_runs and runs in its own background thread. Cancelling sets the row to 'cancelled' and the
 thread notices at its next sample.
 """
@@ -54,6 +56,18 @@ def _service(proto, port):
     return f"{proto or 'ip'}{('/' + str(port)) if port else ''}"
 
 
+class Job:
+    """What start_job() hands to the work: the router's client, saving a report as it grows, and whether someone stopped it."""
+    def __init__(self, diag, rid, client):
+        self.diag, self.rid, self.client = diag, rid, client
+
+    def save(self, result, progress):
+        self.diag.db.run("UPDATE diag_runs SET progress=?, result=? WHERE id=? AND status='running'", (round(progress, 3), json.dumps(result), self.rid))
+
+    def stopped(self):
+        return self.diag._cancelled(self.rid)
+
+
 class Diagnostics:
     def __init__(self, db, client_for, settings=None, pw_for=None):
         self.db, self.client_for, self.settings, self.pw_for = db, client_for, settings, pw_for
@@ -93,6 +107,30 @@ class Diagnostics:
                            json.dumps({"seconds": seconds, "ip": ip or "", "port": port or ""}), time.time(), user, time.time()))
         self.db.event(device["id"], device["org_id"], "diagnostics", f"Packet Sniffer started ({seconds}s) by {user}")
         threading.Thread(target=self._run_sniff, args=(rid, device["id"], iface, ip, port, seconds), daemon=True, name=f"diag-sniff-{rid}").start()
+        return rid
+
+    def start_job(self, kind, device, params, user, event, work):
+        """A run whose work lives in another module (traceroute.py, bgpcheck.py): work(job) returns the report."""
+        rid = self.db.run("""INSERT INTO diag_runs (org_id, device_id, kind, iface, params, status, progress, started_at, created_by, created_at)
+                             VALUES (?,?,?,'',?,'running',0,?,?,?)""",
+                          (device["org_id"], device["id"], kind, json.dumps(params), time.time(), user, time.time()))
+        self.db.event(device["id"], device["org_id"], "diagnostics", event)
+
+        def run():
+            with self.lock:
+                self.running.add(rid)
+            try:
+                res = work(Job(self, rid, self.client_for(device)))
+                self.db.run("UPDATE diag_runs SET status='done', progress=1, result=?, finished_at=? WHERE id=? AND status='running'", (json.dumps(res), time.time(), rid))
+            except (RouterError, ValueError) as e:
+                self._fail(rid, e)
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                self._fail(rid, f"Error: {e}")
+            finally:
+                with self.lock:
+                    self.running.discard(rid)
+        threading.Thread(target=run, daemon=True, name=f"diag-{kind}-{rid}").start()
         return rid
 
     def cancel(self, rid, user):

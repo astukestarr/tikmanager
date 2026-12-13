@@ -36,6 +36,10 @@ from upgrades import CHANNELS as UPGRADE_CHANNELS, Upgrades
 from vpn import VpnError, Vpns
 from wgbuild import WgBuilds, WgError
 from diagnostics import Diagnostics
+import bgpcheck
+import routingbuild
+import routingrules
+from traceroute import TraceError, Tracer
 import diagbundle
 import osmshapes
 from ipam import Ipam, IpamError
@@ -162,6 +166,8 @@ ipsecbuilds = IpsecBuilds(db, poller.client, backups, backups.vault)   # Router 
 mplsbuilds = MplsBuilds(db, poller.client, backups)   # Router Wizard > MPLS (VPLS): experimental L2 pseudowire between two routers
 mplscores = MplsCores(db, poller.client, backups)   # Router Wizard > MPLS Core: experimental OSPF+LDP backbone across routers
 dualwanbuilds = DualWanBuilds(db, poller.client, backups)   # Router Wizard > Dual-WAN: experimental failover between two WAN uplinks
+routingbuilds = routingbuild.RoutingBuilds(db, poller.client, backups, backups.vault, protect=settings.wg_network,   # Router Wizard > BGP / OSPF / Route Filter (experimental)
+                                           watch=4 if settings.dev else routingbuild.WATCH)
 diag = Diagnostics(db, poller.client, settings, poller.api_password)   # Diagnostics: Traffic Watch, Speed Test, Link test
 ipam = Ipam(db, poller.client, settings)   # IPAM: separated /ipam workspace - subnets/addresses discovered from routers + manual
 remote = RemoteAccess(db, poller.client, backups)   # Router page > Remote access (WireGuard for Windows into a router)
@@ -197,6 +203,7 @@ rossec = RosSecurity(db, settings.data_dir)   # known CVEs and missed MikroTik s
 mdocs = MikrotikDocs(settings.data_dir)   # MikroTik's own documentation (help.mikrotik.com) in the Help Center
 autoblock = AutoBlock(db, settings, poller.client, secev)   # addresses guessing router passwords: blocked on every router
 geo = GeoIP(settings.data_dir, lambda: integ.config("ipinfo").get("token", ""), dev=settings.dev)   # IPinfo Lite, per country
+tracer = Tracer(diag, geo, STATIC / "map" / "codes.json")   # Diagnostics > Traceroute
 threats = ThreatLists(settings.data_dir, dev=settings.dev)   # known bad networks (Spamhaus DROP + FireHOL Level 1)
 region = RegionBlock(db, settings, poller.client, geo, autoblock, threats)   # region (country) blocking + known bad networks per client
 flowlog = Flows(db, settings, geo, poller.client, routerlogs)
@@ -298,6 +305,12 @@ def geocode(text):
     except Exception as e:  # noqa: BLE001 - offline, rate-limited...
         raise HttpError(502, f"The address lookup didn't answer ({e}). Enter the coordinates or pick the spot on the map instead.") from None
     return [{"label": x.get("display_name", "")[:200], "lat": float(x["lat"]), "lon": float(x["lon"])} for x in rows if x.get("lat")]
+
+
+def csv_safe(v):
+    """Text from outside (router names, carrier names) in a CSV cell: never something a spreadsheet would run as a formula."""
+    v = str(v or "")
+    return "'" + v if v[:1] in "=+-@\t\r" and v else v
 
 
 class HttpError(Exception):
@@ -544,6 +557,15 @@ class Handler(BaseHTTPRequestHandler):
         b["busy"] = b["id"] in dualwanbuilds.busy
         return b
 
+    def routing_row(self, b):
+        """A routing_builds row for the API: settings and live state decoded, never the key (only whether there is one)."""
+        out = {k: b[k] for k in ("id", "org_id", "kind", "name", "status", "step", "last_error", "checked_at", "last_applied", "org") if k in b}
+        out["config"], out["live"] = json.loads(b["config"] or "{}"), json.loads(b["live"] or "[]")
+        out["has_key"], out["busy"] = bool(b["key_blob"]), b["id"] in routingbuilds.busy
+        names = {d["id"]: d["name"] for d in db.q("SELECT id, name FROM devices WHERE org_id=?", (b["org_id"],))}
+        out["devices"] = [{"id": i, "name": names.get(i, "(removed)")} for i in routingrules.device_ids(b["kind"], out["config"])]
+        return out
+
     def diag_row(self, r):
         """A diag_runs row decoded for the API (params/result JSON out), with a busy flag."""
         out = diag.row(r)
@@ -574,6 +596,18 @@ class Handler(BaseHTTPRequestHandler):
             for p in res.get("protocols", []):
                 w.writerow(["protocol", "", p.get("proto"), p.get("port"), p.get("service"), p.get("packets"), p.get("bytes")])
             fname = f"packet-sniffer-{run['id']}.csv"
+        elif run["kind"] == "trace":
+            w.writerow(["hop", "address", "name", "network", "asn", "place", "place_based_on", "loss_pct", "avg_ms", "best_ms", "worst_ms", "added_ms", "distance_km", "note"])
+            for h in res.get("hops", []):
+                loc = h.get("loc") or {}
+                w.writerow([h["n"], h["address"] or "*", csv_safe(h["host"]), csv_safe(h["org"]), h["asn"] or "", csv_safe(loc.get("name") or ""), loc.get("how") or "", h["loss"], h["avg"],
+                            h["best"], h["worst"], h["added"], h["km"], csv_safe(h["note"])])
+            fname = f"traceroute-{run['id']}.csv"
+        elif run["kind"] == "bgpcheck":
+            w.writerow(["severity", "connection", "finding", "detail", "fix", "command"])
+            for f in res.get("findings", []):
+                w.writerow([f["sev"]] + [csv_safe(f[k]) for k in ("conn", "title", "detail", "fix", "cmd")])
+            fname = f"bgp-check-{run['id']}.csv"
         else:
             lat = res.get("latency") or {}
             w.writerow(["metric", "value"])
@@ -613,6 +647,17 @@ class Handler(BaseHTTPRequestHandler):
                      f"Packets: {res.get('packets')}    Captured: {mb(res.get('bytes'))}    Hosts: {res.get('hosts_seen')}",
                      "", "Top hosts:"]
             lines += [f"  {(h.get('address') or ''):<18} {mb(h.get('bytes'))}  ({h.get('packets')} pkts)" for h in res.get("hosts", [])]
+        elif run["kind"] == "trace":
+            subject = f"Traceroute report - {dev} to {res.get('target')}"
+            lines = [f"Traceroute from {dev} ({run.get('org') or ''}) to {res.get('target')} ({res.get('ip')})", ""]
+            lines += [f"- {f['text']}" for f in res.get("findings", [])] + ["", "Hops:"]
+            lines += [f"  {h['n']:>2}  {h['address'] or '*':<16} {str(h['avg'] if h['avg'] is not None else '-'):>7} ms  {h['loss']:>3}% loss  {(h.get('loc') or {}).get('name') or ''}  {h['host']}"
+                      + (f"\n      {h['note']}" if h["note"] else "") for h in res.get("hops", [])]
+            lines += ["", "Places are worked out from router names, timing and country data, so they can be off."]
+        elif run["kind"] == "bgpcheck":
+            subject = f"BGP check report - {dev}"
+            lines = [f"BGP Config Checker on {dev} ({run.get('org') or ''})", ""]
+            lines += [f"[{f['sev'].upper()}] {(f['conn'] + ': ') if f['conn'] else ''}{f['title']}\n  {f['detail']}" + (f"\n  Fix: {f['fix']}" if f["fix"] else "") for f in res.get("findings", [])] or ["Nothing to report."]
         else:
             lat = res.get("latency") or {}
             subject = f"Speed Test report - {dev}"
@@ -1413,7 +1458,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.ipam_get(path, q)
         if re.fullmatch(r"/invite/[A-Za-z0-9_-]{20,80}", path):
             return self.static("invite.html")
-        if m := re.fullmatch(r"/map/(base|detail)\.json", path):   # built-in map data (public domain, tools/build_map.py)
+        if m := re.fullmatch(r"/map/(base|detail|world)\.json", path):   # built-in map data (public domain, tools/build_map.py)
             return self.static(f"map/{m.group(1)}.json")
         if path == "/sw.js":   # the PWA service worker, stamped with the running version so each release re-caches the shell
             try:
@@ -2106,6 +2151,29 @@ class Handler(BaseHTTPRequestHandler):
             if not c:
                 raise HttpError(404, "Core not found.")
             return self.json({"core": self.mplscore_row(c), "candidates": self.vpn_candidates(c["org_id"], None)})
+        # --- Router Wizard > BGP / OSPF / Route Filter (experimental, technicians) ---
+        if path == "/api/routing-builds":
+            self.require(tech=True)
+            rows = db.q("SELECT b.*, o.name AS org FROM routing_builds b JOIN orgs o ON o.id = b.org_id WHERE b.kind=? ORDER BY o.name, b.name", (str(q.get("kind") or ""),))
+            return self.json([self.routing_row(b) for b in rows])
+        if m := re.fullmatch(r"/api/routing-builds/(\d+)", path):
+            self.require(tech=True)
+            b = db.one("SELECT b.*, o.name AS org FROM routing_builds b JOIN orgs o ON o.id = b.org_id WHERE b.id=?", (m.group(1),))
+            if not b:
+                raise HttpError(404, "Setup not found.")
+            return self.json({"build": self.routing_row(b), "candidates": self.vpn_candidates(b["org_id"], None)})
+        if path == "/api/routing-candidates":
+            self.require(tech=True)
+            return self.json({"candidates": self.vpn_candidates(int(q.get("org_id") or 0), None)})
+        if m := re.fullmatch(r"/api/devices/(\d+)/routing-facts", path):   # live: interfaces, addresses, BGP connections, OSPF instances - for the forms
+            s = self.require(tech=True)
+            d = self.device_for(s, m.group(1))
+            if not d["online"]:
+                raise HttpError(409, f"{d['name']} is offline.")
+            try:
+                return self.json({**routingbuild.facts(poller.client(d)), "wan_ip": d["wan_ip"], "networks": json.loads(d["networks"] or "[]")})
+            except RouterError as e:
+                raise HttpError(502, f"Couldn't read {d['name']}: {e}") from None
         if path == "/api/dualwan-builds":
             self.require(tech=True)
             rows = db.q("""SELECT b.*, o.name AS org, d.name AS device FROM dualwan_builds b JOIN orgs o ON o.id = b.org_id
@@ -3958,6 +4026,22 @@ class Handler(BaseHTTPRequestHandler):
             rid = diag.start_link(init, tgt, addr, str(b.get("direction") or "receive"), s["email"])
             db.audit(s["email"], "diagnostics link test", f"{init['name']} -> {tgt['name']}", self.client_ip(), org_id=init["org_id"])
             return self.json({"ok": True, "id": rid})
+        if path in ("/api/diag/trace", "/api/diag/bgpcheck"):   # Traceroute to an address / BGP Config Checker (read-only)
+            s = self.require(tech=True, write=True)
+            b = self.body()
+            d = self.device_for(s, int(b.get("device_id") or 0))
+            if not d["online"]:
+                raise HttpError(409, f"{d['name']} is offline.")
+            if path.endswith("/trace"):
+                try:
+                    rid = tracer.start(d, b.get("target"), s["email"])
+                except TraceError as e:
+                    raise HttpError(400, str(e)) from None
+                db.audit(s["email"], "diagnostics traceroute", d["name"], self.client_ip(), org_id=d["org_id"], detail=str(b.get("target") or "")[:100])
+            else:
+                rid = diag.start_job("bgpcheck", d, {}, s["email"], f"BGP check started by {s['email']}", lambda job: bgpcheck.check(bgpcheck.gather(job.client, d["version"] or "")))
+                db.audit(s["email"], "diagnostics BGP check", d["name"], self.client_ip(), org_id=d["org_id"])
+            return self.json({"ok": True, "id": rid})
         if path == "/api/diag/sniff":   # start a Packet Sniffer capture (metadata only, to router memory) - sensitive
             s = self.require(tech=True, perm="winbox")
             b = self.body()
@@ -4207,6 +4291,39 @@ class Handler(BaseHTTPRequestHandler):
             if not started:
                 raise HttpError(409, "This core is busy - wait for the current change to finish.")
             db.audit(s["email"], f"mpls core {act} started", c["name"], self.client_ip(), org_id=c["org_id"])
+            return self.json({"ok": True})
+        # --- Router Wizard > BGP / OSPF / Route Filter (experimental, technicians) ---
+        if path in ("/api/routing-builds", "/api/routing-builds/preview", "/api/routing-builds/try"):   # save (and {apply: true}) / what would change / try a route
+            s = self.require(tech=True, write=True)
+            b = self.body()
+            try:
+                if path.endswith("/try"):
+                    c = routingrules.clean_filter({**(b.get("config") or {}), "device_id": 0})
+                    res = routingrules.try_route(c["rules"], c["final"], routingrules.clean_route(b.get("route") or {}))
+                    return self.json({**res, "lines": [routingrules.rule_text(r, c["direction"]) for r in c["rules"]] + [c["final"]]})
+                build = {"id": int(b["id"]) if b.get("id") else None, "org_id": int(b.get("org_id") or 0), "kind": str(b.get("kind") or ""), "name": str(b.get("name") or "")[:80],
+                         "config": b.get("config") or {}, "key": str(b.get("key") or ""), "clear_key": bool(b.get("clear_key"))}
+                if path.endswith("/preview"):
+                    return self.json({"routers": routingbuilds.preview(build)})
+                bid = routingbuilds.save(build["id"], build, s["email"])
+            except RouterError as e:
+                raise HttpError(502, f"Couldn't read the router: {e}") from None
+            except (KeyError, TypeError, ValueError, AttributeError) as e:   # RoutingError is a ValueError
+                raise HttpError(400, str(e) or "Invalid settings.") from None
+            db.audit(s["email"], f"{routingrules.KINDS[build['kind']][0]} wizard saved", build["name"], self.client_ip(), org_id=build["org_id"])
+            if b.get("apply"):
+                routingbuilds.apply(bid, s["email"])
+            return self.json({"ok": True, "id": bid})
+        if m := re.fullmatch(r"/api/routing-builds/(\d+)/(apply|disable|delete)", path):
+            s = self.require(tech=True, write=True)
+            b = db.one("SELECT * FROM routing_builds WHERE id=?", (m.group(1),))
+            if not b:
+                raise HttpError(404, "Setup not found.")
+            act = m.group(2)
+            started = routingbuilds.apply(b["id"], s["email"]) if act == "apply" else routingbuilds.disable(b["id"], s["email"], delete=act == "delete")
+            if not started:
+                raise HttpError(409, "This setup is busy - wait for the current change to finish.")
+            db.audit(s["email"], f"{routingrules.KINDS[b['kind']][0]} wizard {act} started", b["name"], self.client_ip(), org_id=b["org_id"])
             return self.json({"ok": True})
         if path == "/api/dualwan-builds":   # create / update dual-WAN failover; {apply: true} applies right away
             s = self.require(tech=True, write=True)
@@ -5608,6 +5725,7 @@ def main():
     mplsbuilds.start()   # MPLS (VPLS) wizard (experimental)
     mplscores.start()   # MPLS Core wizard (experimental)
     dualwanbuilds.start()   # Dual-WAN failover wizard (experimental)
+    routingbuilds.start()   # BGP / OSPF / Route Filter wizards (experimental)
     secev.start()
     routerlogs.start()
     observatory.start()

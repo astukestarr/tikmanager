@@ -373,7 +373,7 @@ fieldset.up-when { border: 1px solid var(--border); border-radius: 10px; padding
 .wiz-tile:hover { border-color: var(--accent); }
 .wiz-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .wiz-ico { width: 30px; height: 30px; color: var(--accent); }
-.wiz-ico svg { width: 30px; height: 30px; }
+.wiz-ico svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .wiz-name { font-size: 15px; font-weight: 600; }
 .wiz-desc { font-size: 12px; color: var(--muted); line-height: 1.5; }
 .wiz-note { border-left: 3px solid var(--accent); }   /* "imported tunnel" explainer callout on a wizard status page */
@@ -1254,3 +1254,41 @@ details.card[open] > summary { margin-bottom: 10px; }
 .snmp-comm { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
 .snmp-comm:last-child { margin-bottom: 0; }
 .snmp-comm .row { align-items: center; gap: 12px; }
+
+/* routing.js: BGP / OSPF / Route Filter wizards, BGP Config Checker, Traceroute (with globe.js) */
+.rw-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.rw-if { border: 1px solid var(--border); border-radius: 8px; padding: 5px 9px; }
+.rw-if:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.rw-checks { display: grid; gap: 9px; align-content: start; margin: 6px 0; }
+.rw-sides { align-items: start; }
+.rw-rule { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; }
+#rwForm .field { margin-bottom: 9px; }
+#rwForm .field > input, #rwForm .field > select, #rwForm .field > textarea { width: 100%; }
+#rwForm h3, .card h3 { margin: 12px 0 4px; }
+#rwPreview pre.cfg, #rwTried pre.cfg { white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.cfg .rw-hit { background: var(--accent-soft); font-weight: 700; }
+.rw-find { border-left: 3px solid var(--border); padding: 4px 0 4px 12px; margin: 0 0 14px; }
+.rw-find.fail { border-color: var(--bad); } .rw-find.warn { border-color: var(--warn); } .rw-find.ok { border-color: var(--good); }
+.rw-find p { margin: 4px 0; }
+.globe { position: relative; overflow: hidden; border-radius: var(--radius, 12px); background: #05080f; height: 560px; min-width: 0; }
+.globe canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.globe canvas:active { cursor: grabbing; }
+.globe canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.globe-ctl { position: absolute; top: 12px; right: 12px; display: grid; gap: 5px; }
+.globe-ctl button { all: unset; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 8px; cursor: pointer; font-size: 18px; font-weight: 700; color: #e6edf7; background: rgba(10, 18, 34, .78); border: 1px solid rgba(255, 255, 255, .18); }
+.globe-ctl button:hover, .globe-ctl button:focus-visible { border-color: #fff; }
+.globe-cap { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); max-width: 90%; padding: 8px 16px; border-radius: 999px; font-size: 14px; color: #e6edf7; background: rgba(6, 12, 24, .85); text-align: center; }
+.globe-cap[hidden] { display: none; }
+.tr-top { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 16px; margin-top: 14px; }
+.tr-top .card { margin-top: 0; }
+.tr-kpis { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.tr-kpis b { display: block; font-size: 20px; font-weight: 800; white-space: nowrap; } .tr-kpis span { font-size: 12px; color: var(--muted); }
+.tr-key { color: var(--muted); } .tr-key i { display: inline-block; width: 16px; height: 4px; border-radius: 2px; vertical-align: middle; margin: 0 3px 0 8px; }
+.tr-key i:first-child { margin-left: 0; }
+.tr-key .ok { background: #4ade80; } .tr-key .info { background: #7dd3fc; } .tr-key .warn { background: #fbbf24; } .tr-key .bad { background: #ff5a52; }
+.tr-bar { width: 90px; height: 4px; border-radius: 2px; background: var(--border); margin-top: 4px; } .tr-bar i { display: block; height: 100%; border-radius: 2px; background: var(--info); }
+.tr-hops tr.bad .tr-bar i { background: var(--bad); } .tr-hops tr.warn .tr-bar i { background: var(--warn); }
+.tr-hops tr.bad td:first-child { box-shadow: inset 3px 0 var(--bad); } .tr-hops tr.warn td:first-child { box-shadow: inset 3px 0 var(--warn); }
+.tr-hops td:nth-child(4), .tr-hops td:nth-child(5) { white-space: nowrap; }
+.tr-hops tr.sel { background: var(--accent-soft); }
+@media (max-width: 1000px) { .tr-top { grid-template-columns: minmax(0, 1fr); } .globe { height: 62vh; min-height: 340px; } }

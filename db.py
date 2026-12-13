@@ -210,10 +210,21 @@ CREATE TABLE IF NOT EXISTS dualwan_builds (          -- Dual-WAN wizard (experim
   last_error TEXT, active_wan TEXT, checked_at REAL,    -- active_wan: which uplink is currently carrying traffic (primary / secondary / down)
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
 );
+CREATE TABLE IF NOT EXISTS routing_builds (          -- BGP / OSPF / Route Filter wizards (experimental, routingbuild.py)
+  id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, name TEXT NOT NULL,            -- kind: bgp / ospf / filter
+  config TEXT NOT NULL DEFAULT '{}',                 -- the form's settings as JSON (routingrules.CLEAN checks them); never the key
+  key_blob BLOB, key_alg TEXT,                       -- BGP MD5 / OSPF key, sealed by vault.py
+  status TEXT NOT NULL DEFAULT 'draft',              -- draft / applying / active / failed / disabled
+  step TEXT, last_error TEXT,                        -- step: what an apply is doing right now
+  state TEXT NOT NULL DEFAULT '{}',                  -- JSON: what's on which router, what to put back, routers still to clean up
+  live TEXT, checked_at REAL,                        -- JSON: per router, whether it's working
+  created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
+);
 CREATE TABLE IF NOT EXISTS diag_runs (               -- Diagnostics: on-demand tests against one router, each with a saved report
   id INTEGER PRIMARY KEY, org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL,
   device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
-  kind TEXT NOT NULL,                                 -- 'torch' (Traffic Watch) / 'speedtest' (Speed Test)
+  kind TEXT NOT NULL,                                 -- torch (Traffic Watch) / link / sniff / trace (Traceroute) / bgpcheck / speedtest
   iface TEXT,                                         -- the interface watched/tested (blank = the router's WAN)
   params TEXT NOT NULL DEFAULT '{}',                  -- what was asked for (minutes, filter, ...) as JSON
   status TEXT NOT NULL DEFAULT 'running',             -- running / done / failed / cancelled
