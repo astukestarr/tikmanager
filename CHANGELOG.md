@@ -3,6 +3,23 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.29.0 - 2026-12-12
+
+Routing tools, and MikroTik's documentation back in the Help Center. There's nothing you need to do after upgrading. The
+routing tools are marked **Experimental**: try the wizards on a router that isn't critical first.
+
+- **Traceroute on a globe** (Diagnostics). Pick a router and an address and see the path on a 3D globe, with every hop's
+  time and where the delay or packet loss really starts. Places are worked out from router names, timing and country data
+  (connect IPinfo in Admin > Integrations for countries), so they can be off.
+- **BGP Config Checker** (Diagnostics). Lists what's wrong or risky in a router's BGP settings, filters and sessions, with
+  how to fix it. It follows every IPv4 network on your announce list through the output filter and names the rule that
+  stops it. It changes nothing.
+- **BGP, OSPF and Route Filter wizards** (Router Wizard). You see every command first and the routers are backed up. While
+  a change is made, a timer on the router undoes it within 5 minutes if TikManager can't reach the router any more.
+  Disable or Delete takes everything off again. BGP needs RouterOS 7.20 or newer.
+- **Official MikroTik docs work again** (Help Center). MikroTik moved its documentation to manual.mikrotik.com; TikManager
+  now reads the new site, nearly 2,000 pages. The new list is fetched by itself soon after the upgrade.
+
 ## 4.29.0-beta.2 - 2026-12-12
 
 - **Official MikroTik docs work again** (Help Center). MikroTik moved its documentation to manual.mikrotik.com, so the list

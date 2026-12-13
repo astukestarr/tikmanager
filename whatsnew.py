@@ -12,8 +12,8 @@ from pathlib import Path
 
 from version import __version__
 
-RELEASE = "4.28.0"   # the release these slides describe
-SINCE = "4.27.0"     # the full release before it
+RELEASE = "4.29.0"   # the release these slides describe
+SINCE = "4.28.0"     # the full release before it
 
 # id, title, text, screenshot (static/whatsnew/<img>.jpg) or None, where "Show me" goes (a page) or None, who: tech / all
 SLIDES_2_0 = [
@@ -401,12 +401,36 @@ SLIDES_4_28 = [
      "text": "If a client has IPAM turned on, their users could read another client's buildings, rooms and racks by asking the "
              "server for them by number. The pages never offered it, but it wasn't refused. Now it is. There's nothing you need to do."},
 ]
-SLIDES = SLIDES_4_28   # the current release line's slides (what's new since the last full release, 4.27.0)
+SLIDES_4_29 = [
+    {"id": "trace-globe", "title": "Traceroute on a globe", "img": "trace-globe", "view": "diag", "who": "tech",
+     "text": "Diagnostics > Traceroute: pick a router and an address, and watch the path appear on a 3D globe. Click a hop to go to "
+             "it, or fly along the whole way. Places are worked out from router names, timing and country data, so they can be off. "
+             "Experimental."},
+    {"id": "trace-why", "title": "See where it really gets slow", "img": "trace-hops", "view": "diag", "who": "tech",
+     "text": "Every hop has its time, what it added and its packet loss, and What we found says where a delay or loss really starts. "
+             "It knows how long the distance alone takes, so an ocean crossing isn't called slow, and one router that just answers "
+             "late isn't blamed."},
+    {"id": "bgp-checker", "title": "BGP Config Checker", "img": "bgp-check", "view": "diag", "who": "tech",
+     "text": "Diagnostics > BGP Config Checker reads a router's BGP settings, filters and sessions and lists what's wrong or risky, "
+             "with how to fix it. It follows every IPv4 network on your announce list through the output filter and names the rule that "
+             "stops it. It changes nothing. Experimental."},
+    {"id": "routing-wizards", "title": "BGP and OSPF wizards", "img": "bgp-wizard", "view": "wizards", "who": "tech",
+     "text": "Router Wizard can connect a router to an internet provider or another router with BGP, or join a client's routers with "
+             "OSPF. You see every command first, the routers are backed up, and a timer on the router undoes the change if TikManager "
+             "loses contact. Needs RouterOS 7.20 or newer for BGP. Experimental, so start with a router that isn't critical."},
+    {"id": "filter-wizard", "title": "Route Filter wizard", "img": "filter-wizard", "view": "wizards", "who": "tech",
+     "text": "Choose which routes a BGP connection or OSPF instance takes in or sends out, without writing the rules yourself. Try a "
+             "route against them before anything touches the router. Experimental."},
+    {"id": "mikrotik-docs", "title": "MikroTik's docs, back in the Help Center", "img": "mikrotik-docs", "view": None, "who": "tech",
+     "text": "MikroTik moved its documentation to a new site, which broke the copy in Help > Official MikroTik docs. It now reads the new "
+             "one: nearly 2,000 pages, with the command reference and hardware guides, and links that open inside TikManager."},
+]
+SLIDES = SLIDES_4_29   # the current release line's slides (what's new since the last full release, 4.28.0)
 IDS = {s["id"] for s in SLIDES}
 
 # Every release's tour stays here, so Admin > Settings > Version & updates can show past ones. When a new release line
 # starts, add its tour as a new entry (keep its screenshots under their own names) and point RELEASE / SINCE / SLIDES at it.
-TOURS = {"4.28.0": {"since": "4.27.0", "slides": SLIDES_4_28}, "4.27.0": {"since": "4.26.0", "slides": SLIDES_4_27}, "4.26.0": {"since": "4.25.0", "slides": SLIDES_4_26}, "4.25.0": {"since": "4.24.0", "slides": SLIDES_4_25}, "4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
+TOURS = {"4.29.0": {"since": "4.28.0", "slides": SLIDES_4_29}, "4.28.0": {"since": "4.27.0", "slides": SLIDES_4_28}, "4.27.0": {"since": "4.26.0", "slides": SLIDES_4_27}, "4.26.0": {"since": "4.25.0", "slides": SLIDES_4_26}, "4.25.0": {"since": "4.24.0", "slides": SLIDES_4_25}, "4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
          "2.0.0": {"since": "1.46.1", "slides": SLIDES_2_0}, "1.46.0": {"since": "1.45.1", "slides": SLIDES_1_46}}
 CHANGELOG = Path(__file__).resolve().parent / "CHANGELOG.md"
 STABLE = re.compile(r"^## (\d+)\.(\d+)\.(\d+)(?: - (\S+))?\s*$")

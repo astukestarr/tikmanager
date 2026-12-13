@@ -170,6 +170,7 @@ def sanitize(raw, page=BASE + "/", known=()):
     except Exception:  # noqa: BLE001 - malformed markup: return what we parsed so far
         pass
     out = "".join(s.out)
+    out = re.sub(r"</a>(?=<a [^>]*>(?!<(?:h\d|div|p|img)))", "</a>, ", out)   # links MikroTik keeps apart with styling only
     return re.sub(r"(\s*<p>\s*</p>\s*)+|<a></a>", "", out).strip()   # tidy empty paragraphs and dead anchors
 
 

@@ -2,8 +2,9 @@
 
 A self-hosted **network management platform** for MSPs and IT teams, built around MikroTik RouterOS: adopt routers with
 one command, monitor them (health, uptime, ISPs, packet loss), back up their configuration nightly, upgrade firmware
-safely on a schedule, push scripts and run commands, build WireGuard and IPsec tunnels with guided wizards, run
-on-demand diagnostics, keep them secure and compliant, and give people remote access. On top of that it gives you:
+safely on a schedule, push scripts and run commands, build WireGuard and IPsec tunnels and BGP / OSPF routing with guided
+wizards, run on-demand diagnostics (even a traceroute on a 3D globe), keep them secure and compliant, and give people
+remote access. On top of that it gives you:
 
 - **IPAM** - a full IP Address Management workspace that **discovers** subnets, live IP usage and VLANs from your
   managed MikroTiks and UniFi/UISP, with a visual IP map, a capacity dashboard, VLANs, VRFs, devices and more - plus
@@ -41,7 +42,7 @@ the roadmap; I just build the changes myself so the auth and router-management c
 - [Updating TikManager](#updating-tikmanager) - what changed in each version: [CHANGELOG.md](CHANGELOG.md)
 - Using it: [Routers](#routers) · [Maps](#maps-where-routers-are-and-whats-behind-them) · [WireGuard port](#changing-the-wireguard-port) · [Winbox](#winbox-through-tikmanager) · [Firewall & NAT](#firewall--nat-rules) · [IPAM](#ipam-ip-address-management) ([sites, floors & equipment](#site-plans-floor-plans-and-equipment), [site sheets](#printable-site-sheets)) · [Collectors](#network-collectors-clients-with-no-mikrotik-or-unifi) · [Discovered](#discovered-mikrotiks-not-in-tikmanager-yet) · [Security](#security-sign-in-attempts-everywhere) · [Alerts](#alerts-connectwise-tickets-teams-and-email) · [Clients and their users](#clients-and-their-users) ·
   [Configuration backups](#configuration-backups) · [Router upgrades](#router-upgrades-routeros-and-firmware) ·
-  [Site-to-site VPN](#site-to-site-vpn) · [Router Wizard](#router-wizard-wireguard-and-ipsec-tunnels) · [Remote access](#remote-access-wireguard-for-windows) · [Router health](#router-health-dashboard) · [Diagnostics](#diagnostics-traffic-watch-packet-sniffer-link-test) · [Compliance](#compliance) · [Tasks](#tasks-scripts-groups-schedules-automatic-firmware-updates) ·
+  [Site-to-site VPN](#site-to-site-vpn) · [Router Wizard](#router-wizard-wireguard-and-ipsec-tunnels) ([BGP, OSPF & route filters](#bgp-ospf-and-route-filter-wizards-experimental)) · [Remote access](#remote-access-wireguard-for-windows) · [Router health](#router-health-dashboard) · [Diagnostics](#diagnostics-traffic-watch-packet-sniffer-link-test) ([traceroute & BGP checker](#traceroute-and-bgp-config-checker-experimental)) · [MikroTik docs](#mikrotik-docs-in-the-help-center) · [Compliance](#compliance) · [Tasks](#tasks-scripts-groups-schedules-automatic-firmware-updates) ·
   [Integrations](#integrations) · [Admin](#admin)
 - Running it: [Keeping it secure](#keeping-it-secure) · [Where things live](#where-things-live-on-the-server) ·
   [Troubleshooting adoption](#if-a-router-registers-but-never-comes-online)
@@ -700,6 +701,20 @@ both routers are backed up first, and everything it writes is tagged so it remov
 - **Import existing** - adopt a WireGuard or IPsec tunnel already on your routers so it shows in the wizard and can be
   managed, without re-applying or re-keying the running tunnel. Removing an imported tunnel just un-tags it.
 
+### BGP, OSPF and Route Filter wizards (experimental)
+
+Try these on a router that isn't critical first.
+
+- **BGP** - connect a router to an internet provider, someone else's router, or another of your own routers (both ends are
+  then set up together). Filters are built in: only the networks you list go out, only the routes you choose come in. Needs
+  RouterOS 7.20 or newer.
+- **OSPF** - one area across several of a client's routers, with a key on every link.
+- **Route Filter** - build the rules for a BGP connection or OSPF instance, and try a route against them before anything
+  touches the router.
+
+Each shows every command first and backs the routers up. While a change is made, a timer on the router undoes it within 5
+minutes if TikManager can't reach the router any more. Disable or Delete takes everything off again.
+
 ## UniFi and UISP
 
 TikManager can show your Ubiquiti networks next to the MikroTiks: **Admin > Integrations > UniFi & UISP** holds any number
@@ -786,6 +801,21 @@ Traffic Watch and the Packet Sniffer need the `sniff` policy; grant it once on a
 Each router's page also has an **Uptime** bar (1M / 14d / 7d / 3d / 1d, with the overall uptime %, from its online/offline
 history) and a **Console** tab that runs a RouterOS command and shows the output - a command runner (use Winbox for a full
 interactive session).
+
+### Traceroute and BGP Config Checker (experimental)
+
+- **Traceroute** - pick a router and an address and follow the path on a 3D globe: every hop, its time and packet loss, and
+  where a delay really starts. It allows for distance, so an ocean crossing isn't called slow. Hops are placed from router
+  names, timing and country data (connect IPinfo in Admin > Integrations for countries), so places can be off. Set the
+  router's location on its page for better results.
+- **BGP Config Checker** - reads a router's BGP connections, filters and sessions and lists what's wrong or risky, with how to
+  fix it: missing or wide-open filters, rules that are never reached, and networks on your announce list (up to 200 IPv4 per
+  connection) that the output filter stops. It only reads.
+
+## MikroTik docs in the Help Center
+
+**Help > Official MikroTik docs** (technicians) lists MikroTik's own documentation from manual.mikrotik.com, searchable and
+readable without leaving TikManager. The list is refreshed daily; **Refresh from MikroTik** does it now.
 
 ## What's new tour
 
