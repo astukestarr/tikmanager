@@ -366,10 +366,31 @@ async function diagTraceForm() {
   const online = (await api("/api/diag/candidates")).routers.filter((r) => r.online);
   $("main").innerHTML = `<p><a href="#diag">← Diagnostics</a></p><div class="row"><h1>Traceroute</h1> <span class="pill">Experimental</span></div>
     <p class="muted">Follow the way from a router to any address, see every stop on a globe with its time, and find out where it gets slow.</p>
-    <div class="card">${diagRouterPick(online)}<label class="field">Trace to <input id="dTarget" maxlength="250" value="8.8.8.8" placeholder="e.g. 8.8.8.8 or www.example.com" spellcheck="false" autocapitalize="off"></label>
+    <div class="card">${diagRouterPick(online)}<label class="field">Trace to <input id="dTarget" maxlength="250" value="8.8.8.8" placeholder="e.g. 8.8.8.8 or www.example.com" spellcheck="false" autocapitalize="off" list="dRecent"></label><datalist id="dRecent"></datalist>
+      <details class="tr-more"><summary>More options</summary>
+        <label class="field">Go out through <select id="dWay"><option value="">Automatic (the main routing table)</option></select></label>
+        <p class="small muted">On a router with more than one internet connection, pick the connection's address or routing table to trace over it.</p>
+        <div class="row"><label class="field">Probes <select id="dProto"><option value="icmp">ICMP (ping)</option><option value="udp">UDP (like Linux and macOS)</option></select></label>
+          <label class="field">Max hops <input id="dHops" type="number" min="5" max="64" value="30"></label></div>
+        <p class="small muted">Some networks drop ICMP but pass UDP, or the other way round: if hops stop answering partway, try the other kind.</p></details>
       <div class="actions"><button class="btn primary" type="button" id="dStart" ${online.length ? "" : "disabled"}>Start traceroute</button></div><p class="small status" id="dMsg"></p></div>`;
-  diagStart("/api/diag/trace", () => ({ target: $("dTarget").value.trim() }));
+  const way = () => { const v = $("dWay").value; return { src: v.startsWith("a:") ? v.slice(2) : "", table: v.startsWith("t:") ? v.slice(2) : "" }; };
+  diagStart("/api/diag/trace", () => ({ target: $("dTarget").value.trim(), proto: $("dProto").value, max_hops: +$("dHops").value || 30, ...way() }));
   $("dTarget").addEventListener("keydown", (e) => { if (e.key === "Enter") $("dStart").click(); });
+  let ask = 0;
+  const load = async () => {   // the picked router's ways out and earlier targets
+    const n = ++ask, id = $("dRouter")?.value;
+    $("dWay").innerHTML = `<option value="">Automatic (the main routing table)</option>`; $("dRecent").innerHTML = "";
+    if (!id) return;
+    let o;
+    try { o = await api(`/api/diag/trace-options?device_id=${id}`); } catch { return; }
+    if (n !== ask) return;
+    $("dWay").insertAdjacentHTML("beforeend", (o.addresses.length ? `<optgroup label="From the address">${o.addresses.map((a) => `<option value="a:${esc(a.address)}">${esc(a.address)} (${esc(a.interface)})</option>`).join("")}</optgroup>` : "")
+      + (o.tables.length ? `<optgroup label="Routing table">${o.tables.map((t) => `<option value="t:${esc(t)}">${esc(t)}</option>`).join("")}</optgroup>` : ""));
+    $("dRecent").innerHTML = o.recent.map((t) => `<option value="${esc(t)}"></option>`).join("");
+  };
+  $("dRouter")?.addEventListener("change", load);
+  load();
 }
 const miles = (km) => `${Math.round(km * 0.6214).toLocaleString()} mi`;
 const trMs = (v) => v == null ? "—" : `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`;
@@ -401,7 +422,7 @@ async function diagTracePage(r) {
     $("main").innerHTML = `<p><a href="#diag">← Diagnostics</a></p><div class="row"><h1>Traceroute</h1> <span class="pill">Experimental</span><span class="spacer"></span><span id="trState"></span></div>
       <p class="muted" id="trHead"></p>
       <div class="tr-top"><div id="trGlobe"></div><div class="card" id="trSide"></div></div>
-      <div class="card"><h2>Every hop</h2><div id="trHops"></div>
+      <div class="card"><h2>Every hop</h2><div id="trChart" class="tr-chart"></div><div id="trHops"></div>
         <p class="small muted">Places are worked out, not measured: from the city names carriers put in their routers' names, the answer time (a signal can't outrun light) and country data. Dashed points are only known by country.</p></div><div id="trShare"></div>`;
     trace = { id: r.id, sig: "", touched: false, share: "" };
     trace.globe = new Globe($("trGlobe"), { onSelect: (s) => traceMark(s.hops), onPlay: (on) => { const b = $("trFly"); if (b) b.textContent = on ? "Stop" : "Fly along the path"; } });
@@ -409,7 +430,8 @@ async function diagTracePage(r) {
   }
   const t = trace, hops = x?.hops || [];
   $("trState").innerHTML = diagStatus(r);
-  $("trHead").textContent = `${r.device || ""}${r.org ? ` — ${r.org}` : ""} · ${x?.scope || "starting"} · started ${when(r.started_at || r.created_at)}`;
+  const o = x?.opts || {}, how = [o.proto === "udp" ? "UDP probes" : "", o.src ? `from ${o.src}` : "", o.table ? `routing table ${o.table}` : "", o.max_hops ? `max ${o.max_hops} hops` : ""].filter(Boolean);
+  $("trHead").textContent = `${r.device || ""}${r.org ? ` — ${r.org}` : ""} · ${x?.scope || "starting"}${how.length ? ` · ${how.join(", ")}` : ""} · started ${when(r.started_at || r.created_at)}`;
   const sig = JSON.stringify(x);
   if (x && t.sig !== sig) {
     const { stops, legs } = traceStops(hops), first = !t.stops, shape = stops.map((s) => s.key).join(">");
@@ -425,6 +447,8 @@ async function diagTracePage(r) {
         <td class="small" title="${h.best == null ? "" : `fastest ${h.best} ms, slowest ${h.worst} ms`}">${trMs(h.avg)}<div class="tr-bar"><i data-w="${h.avg ? Math.round(100 * h.avg / max) : 0}"></i></div></td>
         <td class="small">${h.added >= 0.5 ? `+${trMs(h.added)}` : "—"}</td><td class="small">${h.address ? `${h.loss}%` : "—"}</td><td class="small">${esc(h.note || "")}</td></tr>`).join("")}</tbody></table></div>`;
     $("trHops").querySelectorAll("[data-w]").forEach((b) => { b.style.width = `${b.dataset.w}%`; });
+    $("trChart").innerHTML = traceChart(hops);
+    $("trChart").querySelectorAll("[data-hop]").forEach((p) => p.addEventListener("click", () => $("trHops").querySelector(`[data-hop="${p.dataset.hop}"]`)?.click()));
     $("trHops").querySelectorAll("[data-hop]").forEach((row) => {
       const pick = () => { const n = +row.dataset.hop, i = t.stops.findIndex((s) => s.hops.includes(n)); traceMark([n]); if (i >= 0) t.globe.select(i); };
       row.addEventListener("click", pick);
@@ -432,11 +456,17 @@ async function diagTracePage(r) {
     });
     $("trSide").innerHTML = `<div class="tr-kpis"><div><b>${x.reached ? trMs(x.total_ms) : "—"}</b><span>there and back</span></div><div><b>${hops.length}</b><span>hops</span></div><div><b>${x.km ? miles(x.km) : "—"}</b><span>at least</span></div></div>
       <h2>${running ? "So far" : "What we found"}</h2>${x.findings.map((f) => `<p class="rw-find ${f.sev === "bad" ? "fail" : f.sev}">${esc(f.text)}${f.hop ? ` <button type="button" class="btn small" data-goto="${f.hop}">Show</button>` : ""}</p>`).join("")}
-      ${t.stops.length > 1 ? `<div class="actions"><button type="button" class="btn primary" id="trFly">Fly along the path</button></div>` : ""}
+      ${traceCompare(x)}
+      <div class="actions">${t.stops.length > 1 ? `<button type="button" class="btn primary" id="trFly">Fly along the path</button>` : ""}<button type="button" class="btn" id="trPic">Save picture</button></div>
       <p class="small tr-key"><i class="ok"></i>normal <i class="info"></i>long distance <i class="warn"></i>unclear delay <i class="bad"></i>slow or losing packets</p>
       ${x.origin && !x.origin.approx ? "" : `<p class="small muted">This router has no saved location, so delays near it can't be compared with distance. Set it on the router's page.</p>`}
       ${x.geo ? "" : `<p class="small muted">Hops without a city in their name have no place: connect IPinfo in Admin > Integrations to add countries.</p>`}`;
     $("trFly")?.addEventListener("click", () => { if (t.globe.playing) t.globe.stop(); else { $("trGlobe").scrollIntoView({ block: "nearest" }); t.globe.play(); } });
+    $("trPic").addEventListener("click", async () => {
+      const blob = await t.globe.picture(`${r.device || ""} ${x.scope}${x.reached && x.total_ms != null ? ` · ${trMs(x.total_ms)}` : ""} · ${when(r.started_at || r.created_at)}`);
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `traceroute-${r.id}.png`; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    });
     $("trSide").querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => $("trHops").querySelector(`[data-hop="${b.dataset.goto}"]`)?.click()));
   }
   if (!x) $("trSide").innerHTML = r.status === "failed" ? `<p class="status err">${esc(r.error || "The traceroute failed.")}</p>` : `<p class="muted">${running ? "Asking the first routers on the way…" : "Stopped before anything answered."}</p>`;
@@ -445,4 +475,38 @@ async function diagTracePage(r) {
 }
 function traceMark(list) {
   $("trHops").querySelectorAll("[data-hop]").forEach((row) => row.classList.toggle("sel", list.includes(+row.dataset.hop)));
+  $("trChart").querySelectorAll("[data-hop]").forEach((p) => p.classList.toggle("sel", list.includes(+p.dataset.hop)));
+}
+
+// The time to every hop as a chart: the line is the average, the band from fastest to slowest answer. Where the line climbs
+// and stays up is where the time goes; a single spike that drops back is a router slow to answer, not a slow way.
+function traceChart(hops) {
+  const ok = hops.filter((h) => h.avg != null);
+  if (ok.length < 2) return "";
+  const W = 720, H = 170, L = 44, R = 12, T = 10, B = 24, n = hops.length;
+  const top = Math.max(...ok.map((h) => h.avg)) * 1.15, cap = Math.max(1, Math.min(Math.max(...ok.map((h) => h.worst ?? h.avg)), top * 1.6));
+  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find((v) => cap / v <= 4) || 1000;
+  const x = (h) => L + (n > 1 ? (h.n - hops[0].n) * (W - L - R) / (n - 1) : 0), y = (v) => H - B - Math.min(v, cap) / cap * (H - B - T);
+  const pt = (h, v) => `${x(h).toFixed(1)},${y(v).toFixed(1)}`;
+  let grid = "";
+  for (let v = 0; v <= cap; v += step) grid += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"></line><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v} ms</text>`;
+  const band = ok.map((h) => pt(h, h.best ?? h.avg)).concat(ok.slice().reverse().map((h) => pt(h, h.worst ?? h.avg))).join(" ");
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Time to each hop. The table below has the same numbers.">${grid}
+    <polygon class="band" points="${band}"></polygon><polyline class="line" points="${ok.map((h) => pt(h, h.avg)).join(" ")}"></polyline>
+    ${hops.map((h) => `<text x="${x(h)}" y="${H - 6}" text-anchor="middle">${h.n}</text>` + (h.avg == null
+      ? `<g class="miss" data-hop="${h.n}"><title>Hop ${h.n}: no answer</title><text x="${x(h)}" y="${H - B - 4}" text-anchor="middle">×</text></g>`
+      : `<circle class="${h.level || (h.added >= 25 ? "info" : "ok")}" data-hop="${h.n}" cx="${x(h)}" cy="${y(h.avg)}" r="5"><title>Hop ${h.n}${h.host ? ` (${esc(h.host)})` : ""}: ${trMs(h.avg)}${h.best != null ? `, fastest ${trMs(h.best)}, slowest ${trMs(h.worst)}` : ""}</title></circle>`)).join("")}</svg>`;
+}
+
+// This traceroute next to the last one from the same router to the same place, the same way.
+function traceCompare(x) {
+  const c = x.compare;
+  if (!c) return "";
+  const d = c.diff, same = !c.moved && JSON.stringify(c.nets_then) === JSON.stringify(c.nets_now);
+  const time = d == null ? (c.reached_then && !c.reached_now ? "The target answered then, but not now." : !c.reached_then && c.reached_now ? "The target didn't answer then; it does now." : "")
+    : Math.abs(d) < Math.max(3, 0.1 * c.ms_then) ? `About as fast: ${trMs(c.ms_now)} now, ${trMs(c.ms_then)} then.` : `${trMs(Math.abs(d))} ${d > 0 ? "slower" : "faster"}: ${trMs(c.ms_now)} now, ${trMs(c.ms_then)} then.`;
+  const way = same ? "Same way as then." : c.moved ? `The way changed at hop ${c.moved.n}: <span class="mono">${esc(c.moved.now)}</span>, was <span class="mono">${esc(c.moved.was)}</span>.` : "The hops are the same, but answer for other networks.";
+  const past = (x.history || []).map((h) => `<a href="#diag/${h.id}">${esc(when(h.at))}</a> ${h.reached ? trMs(h.ms) : "didn't reach"}`).join("<br>");
+  return `<h2>Compared with last time</h2><p class="small">${esc(time)} ${way}</p>
+    <details class="small"><summary>Earlier traceroutes to here (${(x.history || []).length})</summary><p>${past}</p></details>`;
 }

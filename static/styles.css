@@ -1291,4 +1291,11 @@ pre.cfg .rw-hit { background: var(--accent-soft); font-weight: 700; }
 .tr-hops tr.bad td:first-child { box-shadow: inset 3px 0 var(--bad); } .tr-hops tr.warn td:first-child { box-shadow: inset 3px 0 var(--warn); }
 .tr-hops td:nth-child(4), .tr-hops td:nth-child(5) { white-space: nowrap; }
 .tr-hops tr.sel { background: var(--accent-soft); }
+.tr-chart svg { display: block; width: 100%; height: auto; margin-bottom: 10px; }
+.tr-chart text { fill: var(--muted); font-size: 11px; } .tr-chart .grid { stroke: var(--border); stroke-width: 1; }
+.tr-chart .band { fill: var(--info); opacity: .16; } .tr-chart .line { fill: none; stroke: var(--info); stroke-width: 2; stroke-linejoin: round; }
+.tr-chart circle { cursor: pointer; stroke: var(--panel); stroke-width: 2; } .tr-chart .miss { cursor: pointer; }
+.tr-chart circle.ok { fill: #22c55e; } .tr-chart circle.info { fill: #38bdf8; } .tr-chart circle.warn { fill: #f59e0b; } .tr-chart circle.bad { fill: #ef4444; }
+.tr-chart circle.sel { stroke: var(--text); stroke-width: 3; }
+.tr-more { margin: 4px 0 10px; } .tr-more summary { cursor: pointer; color: var(--muted); }
 @media (max-width: 1000px) { .tr-top { grid-template-columns: minmax(0, 1fr); } .globe { height: 62vh; min-height: 340px; } }

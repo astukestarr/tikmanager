@@ -39,7 +39,7 @@ from diagnostics import Diagnostics
 import bgpcheck
 import routingbuild
 import routingrules
-from traceroute import TraceError, Tracer
+from traceroute import TraceError, Tracer, options as trace_options
 import diagbundle
 import osmshapes
 from ipam import Ipam, IpamError
@@ -653,6 +653,11 @@ class Handler(BaseHTTPRequestHandler):
             lines += [f"- {f['text']}" for f in res.get("findings", [])] + ["", "Hops:"]
             lines += [f"  {h['n']:>2}  {h['address'] or '*':<16} {str(h['avg'] if h['avg'] is not None else '-'):>7} ms  {h['loss']:>3}% loss  {(h.get('loc') or {}).get('name') or ''}  {h['host']}"
                       + (f"\n      {h['note']}" if h["note"] else "") for h in res.get("hops", [])]
+            c = res.get("compare")
+            if c:
+                lines += ["", f"Last traceroute to here: {time.strftime('%Y-%m-%d %H:%M', time.localtime(c['at']))}"
+                          + (f", {c['ms_then']} ms then, {c['ms_now']} ms now" if c.get("diff") is not None else "")
+                          + (f"; the way changed at hop {c['moved']['n']} ({c['moved']['was']} -> {c['moved']['now']})" if c.get("moved") else "; same way")]
             lines += ["", "Places are worked out from router names, timing and country data, so they can be off."]
         elif run["kind"] == "bgpcheck":
             subject = f"BGP check report - {dev}"
@@ -1988,6 +1993,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(502, f"Couldn't read {d['name']}: {e}")
             return self.json({"interfaces": [{"name": i["name"], "type": i.get("type"), "running": i.get("running"), "wan": bool(i.get("default_route"))}
                                              for i in ifaces if not i.get("disabled")]})
+        if path == "/api/diag/trace-options":   # Traceroute form: the router's ways out, and addresses traced from it before
+            s = self.require(tech=True)
+            d = self.device_for(s, int(q.get("device_id") or 0))
+            return self.json(tracer.options(d, poller.client(d) if d["online"] else None))
         if path == "/api/diag/runs":   # recent runs across all routers
             self.require(tech=True)
             rows = db.q("""SELECT r.*, d.name AS device, o.name AS org FROM diag_runs r LEFT JOIN devices d ON d.id=r.device_id
@@ -4044,10 +4053,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(409, f"{d['name']} is offline.")
             if path.endswith("/trace"):
                 try:
-                    rid = tracer.start(d, b.get("target"), s["email"])
+                    opts = trace_options(b)
+                    rid = tracer.start(d, b.get("target"), s["email"], opts)
                 except TraceError as e:
                     raise HttpError(400, str(e)) from None
-                db.audit(s["email"], "diagnostics traceroute", d["name"], self.client_ip(), org_id=d["org_id"], detail=str(b.get("target") or "")[:100])
+                db.audit(s["email"], "diagnostics traceroute", d["name"], self.client_ip(), org_id=d["org_id"],
+                         detail=(str(b.get("target") or "")[:100] + "".join(f" {k}={v}" for k, v in opts.items()))[:200])
             else:
                 rid = diag.start_job("bgpcheck", d, {}, s["email"], f"BGP check started by {s['email']}", lambda job: bgpcheck.check(bgpcheck.gather(job.client, d["version"] or "")))
                 db.audit(s["email"], "diagnostics BGP check", d["name"], self.client_ip(), org_id=d["org_id"])

@@ -130,6 +130,16 @@
       this.caption(""); this.playing = 0; this.opts.onPlay?.(false);
       this.fit();
     }
+    picture(title) {   // the globe as it is now, with a line saying what it shows: a PNG blob
+      const k = this.k || 1, bar = 34, out = document.createElement("canvas"), c = out.getContext("2d");
+      out.width = this.cv.width; out.height = this.cv.height + Math.round(bar * k);
+      c.drawImage(this.cv, 0, 0);
+      c.setTransform(k, 0, 0, k, 0, 0);
+      c.fillStyle = "#0b1220"; c.fillRect(0, this.h, this.w, bar);
+      c.fillStyle = "#e6edf7"; c.font = "600 13px system-ui, sans-serif"; c.textBaseline = "middle"; c.textAlign = "left";
+      c.fillText(title, 12, this.h + bar / 2, this.w - 24);
+      return new Promise((done) => out.toBlob(done, "image/png"));
+    }
     caption(a, b) { this.cap.hidden = !a; this.cap.textContent = ""; if (a) { const x = document.createElement("b"); x.textContent = a; this.cap.append(x, b ? ` ${b}` : ""); } }
 
     select(i, fly = true) {

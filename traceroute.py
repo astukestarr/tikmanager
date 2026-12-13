@@ -181,11 +181,101 @@ def analyze(hops, origin, reached):
     return {"findings": findings, "total_ms": last.get("avg") if reached else None, "loss": last.get("loss") if reached else None, "km": round(total_km) or None}
 
 
+def options(b):
+    """The form's extra choices, checked: {proto, max_hops, src, table} - only what differs from a plain traceroute."""
+    out, proto = {}, str(b.get("proto") or "icmp").lower()
+    if proto not in ("icmp", "udp"):
+        raise TraceError("Pick ICMP or UDP probes.")
+    if proto == "udp":
+        out["proto"] = "udp"
+    try:
+        hops = int(b.get("max_hops") or 30)
+    except (TypeError, ValueError):
+        raise TraceError("Max hops must be a number from 5 to 64.") from None
+    if not 5 <= hops <= 64:
+        raise TraceError("Max hops must be a number from 5 to 64.")
+    if hops != 30:
+        out["max_hops"] = hops
+    src, table = str(b.get("src") or "").strip(), str(b.get("table") or "").strip()
+    if src and table:
+        raise TraceError("Pick a source address or a routing table, not both.")
+    if src:
+        try:
+            out["src"] = str(ipaddress.IPv4Address(src))
+        except ValueError:
+            raise TraceError(f"{src} isn't an IPv4 address of this router.") from None
+    if table and table != "main":
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,63}", table):
+            raise TraceError("That routing table name isn't valid.")
+        out["table"] = table
+    return out
+
+
+def compare(then, now):
+    """What changed since an earlier traceroute to the same place: time, reachability, the networks on the way, and the first
+    hop that's different. Two runs a minute apart often differ in a hop or two (carriers spread traffic over equal paths), so
+    a hop that was one of the alternatives last time doesn't count as a change."""
+    def nets(r):
+        out = []
+        for h in r.get("hops") or []:
+            if h.get("org") and (not out or out[-1] != h["org"]):
+                out.append(h["org"])
+        return out
+    was = {h["n"]: {h["address"], *(h.get("also") or [])} - {""} for h in then.get("hops") or []}
+    moved = None
+    for h in now.get("hops") or []:
+        old = was.get(h["n"])
+        if h.get("address") and old and h["address"] not in old and not ({*(h.get("also") or [])} & old):
+            moved = {"n": h["n"], "was": sorted(old)[0], "now": h["address"]}
+            break
+    ms_then, ms_now = then.get("total_ms") if then.get("reached") else None, now.get("total_ms") if now.get("reached") else None
+    diff = None if ms_then is None or ms_now is None else round(ms_now - ms_then, 1)
+    n_then, n_now = nets(then), nets(now)
+    out = {"ms_then": ms_then, "ms_now": ms_now, "diff": diff, "reached_then": bool(then.get("reached")), "reached_now": bool(now.get("reached")),
+           "hops_then": len(then.get("hops") or []), "moved": moved, "nets_then": n_then, "nets_now": n_now, "findings": []}
+    if out["reached_then"] and not out["reached_now"]:
+        out["findings"].append({"sev": "bad", "hop": None, "text": "The target answered the last traceroute to here, but not this one."})
+    if diff is not None and diff >= 20 and ms_now >= 1.3 * ms_then:
+        out["findings"].append({"sev": "warn", "hop": moved["n"] if moved else None,
+                                "text": f"Slower than the last traceroute to here: {ms_now:.0f} ms now, {ms_then:.0f} ms then" + (f" - the way changed at hop {moved['n']}." if moved else ".")})
+    if n_then and n_now and n_then != n_now:
+        out["findings"].append({"sev": "info", "hop": moved["n"] if moved else None,
+                                "text": f"The way goes through other networks than last time: {', '.join(n_now)} (was {', '.join(n_then)})."})
+    return out
+
+
 class Tracer:
     def __init__(self, diag, geo, codes_path):
         self.diag, self.geo, self.places = diag, geo, Places(codes_path)
 
-    def start(self, d, target, user):
+    def options(self, d, client):
+        """For the form: the ways out of this router, and the addresses traced from it before (newest first)."""
+        recent, seen = [], set()
+        for r in self.diag.db.q("SELECT params FROM diag_runs WHERE kind='trace' AND device_id=? ORDER BY id DESC LIMIT 60", (d["id"],)):
+            t = (json.loads(r["params"] or "{}") or {}).get("target")
+            if t and t not in seen and len(recent) < 12:
+                seen.add(t)
+                recent.append(t)
+        try:
+            ways = client.trace_options() if client else {"addresses": [], "tables": []}
+        except RouterError:
+            ways = {"addresses": [], "tables": []}
+        ways["addresses"] = [a for a in ways["addresses"] if not str(a["interface"]).startswith("tikmanager")]   # TikManager's own tunnels aren't a way out
+        return {**ways, "recent": recent}
+
+    def earlier(self, d, target, opts, rid):
+        """Finished traceroutes from this router to the same target the same way, newest first: [(id, at, report)]."""
+        out = []
+        for r in self.diag.db.q("SELECT id, created_at, params, result FROM diag_runs WHERE kind='trace' AND device_id=? AND status='done' AND id<? ORDER BY id DESC LIMIT 40",
+                                (d["id"], rid)):
+            p = json.loads(r["params"] or "{}") or {}
+            if p.get("target") == target and (p.get("opts") or {}) == opts and r["result"]:
+                out.append((r["id"], r["created_at"], json.loads(r["result"])))
+                if len(out) == 5:
+                    break
+        return out
+
+    def start(self, d, target, user, opts=None):
         target = str(target or "").strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]
         if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?", target):
             raise TraceError("Enter an address or name to trace to, such as 8.8.8.8 or www.example.com.")
@@ -198,7 +288,9 @@ class Tracer:
                 ip = socket.getaddrinfo(target, None, socket.AF_INET)[0][4][0]
             except (OSError, UnicodeError):
                 raise TraceError(f"{target} can't be found - check the name.") from None
-        return self.diag.start_job("trace", d, {"target": target, "ip": ip}, user, f"Traceroute to {target} started by {user}", lambda job: self._run(job, d, target, ip))
+        opts = opts or {}
+        return self.diag.start_job("trace", d, {"target": target, "ip": ip, "opts": opts}, user, f"Traceroute to {target} started by {user}",
+                                   lambda job: self._run(job, d, target, ip, opts))
 
     def origin(self, d):
         """Where the router is: its saved location, else the country of its internet address."""
@@ -228,11 +320,12 @@ class Tracer:
         for f in done:
             known[futs[f]] = "" if f.exception() else f.result()[0][:200]
 
-    def _run(self, job, d, target, ip):
+    def _run(self, job, d, target, ip, opts):
         client, hops, names, origin, t0 = job.client, {}, {}, self.origin(d), time.time()
+        how = {"max_hops": opts.get("max_hops") or 30, "proto": opts.get("proto") or "icmp", "src": opts.get("src") or "", "table": opts.get("table") or ""}
         for k in range(ROUNDS):
             try:
-                rows = client.traceroute(ip, 1 if k == 0 else PER_ROUND)   # a quick first pass draws the way, the rest measures it
+                rows = client.traceroute(ip, 1 if k == 0 else PER_ROUND, **how)   # a quick first pass draws the way, the rest measures it
             except RouterError as e:
                 if not hops:
                     raise TraceError("This router isn't allowed to run a traceroute - its TikManager user needs the 'test' policy."
@@ -241,12 +334,21 @@ class Tracer:
             for x in rows:
                 self._merge(hops, x)
             self._names([h["address"] for h in hops.values() if h["address"]], names)
-            job.save(self._report(hops, names, origin, d, target, ip), (k + 1) / ROUNDS)
+            job.save(self._report(hops, names, origin, d, target, ip, opts), (k + 1) / ROUNDS)
             if job.stopped() or time.time() - t0 > 150:
                 break
         if not any(h["address"] for h in hops.values()):
             raise TraceError("Nothing answered, not even the first hop. The router may have no internet, or block these probes.")
-        return self._report(hops, names, origin, d, target, ip)
+        rep = self._report(hops, names, origin, d, target, ip, opts)
+        past = self.earlier(d, target, opts, job.rid)
+        if past:
+            pid, at, then = past[0]
+            rep["compare"] = {"id": pid, "at": at, **compare(then, rep)}
+            new = rep["compare"].pop("findings")
+            if new:
+                rep["findings"] = [f for f in rep["findings"] if f["sev"] != "ok"] + new
+            rep["history"] = [{"id": i, "at": a, "ms": r.get("total_ms") if r.get("reached") else None, "reached": bool(r.get("reached"))} for i, a, r in past]
+        return rep
 
     @staticmethod
     def _merge(hops, x):
@@ -264,7 +366,7 @@ class Tracer:
             h["best"] = min(v for v in (h["best"], x["best"], x["avg"]) if v is not None)
             h["worst"] = max(v for v in (h["worst"], x["worst"], x["avg"]) if v is not None)
 
-    def _report(self, hops, names, origin, d, target, ip):
+    def _report(self, hops, names, origin, d, target, ip, opts):
         rows = []
         for n in sorted(hops):
             h, demo = hops[n], hops[n]["demo"] or {}
@@ -279,5 +381,5 @@ class Tracer:
             while len(rows) > 1 and not rows[-1]["address"] and not rows[-2]["address"]:   # one "no answer" at the end says it
                 rows.pop()
         locate(rows, origin, self.places)
-        return {"target": target, "ip": ip, "scope": f"to {target}" + (f" ({ip})" if ip != target else ""), "router": d["name"], "origin": origin, "hops": rows,
+        return {"target": target, "ip": ip, "scope": f"to {target}" + (f" ({ip})" if ip != target else ""), "router": d["name"], "origin": origin, "hops": rows, "opts": opts,
                 "reached": end is not None, "geo": bool(self.geo.meta().get("countries")), **analyze(rows, origin, end is not None)}

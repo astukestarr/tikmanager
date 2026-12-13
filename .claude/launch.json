@@ -6,7 +6,7 @@
       "runtimeExecutable": "py",
       "runtimeArgs": ["server.py"],
       "port": 8801,
-      "env": { "TM_DEV": "1", "TM_PORT": "8801" }
+      "env": { "TM_DEV": "1", "TM_PORT": "8801", "TM_PUBLIC_URL": "http://localhost:8801" }
     }
   ]
 }

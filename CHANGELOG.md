@@ -3,6 +3,22 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.30.0-beta.2 - 2026-12-13
+
+Traceroute improvements, with ideas from Open Visual Traceroute.
+
+- **Pick the way out.** Under **More options**, you can trace from one of the router's addresses or over one of its routing
+  tables, so a router with two internet connections can be tested on each. You can also send **UDP probes** instead of ICMP,
+  for networks that drop one kind, and change the **max hops**.
+- **Compared with last time.** When a router has traced to the same address the same way before, the report says whether
+  it's faster or slower now, and where the way changed. Earlier runs are listed with links. A noticeable slowdown, a target
+  that stopped answering, or a path through other networks shows up under What we found. The address box also suggests
+  addresses traced from that router before.
+- **Time chart.** A chart above the hop table shows each hop's average time, with a band from its fastest to its slowest
+  answer. Click a point to select that hop on the globe and in the table.
+- **Save picture** downloads the globe as it is on screen, with a line saying which router and address it shows, for
+  tickets and reports.
+
 ## 4.30.0-beta.1 - 2026-12-12
 
 - **Alert when an OSPF neighbor goes down.** TikManager now reads each router's OSPF neighbors every minute and remembers the

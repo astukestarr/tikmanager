@@ -125,7 +125,7 @@ const MANUAL = [
       { ul: [
         "**Traffic Watch** — a live look at who is using the connection right now (a torch-style capture), with a short who's-using-it report.",
         "**Speed Test** — a download / latency check from the router.",
-        "**Traceroute** *(experimental)* — pick a router and an address, and see every stop on the way on a globe, with its time. It points out where the delay or packet loss really starts: one slow or silent router in the middle is usually harmless, and distance alone takes time. Drag to turn, scroll or pinch to zoom, click a hop to go there, or **Fly along the path**.",
+        "**Traceroute** *(experimental)* — pick a router and an address, and see every stop on the way on a globe, with its time. It points out where the delay or packet loss really starts: one slow or silent router in the middle is usually harmless, and distance alone takes time. Drag to turn, scroll or pinch to zoom, click a hop to go there, or **Fly along the path**. **More options** traces over a particular internet connection (a source address or routing table) or with UDP probes; a later traceroute to the same address is compared with the last one, and **Save picture** downloads the globe.",
         "**BGP Config Checker** *(experimental)* — reads a router's BGP settings, filters and sessions and lists what's wrong or risky, with how to fix it. It also follows every network you announce through the output filter, and names the rule that stops it. It changes nothing.",
       ] },
       "Places in a traceroute are worked out from the city names carriers put in their routers' names, the answer times and country data, so they can be off. Saving the router's location makes the first part exact.",

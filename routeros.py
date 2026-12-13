@@ -1540,10 +1540,18 @@ class RouterOS:
                 have.add(p)
         return have
 
-    def traceroute(self, address, count=1, max_hops=30):
-        """One pass of /tool/traceroute: [{n, address, loss, sent, last, avg, best, worst}] - address "" where nothing answered."""
-        rows = self._req("POST", "/tool/traceroute", {"address": address, "count": str(count), "max-hops": str(max_hops),
-                                                      "use-dns": "no", "duration": "50s"}, timeout=58, safe=True)
+    def traceroute(self, address, count=1, max_hops=30, proto="icmp", src="", table=""):
+        """One pass of /tool/traceroute: [{n, address, loss, sent, last, avg, best, worst}] - address "" where nothing answered.
+        src / table pick the way out on a router with more than one internet connection; proto udp gets past routers that
+        drop ICMP (the probes go to ports 33434 and up, like a Linux traceroute)."""
+        body = {"address": address, "count": str(count), "max-hops": str(max_hops), "use-dns": "no", "duration": "50s"}
+        if proto == "udp":
+            body["protocol"] = "udp"
+        if src:
+            body["src-address"] = src
+        if table:
+            body["routing-table"] = table
+        rows = self._req("POST", "/tool/traceroute", body, timeout=58, safe=True)
         rows = [x for x in rows or [] if isinstance(x, dict)]
         last = rows[-1].get(".section") if rows else None   # every screen refresh comes back as a section: the last one is the result
         out = []
@@ -1552,6 +1560,14 @@ class RouterOS:
             out.append({"n": len(out) + 1, "address": str(x.get("address") or "").split("%")[0], "loss": float(str(x.get("loss") or "0").rstrip("%") or 0),
                         "sent": int(float(x.get("sent") or 0)), "last": ms("last"), "avg": ms("avg"), "best": ms("best"), "worst": ms("worst")})
         return out
+
+    def trace_options(self):
+        """What a traceroute can go out through: the router's own IPv4 addresses (as source) and its routing tables."""
+        addrs = [{"address": str(x.get("address") or "").split("/")[0], "interface": x.get("interface") or ""}
+                 for x in self.optional(lambda: self.get("/ip/address"), []) or [] if str(x.get("disabled")) != "true" and x.get("address")]
+        tables = [x.get("name") for x in self.optional(lambda: self.get("/routing/table"), []) or []
+                  if x.get("name") and x.get("name") != "main" and str(x.get("disabled")) != "true" and str(x.get("fib")) in ("true", "")]
+        return {"addresses": addrs, "tables": tables}
 
     def bgp_instance(self):
         """The router's existing BGP instance as {name, as}, or None. A router has one AS, so the builder reuses this
@@ -2973,11 +2989,16 @@ class SimRouter:
         have = {str(ipaddress.ip_interface(x["address"]).network) for x in self._rt()["/ip/address"]}
         return {p for p in prefixes if p in have}
 
-    def traceroute(self, address, count=1, max_hops=30):
+    def trace_options(self):
+        return {"addresses": [{"address": x["address"].split("/")[0], "interface": x["interface"]} for x in self._rt()["/ip/address"]], "tables": ["isp2"]}
+
+    def traceroute(self, address, count=1, max_hops=30, proto="icmp", src="", table=""):
         """Three made-up paths (example.net names, documentation addresses), picked by target: a healthy short one, one
         across the Atlantic with a slow stretch, and one to Tokyo with a hop that never answers and a lossy end."""
         time.sleep(0.6)
         near = [("192.168.88.1", "", 0.4, "", ""), ("203.0.113.1", "cpe-gw.example.net", 6, "Example Fiber", "US"), ("198.51.100.5", "ae1.cr1.chi2.example.net", 14, "Example Backbone", "US")]
+        if table or (src and not src.startswith("203.0.113.")):   # the second connection: another provider for the first miles
+            near = [("192.168.88.1", "", 0.4, "", ""), ("100.64.0.1", "", 18, "", ""), ("192.0.2.65", "lte-core1.den1.example.com", 29, "Example Wireless", "US")]
         paths = [near + [("198.51.100.9", "ae5.er2.dfw1.example.net", 31, "Example Backbone", "US"), (address, "one.example.org", 32, "Example CDN", "US")],
                  near + [("198.51.100.13", "ae2.cr3.nyc4.example.net", 33, "Example Backbone", "US"), ("198.51.100.17", "ae9.cr1.lon3.example.net", 168, "Example Backbone", "GB"),
                          ("198.51.100.21", "be4.cr2.ams1.example.net", 176, "Example Backbone", "NL"), ("192.0.2.9", "xe-0-1.edge1.fra2.example.net", 182, "Example Hosting", "DE"),
@@ -2986,7 +3007,7 @@ class SimRouter:
                          (address, "app.example.org", 151, "Example Asia", "JP")]]
         pick = {"8.8.8.8": 0, "1.1.1.1": 0}.get(address, 1 + sum(map(ord, address)) % 2)
         out, r = [], random.Random()
-        for n, (ip, host, ms, org, cc) in enumerate(paths[pick], 1):
+        for n, (ip, host, ms, org, cc) in enumerate(paths[pick][:max_hops], 1):
             ts = [] if ms is None else [round(ms + abs(r.gauss(0, ms * 0.03 + 0.2)) + (90 if n == 3 and pick == 1 else 0), 1) for _ in range(count)]
             lost = count if ms is None else sum(r.random() < 0.3 for _ in range(count)) if pick == 2 and n >= 6 else 0
             out.append({"n": n, "address": ip, "loss": 100.0 * lost / count, "sent": count, "last": ts[-1] if ts else None, "avg": round(sum(ts) / len(ts), 1) if ts else None,
