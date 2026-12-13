@@ -5311,10 +5311,11 @@ async function alertsPage() {
   const a = await api("/api/alerts");
   const st = a.settings;
   const where = (r) => r.device_id ? `<a href="#router/${r.device_id}" data-dev="${r.device_id}">${esc(r.device || "router")}</a>${r.org ? ` <span class="muted small">· ${esc(r.org)}</span>` : ""}` : `<span class="muted">TikManager</span>`;
+  const stands = (r) => (r.places || []).map((p) => `<div class="small muted">${r.places.length > 1 ? `${esc(p.name)}: ` : ""}${esc(p.text)}${p.link ? ` <a class="nowrap" href="${esc(p.link)}">Show in 3D</a>` : ""}</div>`).join("");
   const sent = (r) => [r.cw_ticket ? `<span class="pill">Ticket #${esc(r.cw_ticket)}</span>` : "", r.cw_note ? `<span class="small status warn">${esc(r.cw_note)}</span>` : "",
     r.teams_note ? `<span class="small status warn">${esc(r.teams_note)}</span>` : ""].filter(Boolean).join(" ");
   const row = (r) => `<tr><td class="nowrap small">${when(r.opened_at)}</td><td>${esc(r.title)}<div class="small muted">${esc((r.detail || "").slice(0, 180))}</div></td>
-    <td class="small">${where(r)}</td><td class="small">${r.resolved_at ? `resolved after ${Math.max(1, Math.round((r.resolved_at - r.opened_at) / 60))} min` : `<b>open</b> ${ago(r.opened_at)}`}</td><td>${sent(r)}</td></tr>`;
+    <td class="small">${where(r)}${stands(r)}</td><td class="small">${r.resolved_at ? `resolved after ${Math.max(1, Math.round((r.resolved_at - r.opened_at) / 60))} min` : `<b>open</b> ${ago(r.opened_at)}`}</td><td>${sent(r)}</td></tr>`;
   const channels = [st.cw.on ? "ConnectWise tickets" : "", st.teams.on ? "Teams" : "", st.email.on ? "email" : ""].filter(Boolean);
   $("main").innerHTML = `<h1>Alerts</h1>
     <p class="muted">Problems TikManager notices, ${channels.length ? `sent as ${channels.join(" and ")}` : "<b>not sent anywhere yet</b> - set up ConnectWise or Teams below"} -
@@ -9749,6 +9750,10 @@ async function init() {
     if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if (h === "gateway" && arg) go("gateway", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
   };
   window.addEventListener("hashchange", route);   // links, typed URLs and Back (go() uses replaceState, which doesn't fire this)
+  let next = "";   // a link (an alert's "Show in 3D", a router's page) that had to go through sign-in first: login.js kept it
+  try { next = sessionStorage.getItem("tm.next") || ""; sessionStorage.removeItem("tm.next"); } catch { /* private window */ }
+  if (!location.hash && /^#at\/[a-z]+\/\d+$/.test(next)) { location.replace("/ipam" + next); return; }
+  if (!location.hash && /^#[a-z]+(\/[\w-]+)*$/.test(next)) history.replaceState(null, "", next);
   startDecorateObserver();   // icon-chip metric tiles + card-header icons, app-wide, after every render
   route();
 }

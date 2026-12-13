@@ -190,6 +190,7 @@ wgport = WgPort(db, settings, poller.client, sysconf)   # moving the WireGuard p
 reach.wgport = wgport
 mailer = Mailer(integ, settings)   # email: alerts, invitations, tests
 alerts.mailer = mailer
+alerts.ipam = ipam   # where a router stands (rack, room, floor), for the alert text and its 3D link
 alerts.webhooks = Webhooks(db, backups.vault)   # alerts to Slack, Discord, ntfy, JSON or custom endpoints
 lifecycle = Lifecycle(db, settings.data_dir, thumbs)   # router age and discontinued models (from mikrotik.com)
 rossec = RosSecurity(db, settings.data_dir)   # known CVEs and missed MikroTik security releases per router
@@ -1207,6 +1208,11 @@ class Handler(BaseHTTPRequestHandler):
             if org is not None and d.get("org_id") != org:
                 raise HttpError(404, "Not found.")
             return d
+
+        def place(kind, pid):   # ... and only their own locations, buildings, rooms and racks
+            if s["kind"] == "client" and org not in ipam.place_org(kind, pid):
+                raise HttpError(404, "Not found.")
+            return int(pid)
         try:
             if path == "/api/ipam/dashboard":
                 return self.json(ipam.dashboard(org))
@@ -1244,11 +1250,11 @@ class Handler(BaseHTTPRequestHandler):
                 o = org or q.get("org")
                 return self.json({"locations": ipam.location_tree(o), "links": ipam.tree_links_for(o)})
             if m := re.fullmatch(r"/api/ipam/locations/(\d+)/buildings", path):
-                return self.json({"buildings": ipam.buildings(int(m.group(1)))})
+                return self.json({"buildings": ipam.buildings(place("location", m.group(1)))})
             if m := re.fullmatch(r"/api/ipam/buildings/(\d+)/rooms", path):
-                return self.json({"rooms": ipam.rooms(int(m.group(1)))})
+                return self.json({"rooms": ipam.rooms(place("building", m.group(1)))})
             if m := re.fullmatch(r"/api/ipam/rooms/(\d+)/racks", path):
-                return self.json({"racks": ipam.racks(room_id=int(m.group(1)))})
+                return self.json({"racks": ipam.racks(room_id=place("room", m.group(1)))})
             if path == "/api/ipam/rooms":
                 return self.json({"rooms": ipam.all_rooms(org or q.get("org"))})
             if path == "/api/ipam/buildings":   # every building (the Buildings tab)
@@ -1260,9 +1266,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ipam/racks":
                 return self.json({"racks": ipam.racks(org or q.get("org"))})
             if m := re.fullmatch(r"/api/ipam/racks/(\d+)", path):
-                return self.json(ipam.rack(int(m.group(1))))
+                return self.json(ipam.rack(place("rack", m.group(1))))
             if m := re.fullmatch(r"/api/ipam/racks/(\d+)/placeable", path):
-                return self.json({"devices": ipam.rack_placeable(int(m.group(1)))})
+                return self.json({"devices": ipam.rack_placeable(place("rack", m.group(1)))})
             if path == "/api/ipam/export.csv":
                 kind = "addresses" if q.get("kind") == "addresses" else "subnets"
                 csvtext = ipam.export_csv(kind, org if org is not None else q.get("org"))

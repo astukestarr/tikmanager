@@ -358,13 +358,46 @@ class Alerts:
         base = (getattr(self.s, "public_url", "") or "").rstrip("/")
         return f"{base}/#router/{device_id}" if device_id else f"{base}/#unifi" if kind == "unifi" else f"{base}/#security"
 
-    def _card(self, title, detail, resolved, link, client=""):
+    MAX_PLACES = 10
+
+    def places(self, a) -> list:
+        """Where the router (or a UniFi / UISP site's offline devices) an alert is about stand, from IPAM's locations:
+        [{name, text, link}]. Never stops an alert going out: no placement, or trouble finding it, is just an empty list."""
+        ipam, uni = getattr(self, "ipam", None), getattr(self, "unifi", None)
+        if not ipam:
+            return []
+        base = (getattr(self.s, "public_url", "") or "").rstrip("/")
+        try:
+            found = []
+            if a.get("device_id"):
+                found = ipam.whereabouts(device_id=a["device_id"])
+            elif uni and a.get("org_id") and str(a.get("key") or "").startswith("net:"):
+                for name, ip in uni.offline_devices(a["key"][4:]):
+                    found += ipam.whereabouts(org_id=a["org_id"], name=name, ip=ip)
+            return [{"name": p["name"], "text": p["text"], "link": f"{base}/ipam#{p['hash']}" if p["hash"] else ""} for p in found[:self.MAX_PLACES]]
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            return []
+
+    @staticmethod
+    def _where(places) -> str:
+        """The "Where" lines of a ticket / email."""
+        if not places:
+            return ""
+        if len(places) == 1:
+            p = places[0]
+            return f"\n\nWhere: {p['text']}" + (f"\nShow it in 3D: {p['link']}" if p["link"] else "")
+        return "\n\nWhere:\n" + "\n".join(f"- {p['name']}: {p['text']}" + (f" - {p['link']}" if p["link"] else "") for p in places)
+
+    def _card(self, title, detail, resolved, link, client="", places=()):
         facts = [{"title": "When", "value": time.strftime("%Y-%m-%d %H:%M")}] + ([{"title": "Client", "value": client}] if client else [])
+        facts += [{"title": "Where" if len(places) == 1 else p["name"], "value": p["text"]} for p in places]
+        show = [{"type": "Action.OpenUrl", "title": "Show in 3D", "url": p["link"]} for p in places[:1] if p["link"] and len(places) == 1]
         return {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard", "version": "1.4",
                 "body": [{"type": "TextBlock", "size": "Medium", "weight": "Bolder", "wrap": True, "color": "Good" if resolved else "Attention",
                           "text": ("Resolved: " if resolved else "") + title},
                          {"type": "TextBlock", "wrap": True, "text": detail[:1500] or " "}, {"type": "FactSet", "facts": facts}],
-                "actions": [{"type": "Action.OpenUrl", "title": "Open in TikManager", "url": link}]}
+                "actions": [{"type": "Action.OpenUrl", "title": "Open in TikManager", "url": link}] + show}
 
     def _company(self, cfg, org_id):
         if org_id:
@@ -378,6 +411,8 @@ class Alerts:
         kc = cfg["kinds"].get(a.get("kind") or "", {})   # which channels this kind of problem routes to
         client = (self.db.one("SELECT name FROM orgs WHERE id=?", (a["org_id"],)) or {}).get("name", "") if a["org_id"] else ""
         link = self._link(a["device_id"], a.get("kind"))
+        places = self.places(a)
+        where = self._where(places)
         if cfg["cw"]["on"] and kc.get("cw", True) and self.integ.configured("cw"):
             company = self._company(cfg, a["org_id"])
             if not company:
@@ -385,34 +420,36 @@ class Alerts:
             else:
                 try:
                     tid = self.integ.cw_ticket(company, cfg["cw"]["board_id"], short(f"[TikManager] {a['title']}", 100),
-                                               f"{a['detail']}\n\nOpened by TikManager. {link}\nTikManager closes this ticket when the problem clears.",
+                                               f"{a['detail']}{where}\n\nOpened by TikManager. {link}\nTikManager closes this ticket when the problem clears.",
                                                cfg["cw"]["status_id"], cfg["cw"]["priority_id"])
                     self.db.run("UPDATE alerts SET cw_ticket=? WHERE id=?", (tid, a["id"]))
                 except IntegrationError as e:
                     cw_note = f"Ticket not opened: {e}"
         if cfg["teams"]["on"] and kc.get("teams", True) and self.integ.configured("teams"):
             try:
-                self.integ.teams_post(self._card(a["title"], a["detail"] or "", False, link, client))
+                self.integ.teams_post(self._card(a["title"], a["detail"] or "", False, link, client, places))
             except IntegrationError as e:
                 teams_note = f"Teams message not sent: {e}"
-        self._hooks(a, "open", a["detail"])
+        self._hooks(a, "open", a["detail"], places)
         mailer = getattr(self, "mailer", None)
         if cfg["email"]["on"] and kc.get("email", True) and mailer and mailer.configured():
             try:
                 mailer.send(cfg["email"]["to"], f"[TikManager] {a['title']}"[:200],
-                            f"{a['detail'] or ''}\n\n{'Client: ' + client + chr(10) if client else ''}Started: {time.strftime('%Y-%m-%d %H:%M')}\n{link}\n\n"
+                            f"{a['detail'] or ''}{where}\n\n{'Client: ' + client + chr(10) if client else ''}Started: {time.strftime('%Y-%m-%d %H:%M')}\n{link}\n\n"
                             "TikManager sends another email when this clears.")
             except Exception as e:  # noqa: BLE001 - MailError
                 teams_note = ((teams_note + " · ") if teams_note else "") + f"Email not sent: {e}"[:200]
         self.db.run("UPDATE alerts SET cw_note=?, teams_note=? WHERE id=?", (cw_note, teams_note, a["id"]))
 
-    def _hooks(self, a, status, detail):
+    def _hooks(self, a, status, detail, places=()):
         wh = getattr(self, "webhooks", None)
         if not wh:
             return
         dev = self.db.one("SELECT d.name, o.name AS org FROM devices d LEFT JOIN orgs o ON o.id = d.org_id WHERE d.id=?", (a["device_id"],)) if a.get("device_id") else None
         wh.send_all({"status": status, "kind": a.get("kind") or "", "title": a["title"], "detail": detail or "", "router": (dev or {}).get("name", ""),
                      "router_id": a.get("device_id"), "client": (dev or {}).get("org") or "", "link": self._link(a.get("device_id"), a.get("kind")),
+                     "location": places[0]["text"] if len(places) == 1 else "; ".join(f"{p['name']}: {p['text']}" for p in places),
+                     "location_link": places[0]["link"] if len(places) == 1 else "",
                      "time": time.strftime("%Y-%m-%d %H:%M")})
 
     def notify_resolved(self, cfg, a):
@@ -498,6 +535,13 @@ class Alerts:
         rows = self.db.q("""SELECT a.*, d.name AS device, o.name AS org FROM alerts a LEFT JOIN devices d ON d.id = a.device_id
                             LEFT JOIN orgs o ON o.id = a.org_id WHERE a.resolved_at IS NULL OR a.resolved_at > ? ORDER BY a.opened_at DESC LIMIT 500""",
                          (time.time() - since_days * 86400,))
+        seen = {}
+        for r in rows:
+            if not r["resolved_at"]:   # looked up now rather than stored: it may have been moved since the alert opened
+                k = r["device_id"] or r["key"]
+                if k not in seen:
+                    seen[k] = [{**p, "link": "/ipam" + p["link"].partition("/ipam")[2] if p["link"] else ""} for p in self.places(r)]
+                r["places"] = seen[k]
         return {"open": [r for r in rows if not r["resolved_at"]], "recent": [r for r in rows if r["resolved_at"]],
                 "kinds": {k: {"label": v[0], "threshold": v[2]} for k, v in KINDS.items()}}
 

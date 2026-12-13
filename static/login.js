@@ -2,6 +2,8 @@
 // Sign-in: Microsoft for the MSP's own staff; email + password + authenticator code for client users. Also drives the invite page.
 const $ = (id) => document.getElementById(id);
 let ticket = null;
+// Arrived from a link to a page (its #... survives the redirect here): app.js opens it once signed in, also after Microsoft / SSO
+try { if (location.hash.length > 1 && location.pathname === "/login") sessionStorage.setItem("tm.next", location.hash); } catch { /* private window */ }
 
 function status(text, kind) { $("status").textContent = text; $("status").className = `status ${kind || ""}`; }
 function show(step) { for (const s of ["stepStart", "stepVerify", "stepEnroll", "stepPassword"]) if ($(s)) $(s).classList.toggle("hidden", s !== step); }

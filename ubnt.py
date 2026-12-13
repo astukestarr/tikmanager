@@ -538,6 +538,10 @@ class Ubnt:
         return self.db.q("""SELECT id, name, model, mac, ip, status, version, update_available, is_console, startup_time, offline_since
                             FROM net_devices WHERE site_key=? ORDER BY is_console DESC, name""", (site_key,))
 
+    def offline_devices(self, site_id):
+        """[(name, ip)] of the devices that are offline at a site (alerts.py says where they stand)."""
+        return [(d["name"], d["ip"]) for d in self.devices(site_id) if not online(d["status"])]
+
     def known_for_org(self, org_id):
         """{mac: device} for the UniFi / UISP devices of one client's sites - what the network map tags and adds."""
         if not org_id:

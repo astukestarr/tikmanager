@@ -1072,6 +1072,11 @@ function locViewToggle() {
   return seg;
 }
 // List mode: leave the 3D view (if it was showing) and put the List/3D switch in the page header
+// "Print sheets": the location or building on paper (sitesheet.js) - for client users too, they can see it all anyway
+function sheetButton(locId, bldgId) {
+  const b = el("button", "btn tiny", "Print sheets"); b.type = "button"; b.dataset.sheet = locId + ":" + (bldgId || "");
+  b.title = "Plans, racks and equipment lists of this " + (bldgId ? "building" : "location") + ", to print or save as a PDF"; return b;
+}
 function locListHead(head) { Loc3D.leave(); head.querySelector(".main-head-actions").prepend(locViewToggle()); return head; }
 function renderLocNav() {
   if (locNav.room) return showRoom(locNav.room);
@@ -1133,6 +1138,7 @@ async function showLocation(loc) {
   bldgCache = r.buildings; m.textContent = "";
   m.appendChild(crumbs([{ label: "Locations", go: "locback" }, { label: loc.name }]));
   m.appendChild(locListHead(listHead("Buildings · " + loc.name, "+ Building", "newbuilding")));
+  m.querySelector(".main-head-actions").prepend(sheetButton(loc.id, null));
   if (!r.buildings.length) { m.appendChild(el("p", "muted pad", "No buildings yet.")); return; }
   m.appendChild(table(["Building", "Address", "Rooms", "Racks", ...(readonly ? [] : [""])], r.buildings, (b) => {
     const row = el("tr");
@@ -1194,6 +1200,7 @@ async function showBuilding(bldg) {
   roomCache = r.rooms; m.textContent = "";
   m.appendChild(crumbs([{ label: "Locations", go: "locback" }, { label: locNav.loc.name, go: "bldgback" }, { label: bldg.name }]));
   m.appendChild(locListHead(listHead("Rooms · " + bldg.name, "+ Room", "newroom")));
+  m.querySelector(".main-head-actions").prepend(sheetButton(locNav.loc.id, bldg.id));
   if (!r.rooms.length) { m.appendChild(el("p", "muted pad", "No rooms yet.")); return; }
   const bl = (bldgCache || []).find((x) => x.id === bldg.id), ml = multiLevel(bl);
   m.appendChild(table(["Room", ...(ml ? ["Floor"] : []), "Racks", "Devices", ...(readonly ? [] : [""])], r.rooms, (rm) => {
@@ -1364,8 +1371,9 @@ function itemInfo(it) {
 // Which side of a 4-post rack the elevation shows (and new gear goes on). 2-post and wall-mount racks only have a front.
 let rackFace = "front";
 const faceOf = (d) => d.rack_face || "front";
-function rackElevation(r) {
-  const face = r.form === "four_post" ? rackFace : "front", byTop = {}, covered = {}, behind = {};
+// side / ro: which side to draw, and without the edit buttons - for the printable sheets (sitesheet.js)
+function rackElevation(r, side = rackFace, ro = readonly) {
+  const face = r.form === "four_post" ? side : "front", byTop = {}, covered = {}, behind = {};
   [...(r.units || []), ...(r.items || []).map((i) => ({ ...i, item: true }))].filter((d) => !d.shelf_id).forEach((d) => {
     const h = Math.max(1, d.rack_height || 1), top = d.rack_u + h - 1;
     if (faceOf(d) === face) { byTop[top] = d; for (let u = d.rack_u; u <= top; u++) covered[u] = d; }
@@ -1383,17 +1391,17 @@ function rackElevation(r) {
       tr.appendChild(td);
     } else if (byTop[u] && byTop[u].item) {   // a patch panel, blank ... - click to change it, x to take it out
       const it = byTop[u]; const td = el("td", "rack-item rack-item-" + it.kind + (it.vented ? " vented" : "")); td.rowSpan = Math.max(1, it.rack_height || 1);
-      if (!readonly) { td.dataset.edititem = it.id; td.title = "Click to change"; }
+      if (!ro) { td.dataset.edititem = it.id; td.title = "Click to change"; }
       td.appendChild(el("span", "rack-dev-name", it.name || itemLabel(it)));
       td.appendChild(el("span", "rack-dev-info", itemInfo(it)));
-      if (it.kind === "shelf") td.appendChild(shelfRow(r, it, td));
-      if (!readonly) { const x = el("button", "rack-remove", "×"); x.dataset.delitem = it.id; x.title = "Take out of the rack"; td.appendChild(x); }
+      if (it.kind === "shelf") td.appendChild(shelfRow(r, it, td, ro));
+      if (!ro) { const x = el("button", "rack-remove", "×"); x.dataset.delitem = it.id; x.title = "Take out of the rack"; td.appendChild(x); }
       tr.appendChild(td);
     } else if (byTop[u]) {
       const d = byTop[u]; const td = el("td", "rack-dev"); td.rowSpan = Math.max(1, d.rack_height || 1);
       td.appendChild(el("span", "rack-dev-name", d.name));
       td.appendChild(el("span", "rack-dev-info", (d.rack_height || 1) + "U" + (d.type ? " · " + d.type : "") + (d.management_ip ? " · " + d.management_ip : "")));
-      if (!readonly) { const x = el("button", "rack-remove", "×"); x.dataset.unplace = d.id; x.title = "Remove from rack"; td.appendChild(x); }
+      if (!ro) { const x = el("button", "rack-remove", "×"); x.dataset.unplace = d.id; x.title = "Remove from rack"; td.appendChild(x); }
       tr.appendChild(td);
     } else if (!covered[u]) {
       const s = el("td", "rack-slot"); s.dataset.dropu = u;
@@ -1407,15 +1415,15 @@ function rackElevation(r) {
   tbl.appendChild(tb); wrap.appendChild(tbl); return wrap;
 }
 // What stands on a shelf, side by side and as wide as it is. Drop small gear or a device here; drag a piece to move it along.
-function shelfRow(r, s, td) {
+function shelfRow(r, s, td, ro = readonly) {
   const row = el("div", "shelf-row"), on = onShelf(r, s.id);
   td.dataset.shelf = s.id;
   on.forEach((x) => {
     const c = el("div", "shelf-thing" + (x.gear ? " gear" : "")); c.style.flexGrow = x.shelf_w || 20;
     const name = x.name || itemLabel(x);
-    c.title = [name, x.gear ? (x.name ? itemLabel(x) : "") : x.type, x.management_ip, x.notes].filter(Boolean).join(" · ") + (readonly ? "" : " - click to change, drag to move");
+    c.title = [name, x.gear ? (x.name ? itemLabel(x) : "") : x.type, x.management_ip, x.notes].filter(Boolean).join(" · ") + (ro ? "" : " - click to change, drag to move");
     c.appendChild(el("span", "shelf-name", name));
-    if (!readonly) {
+    if (!ro) {
       c.draggable = true; c.dataset.shelfthing = (x.gear ? "gear:" : "dev:") + x.id;
       const del = el("button", "rack-remove", "×"); del.title = "Take off the shelf"; if (x.gear) del.dataset.delitem = x.id; else del.dataset.unplace = x.id; c.appendChild(del);
     }
@@ -1424,7 +1432,7 @@ function shelfRow(r, s, td) {
   const left = SHELF_CM - on.reduce((n, x) => n + (x.shelf_w || 20), 0);
   if (left >= 2) {   // the room that's left, to scale
     const free = el("div", "shelf-free"); free.style.flexGrow = left;
-    if (!readonly) { const b = el("button", "btn tiny", on.length ? "+" : "+ Put something on it"); b.type = "button"; b.dataset.addgear = s.id; b.title = fmtLen(left) + " of width left"; free.appendChild(b); }
+    if (!ro) { const b = el("button", "btn tiny", on.length ? "+" : "+ Put something on it"); b.type = "button"; b.dataset.addgear = s.id; b.title = fmtLen(left) + " of width left"; free.appendChild(b); }
     row.appendChild(free);
   }
   return row;
@@ -1760,6 +1768,25 @@ async function setupCustomerPicker() {
   });
 }
 
+// /ipam#at/<kind>/<id>: straight to one thing in 3D - the "Show in 3D" link in an alert. kind: loc | bldg | room | rack | dev | fix
+const AT = /^#at\/(loc|bldg|room|rack|dev|fix)\/(\d+)$/;
+async function openAt() {
+  const t = AT.exec(location.hash); if (!t) return;
+  SiteSheet.close();
+  history.replaceState(null, "", "/ipam");   // so the same link works again, and a reload stays where you've moved on to
+  locView = "3d"; tab = "locations"; rackReturn = null; rackOpen = null;
+  document.querySelectorAll("#tabs .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "locations"));
+  let ok = await Loc3D.open(t[1], +t[2]);
+  if (!ok && appOrg) {   // it's another customer's: show all customers rather than nothing
+    appOrg = ""; try { localStorage.setItem("tm.customer", ""); } catch { /* private */ }
+    if ($("custSel")) $("custSel").value = ""; $("custWrap")?.classList.add("allcust");
+    tree = await api("/api/ipam/tree"); renderTree();
+    ok = await Loc3D.open(t[1], +t[2]);
+    if (ok) toast("Showing all customers - it belongs to a different one than you had picked.");
+  }
+  if (!ok) toast("That isn't placed any more - it may have been moved or deleted.");
+}
+
 async function init() {
   try { me = await api("/api/me"); } catch (e) { return; }
   readonly = me.kind !== "tech";   // a client user: read-only
@@ -1767,9 +1794,11 @@ async function init() {
   if (window.BRAND && window.BRAND.company) document.title = "IPAM · " + window.BRAND.company;
   current = { kind: "all" };
   try { tree = await api("/api/ipam/tree"); } catch (e) { $("main").textContent = e.message; return; }
-  renderTree(); setTab("dashboard");
+  renderTree(); if (!AT.test(location.hash)) setTab("dashboard");
   loadLookups();
   setupCustomerPicker();
+  openAt();
+  window.addEventListener("hashchange", openAt);
 
   // tabs
   $("tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) setTab(b.dataset.tab); });
@@ -1865,6 +1894,11 @@ async function init() {
     }
     if (t.dataset.unplace != null) { await post("/api/ipam/racks/unplace", { device_id: +t.dataset.unplace }); if (rackOpen) await showRack(rackOpen); return; }
     // Locations: List / 3D switch (both views keep the same level)
+    if (t.dataset.sheet) {
+      const [l, b] = t.dataset.sheet.split(":"); t.disabled = true;
+      try { await SiteSheet.open(+l, +b || null); } catch (x) { toast(x.message); } finally { t.disabled = false; }
+      return;
+    }
     if (t.dataset.locview != null) {
       locView = t.dataset.locview; try { localStorage.setItem("tm.ipam.locview", locView); } catch { /* private */ }
       if (locView === "list") Loc3D.leave();

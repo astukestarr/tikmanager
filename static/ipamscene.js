@@ -1092,6 +1092,7 @@ window.Loc3D = (function () {
           [uAt(it) + (it.rack_face === "rear" ? " rear" : ""), it.name ? it.label : ""].filter(Boolean).join(" · "), el("span"))));
       }
     }
+    if (lvl === 1 || lvl === 2) acts.appendChild(sheetButton(path[0].id, lvl === 2 ? c.id : null));
     if (acts.childNodes.length) hd.appendChild(acts);
     side.appendChild(list);
     if (lvl === 1) fixtureList((c.fixtures || []).filter((f) => !f.building_id), readonly ? "None outdoors." : "Cameras, gates, signs and other things outdoors - add them with Site plan.");
@@ -1363,6 +1364,20 @@ window.Loc3D = (function () {
     if (rk && rk[2] === p[2]) { selDev = devId ? rk[3].units.find((u) => u.id === devId) || null : null; go(rk, true); }
     else go(p, true);
   }
+  // Straight at one thing (a link in an alert): its level, with it picked. False when it isn't there.
+  async function open(kind, id) {
+    await show([]);
+    if (kind === "fix") {
+      const l = data.find((x) => x.fixtures.some((f) => f.id === id)), f = l?.fixtures.find((x) => x.id === id);
+      if (!f) return false;
+      const p = f.building_id ? find("bldg", f.building_id) : [l]; if (!p) return false;
+      if (f.building_id) floorSel[f.building_id] = f.floor || 1;
+      selFix = id; go(p, true); return true;
+    }
+    const p = find(kind, id); if (!p) return false;
+    if (kind === "dev") selDev = p[4];
+    go(p.slice(0, 4), true); return true;
+  }
   // Leaving the 3D view (another tab, or the List view): forget the rack we were on so the next visit starts fresh.
   function leave() { document.getElementById("main").classList.remove("main-3d"); if (tip) tip.hidden = true; path = []; selDev = null; selItem = null; arrange = null; gear = null; planHost = null; FloorPlan.drop(); SitePlan.drop(); }
   // for ipam.js's link dialog: the placed devices (name, rack, client) and the links between them
@@ -1371,5 +1386,7 @@ window.Loc3D = (function () {
   function here() { return path.slice(0, 3).map((x) => x.id); }
   // the floor the building view shows (for + Room's default floor), or null
   function floor() { const b = path[1]; return b && path.length === 2 ? shownFloor(b) : null; }
-  return { show, leave, devices, link, here, floor };
+  // the same layout and names for the printable sheets (sitesheet.js)
+  const plan = { bldgLayout, siteLayout, footOn, floorDoors, levelsOf, multiLevel, floorName, floorOf, ringOf, footprint, wallRuns, rackKind, uSpan, LINK_MEDIA };
+  return { plan, show, open, leave, devices, link, here, floor };
 })();

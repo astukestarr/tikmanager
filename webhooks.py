@@ -28,7 +28,7 @@ import urllib.request
 
 FORMATS = {"json": "TikManager JSON", "slack": "Slack", "discord": "Discord", "telegram": "Telegram", "ntfy": "ntfy (phone push)", "custom": "Custom"}
 TG_TOKEN = re.compile(r"\d{5,}:[A-Za-z0-9_-]{20,}")
-PLACEHOLDERS = ("title", "detail", "status", "kind", "router", "client", "link", "time", "summary")
+PLACEHOLDERS = ("title", "detail", "status", "kind", "router", "client", "link", "time", "summary", "location", "location_link")
 MAX_HOOKS = 20
 
 
@@ -194,26 +194,31 @@ class Webhooks:
         summary = f"{mark}: {ev['title']}"
         values = {**{k: str(ev.get(k) or "") for k in PLACEHOLDERS}, "summary": summary}
         headers, url, method = {"User-Agent": "TikManager-Webhook"}, s["url"], "POST"
+        where, where_link = ev.get("location") or "", ev.get("location_link") or ""   # where the router stands (IPAM's rack / room), when known
         fmt = h["format"]
         if fmt == "slack":
-            text = f"{':white_check_mark:' if status == 'resolved' else ':warning:'} *{summary}*\n{ev['detail'][:2500]}" + (f"\n<{ev['link']}|Open in TikManager>" if ev.get("link") else "")
+            text = f"{':white_check_mark:' if status == 'resolved' else ':warning:'} *{summary}*\n{ev['detail'][:2500]}" + (f"\nWhere: {where}" if where else "") + (f"\n<{ev['link']}|Open in TikManager>" if ev.get("link") else "") + (f" · <{where_link}|Show in 3D>" if where_link else "")
             body, ctype = json.dumps({"text": text}), "application/json"
         elif fmt == "discord":
-            body, ctype = json.dumps({"content": f"**{summary}**\n{ev['detail'][:1500]}\n{ev.get('link') or ''}".strip()[:2000]}), "application/json"
+            body, ctype = json.dumps({"content": (f"**{summary}**\n{ev['detail'][:1200]}\n" + (f"Where: {where[:300]}\n" if where else "") + (f"3D: {where_link}\n" if where_link else "") + (ev.get('link') or '')).strip()[:2000]}), "application/json"
         elif fmt == "telegram":
             emoji = "✅" if status == "resolved" else ("\U0001f514" if status == "test" else "⚠️")
             text = f"{emoji} <b>{_tg_escape(summary)}</b>"
             if ev.get("detail"):
                 text += "\n\n" + _tg_escape(ev["detail"][:3500])
+            if where:
+                text += "\n\n\U0001f4cd " + _tg_escape(where[:300])
             meta = " · ".join(x for x in (ev.get("router"), ev.get("client")) if x)
             if meta:
                 text += "\n\n<i>" + _tg_escape(meta) + "</i>"
             if ev.get("link"):
                 text += f'\n\n<a href="{_tg_escape(ev["link"])}">Open in TikManager</a>'
+            if where_link:
+                text += f' · <a href="{_tg_escape(where_link)}">Show in 3D</a>'
             body = json.dumps({"chat_id": s.get("chat", ""), "text": text[:4096], "parse_mode": "HTML", "disable_web_page_preview": True})
             ctype = "application/json"
         elif fmt == "ntfy":
-            body, ctype = (ev["detail"] or ev["title"])[:3500], "text/plain; charset=utf-8"
+            body, ctype = (ev["detail"] or ev["title"])[:3200] + (f"\nWhere: {where[:300]}" if where else ""), "text/plain; charset=utf-8"
             headers.update({"Title": summary[:200].encode("ascii", "replace").decode(), "Priority": "4" if status == "open" else "3",
                             "Tags": "white_check_mark" if status == "resolved" else "warning"})
             if ev.get("link"):
@@ -226,7 +231,7 @@ class Webhooks:
             body = fill(h.get("body") or "", _escape_json if is_json else (lambda v: v))
         else:   # json
             body, ctype = json.dumps({"event": {"open": "alert.opened", "resolved": "alert.resolved"}.get(status, "test"), **{k: ev.get(k) for k in ("status", "kind", "title", "detail", "router",
-                                      "router_id", "client", "link", "time")}, "source": "TikManager"}), "application/json"
+                                      "router_id", "client", "link", "time", "location", "location_link")}, "source": "TikManager"}), "application/json"
         data = body.encode() if method != "GET" else b""
         if data:
             headers["Content-Type"] = ctype

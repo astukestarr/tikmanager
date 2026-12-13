@@ -1480,6 +1480,72 @@ class Ipam:
                  "site_lat": l["site_lat"], "site_lon": l["site_lon"], "fixtures": loc_gear[l["id"]],
                  "site": self._json_list(l["site"]) or [], "buildings": loc_bldgs[l["id"]]} for l in locs]
 
+    def whereabouts(self, device_id=None, org_id=None, name=None, ip=None):
+        """Where something stands, in words and as a link into the 3D view - so an alert can say "Main Office, Floor 2,
+        Server room, Core Rack, U12". For a managed router (device_id), or a client's UniFi / UISP device (org_id + name
+        and IP). [{id, name, text, hash}]; empty when it isn't placed anywhere, or it isn't certain which one it is."""
+        if device_id:
+            ids = [r["id"] for r in self.db.q("SELECT id FROM ipam_devices WHERE device_id=? ORDER BY id", (int(device_id),))]
+        elif org_id and (name or ip):
+            ip = str(ip or "").split("/")[0].strip()
+            rows = self.db.q("SELECT id, name, management_ip FROM ipam_devices WHERE org_id=? AND device_id IS NULL", (int(org_id),))
+            named = [r for r in rows if name and r["name"].strip().lower() == str(name).strip().lower()]
+            both = [r for r in named if ip and r["management_ip"] == ip]
+            byip = [r for r in rows if ip and r["management_ip"] == ip]
+            if not named and byip:   # a renamed device: by address alone only when no other site of theirs uses that address too
+                n = self.db.one("SELECT COUNT(*) AS n FROM net_devices d JOIN net_sites s ON s.id=d.site_key WHERE s.org_id=? "
+                                "AND (d.ip=? OR d.ip LIKE ?)", (int(org_id), ip, ip + "/%"))["n"]
+                byip = byip if n <= 1 else []
+            hit = both or named or byip
+            ids = [hit[0]["id"]] if len(hit) == 1 else []
+        else:
+            ids = []
+        out = []
+        for i in ids:
+            d = self.db.one("""SELECT d.id, d.name, d.rack_u, d.rack_height, d.rack_face, d.shelf_id, k.id AS rack_id, k.name AS rack, rm.name AS room,
+                rm.floor, b.name AS building, b.floors, b.basements, l.id AS loc_id, l.name AS location FROM ipam_devices d
+                LEFT JOIN ipam_racks k ON k.id=d.rack_id LEFT JOIN ipam_rooms rm ON rm.id=k.room_id LEFT JOIN ipam_buildings b ON b.id=rm.building_id
+                LEFT JOIN ipam_locations l ON l.id=COALESCE(b.location_id, k.location_id, d.location_id) WHERE d.id=?""", (i,))
+            storey = lambda b, n: self.floor_name(n, b["basements"] or 0) if (b["floors"] or 1) > 1 or b["basements"] else None
+            if d["rack_id"] and d["rack_u"]:
+                top = d["rack_u"] + (d["rack_height"] or 1) - 1
+                at = f"U{d['rack_u']}" + (f"-{top}" if top > d["rack_u"] else "")
+                at = ("on the shelf at " if d["shelf_id"] else "") + at + (" (rear)" if d["rack_face"] == "rear" else "")
+                parts = [d["location"], d["building"], storey(d, d["floor"]) if d["building"] else None, d["room"], d["rack"], at]
+                hsh = f"at/dev/{i}" if d["room"] else None
+            elif f := self.db.one("""SELECT f.id, f.floor, f.mount, f.x_cm, f.y_cm, f.building_id, b.name AS building, b.floors, b.basements,
+                    l.name AS location FROM ipam_fixtures f JOIN ipam_locations l ON l.id=f.location_id
+                    LEFT JOIN ipam_buildings b ON b.id=f.building_id WHERE f.device_id=? ORDER BY f.id""", (i,)):
+                spot = {"wall": "on the wall", "ceiling": "on the ceiling", "pole": "on a pole"}.get(f["mount"], "on the floor" if f["building_id"] else "on the ground")
+                parts = [f["location"], f["building"] or "outdoors", storey(f, f["floor"]) if f["building"] else None, self._room_at(f), spot]
+                hsh = f"at/fix/{f['id']}"
+            elif d["location"]:   # only its site is known
+                parts, hsh = [d["location"]], f"at/loc/{d['loc_id']}"
+            else:
+                continue
+            out.append({"id": i, "name": d["name"], "text": ", ".join(p for p in parts if p), "hash": hsh})
+        return out
+
+    def _room_at(self, f):
+        """The name of the room a piece of equipment is in (or on the wall of), from the floor plan; None in a corridor."""
+        for r in self.db.q("""SELECT name, width_cm, depth_cm, pos_x_cm, pos_y_cm, turn FROM ipam_rooms WHERE building_id=? AND floor=?
+                              AND width_cm IS NOT NULL AND depth_cm IS NOT NULL AND pos_x_cm IS NOT NULL AND pos_y_cm IS NOT NULL""",
+                           (f["building_id"] or 0, f["floor"] or 1)):
+            w, d = (r["depth_cm"], r["width_cm"]) if r["turn"] in (90, 270) else (r["width_cm"], r["depth_cm"])
+            if abs(f["x_cm"] - r["pos_x_cm"]) <= w / 2 and abs(f["y_cm"] - r["pos_y_cm"]) <= d / 2:
+                return r["name"]
+        return None
+
+    def place_org(self, kind, pid):
+        """The clients a location / building / room / rack belongs to (a rack has its own, and its location's)."""
+        join = {"location": "ipam_locations l WHERE l.id=?",
+                "building": "ipam_buildings b JOIN ipam_locations l ON l.id=b.location_id WHERE b.id=?",
+                "room": "ipam_rooms rm JOIN ipam_buildings b ON b.id=rm.building_id JOIN ipam_locations l ON l.id=b.location_id WHERE rm.id=?",
+                "rack": "ipam_racks k LEFT JOIN ipam_rooms rm ON rm.id=k.room_id LEFT JOIN ipam_buildings b ON b.id=rm.building_id "
+                        "LEFT JOIN ipam_locations l ON l.id=COALESCE(b.location_id, k.location_id) WHERE k.id=?"}[kind]
+        r = self.db.one(f"SELECT l.org_id AS a, {'k.org_id' if kind == 'rack' else 'NULL'} AS b FROM {join}", (int(pid),)) or {}
+        return {x for x in (r.get("a"), r.get("b")) if x}
+
     def all_rooms(self, org_id=None):
         """Every room as a flat list with its full path - for the 'which room' picker in the rack dialog and the Rooms
         tab (which also shows its size and how many racks / placed devices it holds)."""
