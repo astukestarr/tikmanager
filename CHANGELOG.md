@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.31.0-beta.1 - 2026-12-14
+
+- **DNS Checker** (Diagnostics, experimental). Every new website or app connection starts with a name lookup, so a slow DNS
+  server makes a fast line feel slow. Pick a router: it asks its own DNS servers (set by hand or handed out by the ISP) and
+  well-known public ones for its country - Cloudflare, Google, Quad9, OpenDNS and others, plus national ones such as CIRA
+  Canadian Shield or DNS4EU - for a few popular names, ranks them by how fast they answer, and maps on a globe where the
+  answers come from. It says when the router's servers don't answer, miss lookups, are much slower than the fastest, or
+  when there's only one, with the command to fix it. You can add up to 5 servers of your own to test. It changes nothing.
+- Times are measured on the router itself, so the way to TikManager doesn't count. Only reputable public resolvers are
+  listed, not the open servers found by scanning the internet.
+
 ## 4.30.0 - 2026-12-13
 
 Routing alerts and a better traceroute. There's nothing you need to do after upgrading.

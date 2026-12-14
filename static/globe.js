@@ -76,7 +76,8 @@
 
     setPath(stops, legs) {
       this.stops = stops.map((s) => ({ ...s, v: vec(s.lat, s.lon) }));
-      this.legs = legs.map((l, i) => ({ ...l, pts: this._arc(this.stops[i].v, this.stops[i + 1].v) }));
+      // a leg joins stop i to i + 1 (a path), or stops a and b when it says so (a star, as in the DNS Checker)
+      this.legs = legs.map((l, i) => ({ ...l, pts: this._arc(this.stops[l.a ?? i].v, this.stops[l.b ?? i + 1].v) }));
       let t = 0;   // the moving packet takes its time where the network does: a slow stretch looks slow
       this.legs.forEach((l) => { l.from = t; t += Math.min(4200, Math.max(350, (l.ms || 0) * 22)); l.to = t; });
       this.loop = t + 900;

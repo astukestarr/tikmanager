@@ -510,3 +510,105 @@ function traceCompare(x) {
   return `<h2>Compared with last time</h2><p class="small">${esc(time)} ${way}</p>
     <details class="small"><summary>Earlier traceroutes to here (${(x.history || []).length})</summary><p>${past}</p></details>`;
 }
+
+// ===== Diagnostics > DNS Checker (dnscheck.py) ========================================================================
+async function diagDnsForm() {
+  const online = (await api("/api/diag/candidates")).routers.filter((r) => r.online);
+  $("main").innerHTML = `<p><a href="#diag">← Diagnostics</a></p><div class="row"><h1>DNS Checker</h1> <span class="pill">Experimental</span></div>
+    <p class="muted">Every new website or app connection starts with a name lookup. This asks the router's DNS servers and well-known public ones in its
+      country for a few popular names, from the router, ranks them by how fast they answer and maps where the answers come from. It changes nothing.</p>
+    <div class="card">${diagRouterPick(online)}<label class="field">Also test <span class="muted">(optional - up to 5 addresses, e.g. a client's own DNS server)</span>
+      <input id="dExtra" maxlength="200" placeholder="e.g. 192.168.1.10" spellcheck="false" autocapitalize="off"></label>
+      <div class="actions"><button class="btn primary" type="button" id="dStart" ${online.length ? "" : "disabled"}>Check DNS</button></div><p class="small status" id="dMsg"></p>
+      <p class="small muted">Only reputable public resolvers are listed - not the open servers found by scanning the internet, which are often someone's misconfigured router.</p></div>`;
+  diagStart("/api/diag/dnscheck", () => ({ extra: $("dExtra").value.trim() }));
+}
+
+const dnsLevel = (s, best) => s.dns == null ? "bad" : best == null || s.dns <= Math.max(best * 1.5, best + 10) ? "ok" : s.dns <= best * 3 ? "warn" : "bad";
+const dnsMine = (s) => s.mine === "set" || s.mine === "isp";
+
+// Servers -> points on the globe: the router in the middle, a line to every place answers come from (servers answering
+// from the same place share a point, numbered with the best rank there).
+function dnsStops(x) {
+  const best = x.servers.find((s) => s.rank === 1)?.dns, key = (l) => `${l.lat.toFixed(1)},${l.lon.toFixed(1)}`, RANK = { bad: 3, warn: 2, ok: 0 };
+  const o = x.origin, stops = [];
+  if (o) stops.push({ key: key(o), lat: o.lat, lon: o.lon, name: "Your router", approx: !!o.approx, router: true, level: "ok", ips: [], list: [], n: "R" });
+  for (const s of x.servers) {
+    if (!s.loc) continue;
+    const lv = dnsLevel(s, best);
+    let st = stops.find((t) => t.key === key(s.loc));
+    if (!st) stops.push(st = { key: key(s.loc), lat: s.loc.lat, lon: s.loc.lon, name: s.loc.name, approx: s.loc.how === "country", level: lv, ips: [], list: [] });
+    st.ips.push(s.ip); st.list.push(s);
+    if (!st.router && RANK[lv] < RANK[st.level]) st.level = lv;   // the point shows its best server
+  }
+  for (const st of stops) {
+    const ok = st.list.filter((s) => s.dns != null).sort((a, b) => a.dns - b.dns), top = ok[0];
+    const names = [...new Set(st.list.map((s) => s.provider || (dnsMine(s) ? "your ISP" : s.ip)))];
+    if (!st.router) { st.n = top ? String(top.rank) : "×"; st.label = names.length > 2 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", "); }
+    else st.label = "Your router";
+    st.sub = top ? `${st.router ? `${names.join(", ")} ` : `${st.name} · `}${trMs(top.dns)}` : st.router ? (st.list.length ? `${st.list.length} not answering` : "") : `${st.name} · no answer`;
+  }
+  const legs = o ? stops.slice(1).map((st, i) => ({ a: 0, b: i + 1, ms: Math.min(...st.list.map((s) => s.dns ?? 999)), level: st.level, approx: st.approx })) : [];
+  return { stops: o ? stops : [], legs };
+}
+
+let dnsView = null;   // the DNS check on screen: { id, globe, sig }
+function diagDnsPage(r) {
+  const x = r.result, running = r.status === "running";
+  if (!dnsView || dnsView.id !== r.id || !dnsView.globe.cv.isConnected) {
+    $("main").innerHTML = `<p><a href="#diag">← Diagnostics</a></p><div class="row"><h1>DNS Checker</h1> <span class="pill">Experimental</span><span class="spacer"></span><span id="dnState"></span></div>
+      <p class="muted" id="dnHead"></p>
+      <div class="tr-top"><div id="dnGlobe"></div><div class="card" id="dnSide"></div></div>
+      <div class="card"><h2>Servers, fastest first</h2><div id="dnList"></div>
+        <p class="small muted">Times are measured on the router: the middle of 6 lookups of popular names, which every server has cached - so it's the network plus the
+          server. Ping is the network alone. Big public services answer from the site nearest to you, so their place is worked out from a short traceroute.</p></div><div id="dnShare"></div>`;
+    dnsView = { id: r.id, sig: "", share: "" };
+    dnsView.globe = new Globe($("dnGlobe"), { onSelect: (st) => dnsMark(st.ips), onPlay: (on) => { const b = $("dnFly"); if (b) b.textContent = on ? "Stop" : "Visit each one"; } });
+    Globe.load().then(() => { if (dnsView) dnsView.globe.dirty = true; }).catch((e) => { $("dnHead").textContent = e.message; });
+  }
+  const v = dnsView;
+  $("dnState").innerHTML = diagStatus(r);
+  $("dnHead").textContent = `${r.device || ""}${r.org ? ` — ${r.org}` : ""}${x?.cc ? ` · public servers for ${x.cc}` : ""} · started ${when(r.started_at || r.created_at)}`;
+  const sig = JSON.stringify(x);
+  if (x && v.sig !== sig) {
+    const { stops, legs } = dnsStops(x), shape = stops.map((s) => s.key).join(">");
+    v.stops = stops;
+    v.globe.setPath(stops, legs);
+    if (v.shape !== shape) { v.globe.fit(!v.shape); v.shape = shape; }
+    v.sig = sig;
+    const best = x.servers.find((s) => s.rank === 1), max = Math.max(1, ...x.servers.map((s) => s.slowest || s.dns || 0));
+    const tag = (s) => s.mine === "set" ? `<span class="pill up-done">router uses it</span>` : s.mine === "isp" ? `<span class="pill up-done">router uses it (from the ISP)</span>` : s.mine === "added" ? `<span class="pill">added</span>` : "";
+    $("dnList").innerHTML = `<div class="table-wrap"><table class="tr-hops dn-list"><thead><tr><th>#</th><th>Server</th><th>Answers from</th><th>DNS time</th><th>Ping</th><th>Answered</th><th></th></tr></thead><tbody>
+      ${x.servers.map((s) => `<tr class="click ${dnsLevel(s, best?.dns) === "bad" ? "bad" : dnsLevel(s, best?.dns) === "warn" ? "warn" : ""}" data-ip="${esc(s.ip)}" tabindex="0"><td><b>${s.rank ?? "—"}</b></td>
+        <td><b>${esc(s.provider || s.org || (s.mine === "isp" ? "Your ISP" : s.ip))}</b> ${tag(s)}<div class="mono small">${esc(s.ip)}</div></td>
+        <td class="small">${s.loc ? `${esc(s.loc.name)}${s.loc.how === "router" ? ` <span class="muted">(near the router)</span>` : s.loc.how === "country" ? ` <span class="muted">(country only)</span>` : ""}` : "—"}</td>
+        <td class="small" title="${s.fastest == null ? "" : `fastest ${s.fastest} ms, slowest ${s.slowest} ms`}">${s.dns == null ? `<span class="status err">no answer</span>` : `<b>${trMs(s.dns)}</b>`}<div class="tr-bar"><i data-w="${s.dns ? Math.round(100 * s.dns / max) : 0}"></i></div></td>
+        <td class="small">${trMs(s.ping)}</td><td class="small">${s.answered} of ${s.asked}</td><td class="small">${esc(s.note || "")}</td></tr>`).join("")}</tbody></table></div>`;
+    $("dnList").querySelectorAll("[data-w]").forEach((b) => { b.style.width = `${b.dataset.w}%`; });
+    $("dnList").querySelectorAll("[data-ip]").forEach((row) => {
+      const pick = () => { const i = v.stops.findIndex((st) => st.ips.includes(row.dataset.ip)); dnsMark([row.dataset.ip]); if (i >= 0) v.globe.select(i); };
+      row.addEventListener("click", pick);
+      row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+    });
+    const mine = x.servers.filter(dnsMine).filter((s) => s.dns != null).sort((a, b) => a.dns - b.dns)[0];
+    $("dnSide").innerHTML = `<div class="tr-kpis"><div><b>${best ? trMs(best.dns) : "—"}</b><span>fastest${best ? ` (${esc(best.provider || best.ip)})` : ""}</span></div>
+        <div><b>${mine ? trMs(mine.dns) : "—"}</b><span>the router's own</span></div><div><b>${x.tested}${x.tested < x.total ? ` of ${x.total}` : ""}</b><span>servers</span></div></div>
+      <h2>${running ? "So far" : "What we found"}</h2>${x.findings.map((f) => `<div class="rw-find ${f.sev === "bad" ? "fail" : f.sev}"><p class="small">${esc(f.text)}</p>${f.cmd ? `<pre class="cfg">${esc(f.cmd)}</pre>` : ""}</div>`).join("")}
+      <div class="actions">${v.stops.length > 1 ? `<button type="button" class="btn primary" id="dnFly">Visit each one</button>` : ""}<button type="button" class="btn" id="dnPic">Save picture</button></div>
+      <p class="small tr-key"><i class="ok"></i>fast <i class="warn"></i>slower <i class="bad"></i>slow or not answering</p>
+      ${x.origin && !x.origin.approx ? "" : `<p class="small muted">This router has no saved location, so it's drawn in the middle of its country. Set it on the router's page.</p>`}
+      ${x.geo ? "" : `<p class="small muted">Connect IPinfo in Admin > Integrations so the router's country (and its public DNS servers) can be found.</p>`}`;
+    $("dnFly")?.addEventListener("click", () => { if (v.globe.playing) v.globe.stop(); else { $("dnGlobe").scrollIntoView({ block: "nearest" }); v.globe.play(); } });
+    $("dnPic").addEventListener("click", async () => {
+      const blob = await v.globe.picture(`${r.device || ""} · DNS servers${best ? ` · fastest ${best.provider || best.ip} ${trMs(best.dns)}` : ""} · ${when(r.started_at || r.created_at)}`);
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `dns-check-${r.id}.png`; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    });
+  }
+  if (!x) $("dnSide").innerHTML = r.status === "failed" ? `<p class="status err">${esc(r.error || "The DNS check failed.")}</p>` : `<p class="muted">${running ? "Reading the router's DNS settings…" : "Stopped before anything answered."}</p>`;
+  else if (r.status === "failed" && !$("dnErr")) $("dnSide").insertAdjacentHTML("afterbegin", `<p class="status err" id="dnErr">${esc(r.error || "The DNS check failed.")}</p>`);
+  if (v.share !== r.status) { v.share = r.status; $("dnShare").innerHTML = diagShare(r); bindDiagShare(r); }
+}
+function dnsMark(ips) {
+  $("dnList").querySelectorAll("[data-ip]").forEach((row) => row.classList.toggle("sel", ips.includes(row.dataset.ip)));
+}

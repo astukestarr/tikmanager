@@ -429,6 +429,47 @@ class RouterOS:
             return None, None
         return (round(sum(times) / len(times), 1) if times else None), round(100 * (sent - received) / sent, 1)
 
+    # --- DNS Checker (dnscheck.py) ------------------------------------------------------------------------------
+    def dns_config(self):
+        """The router's DNS settings: {servers, dynamic (from the ISP / DHCP), doh, allow_remote} - IPv4 servers only."""
+        x = self.optional(lambda: self.get("/ip/dns"), {}) or {}
+        x = (x[0] if isinstance(x, list) and x else x) or {}
+        v4 = lambda s: [a.strip() for a in str(s or "").split(",") if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", a.strip())]
+        return {"servers": v4(x.get("servers")), "dynamic": v4(x.get("dynamic-servers")), "doh": x.get("use-doh-server") or "",
+                "allow_remote": str(x.get("allow-remote-requests")) in ("true", "yes")}
+
+    _dns_clock = None   # whether this RouterOS has [:timestamp] (7.x): times measured on the router, not across the tunnel
+
+    def dns_time(self, server, names):
+        """Ask server for each name from the router: [ms or None (no answer)]. Measured on the router itself when it can
+        ([:timestamp]); otherwise the REST call is timed and the time an empty call takes is taken off."""
+        server = str(ipaddress.IPv4Address(server))
+        names = [n for n in names if re.fullmatch(r"[a-z0-9.-]+", n)]
+        if self._dns_clock is not False:
+            # after one lookup gets no answer the rest aren't asked: each would wait out the router's DNS timeout
+            body = (':local out ""; :local miss 0; :foreach n in={' + ";".join(f'"{n}"' for n in names) + '} do={ :local t0 [:timestamp]; '
+                    f':if ($miss = 0) do={{ :do {{ :resolve domain-name=$n server={server}; :set out ($out . ([:timestamp] - $t0) . "|") }} '
+                    'on-error={ :set miss 1; :set out ($out . "x|") } } else={ :set out ($out . "x|") } }; :put $out')
+            try:
+                out = self.run_script(body, timeout=60)
+                self._dns_clock = True
+                return [None if p.strip() == "x" else _interval_ms(p) for p in out.strip().split("|")[:len(names)]]
+            except RouterError as e:
+                if "timestamp" not in str(e) or self._dns_clock:
+                    raise RouterError("This router can't ask a chosen DNS server (it needs a newer RouterOS 7)." if "server" in str(e) else str(e)) from None
+                self._dns_clock = False
+        base = min(self._timed(":put ok")[1] for _ in range(2))
+        out = []
+        for n in names:
+            ret, ms = self._timed(f':do {{ :resolve domain-name={n} server={server}; :put ok }} on-error={{ :put x }}') if None not in out else ("x", 0)
+            out.append(None if ret.strip() != "ok" else round(max(0.1, ms - base), 1))
+        return out
+
+    def _timed(self, body):
+        t = time.perf_counter()
+        ret = self.run_script(body, timeout=30)
+        return ret, (time.perf_counter() - t) * 1000
+
     def run_script(self, body, timeout=120):
         """Run a RouterOS script (POST /execute, as-string) and return what it printed. Errors come back as RouterError."""
         r = self._req("POST", "/execute", {"script": body, "as-string": ""}, timeout=timeout)
@@ -2322,6 +2363,15 @@ _DEMO_STATIC: dict = {}    # demo only: device id -> set of lease ids a tech tur
 _DEMO_COMMENTS: dict = {}  # demo only: device id -> {lease id: comment} a tech typed
 
 
+def _interval_ms(t):
+    """A time difference from a RouterOS script: '00:00:00.012345678', '1d02:03:04.5' or '12ms345us'."""
+    m = __import__("re").fullmatch(r"\s*(?:(\d+)w)?(?:(\d+)d)?(\d+):(\d+):(\d+(?:\.\d+)?)\s*", str(t or ""))
+    if m:
+        w, d, h, mi, s = (float(x or 0) for x in m.groups())
+        return round((((w * 7 + d) * 24 + h) * 60 + mi) * 60000 + s * 1000, 2)
+    return _duration_ms(str(t or ""))
+
+
 def _trace_ms(v):
     """A traceroute time: "12.3" (ms), "12.3ms" or "timeout"."""
     s = str(v or "").strip()
@@ -2389,8 +2439,29 @@ class SimRouter:
     def https_revert(self, info):
         self.post("/ip/service/set", {"numbers": "www-ssl", "disabled": "yes", "port": "443", "certificate": "none", "address": ""})
 
+    # DNS Checker: made-up answer times and sites for the public resolvers (example.net names with city codes), the ISP's
+    # resolver on a documentation address, and one public server that doesn't answer
+    SIM_DNS = {"1.1.1.1": (7, "anycast.mci1.example.net"), "8.8.8.8": (13, "edge.dfw2.example.net"), "9.9.9.9": (18, "res1.ord1.example.net"),
+               "208.67.222.222": (21, "res.den1.example.net"), "94.140.14.14": (34, "dns.atl1.example.net"), "76.76.2.0": (16, "edge.dfw1.example.net"),
+               "185.228.168.9": (45, "dns.ord2.example.net"), "74.82.42.42": (24, "ns.ord3.example.net"), "8.26.56.26": (29, "dns.atl2.example.net"),
+               "203.0.113.53": (38, ""), "64.6.64.6": (None, "ns.ord4.example.net")}
+
+    def dns_config(self):
+        if self.id % 2:
+            return {"servers": ["8.8.8.8"], "dynamic": [], "doh": "", "allow_remote": True}
+        return {"servers": [], "dynamic": ["203.0.113.53"], "doh": "", "allow_remote": True}
+
+    def dns_time(self, server, names):
+        time.sleep(0.3)
+        base = self.SIM_DNS.get(server, (20 + sum(map(ord, server)) % 50, ""))[0]
+        r = random.Random()
+        return [None if base is None else round(base * (1 + r.random() * 0.25) + (r.random() * 30 if r.random() < 0.1 else 0), 1) for _ in names]
+
     def ping_check(self, target, src=None, count=3):
         time.sleep(0.2)
+        if target in self.SIM_DNS:
+            base = self.SIM_DNS[target][0]
+            return {"sent": count, "received": count if base else 0, "avg": round(base * 0.85, 1) if base else None}
         if target.endswith(".99") or (target == "192.168.100.5" and self.id == 3):
             return {"sent": count, "received": 0, "avg": None}
         r = random.Random(int(time.time() // 60) * 11 + self.id + len(target))
@@ -2999,6 +3070,12 @@ class SimRouter:
         near = [("192.168.88.1", "", 0.4, "", ""), ("203.0.113.1", "cpe-gw.example.net", 6, "Example Fiber", "US"), ("198.51.100.5", "ae1.cr1.chi2.example.net", 14, "Example Backbone", "US")]
         if table or (src and not src.startswith("203.0.113.")):   # the second connection: another provider for the first miles
             near = [("192.168.88.1", "", 0.4, "", ""), ("100.64.0.1", "", 18, "", ""), ("192.0.2.65", "lte-core1.den1.example.com", 29, "Example Wireless", "US")]
+        dns = self.SIM_DNS.get(address)
+        if dns and dns[1]:   # a public DNS server: a few hops to its nearest site
+            ms = (dns[0] or 18) * 0.85   # one that doesn't answer DNS still answers a traceroute
+            near = [("192.168.88.1", "", 0.4, "", ""), ("203.0.113.1", "cpe-gw.example.net", min(6, ms / 2), "Example Fiber", "US"), (address, dns[1], ms, "Example DNS", "US")]
+            return [{"n": n, "address": ip, "loss": 0.0, "sent": count, "last": t, "avg": t, "best": t, "worst": t, "demo": {"host": host, "org": org, "cc": cc, "asn": 64500}}
+                    for n, (ip, host, t, org, cc) in enumerate(near, 1)]
         paths = [near + [("198.51.100.9", "ae5.er2.dfw1.example.net", 31, "Example Backbone", "US"), (address, "one.example.org", 32, "Example CDN", "US")],
                  near + [("198.51.100.13", "ae2.cr3.nyc4.example.net", 33, "Example Backbone", "US"), ("198.51.100.17", "ae9.cr1.lon3.example.net", 168, "Example Backbone", "GB"),
                          ("198.51.100.21", "be4.cr2.ams1.example.net", 176, "Example Backbone", "NL"), ("192.0.2.9", "xe-0-1.edge1.fra2.example.net", 182, "Example Hosting", "DE"),

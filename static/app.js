@@ -8710,12 +8710,14 @@ const DIAG_TESTS = [
     desc: "Measure real throughput between two of your routers (RAM-to-RAM, 20 TCP streams) over the LAN, WAN or a tunnel - can show gigabit." },
   { kind: "trace", title: "Traceroute", icon: "network", exp: true,
     desc: "Follow the way from a router to any address on a 3D globe: every stop, its time, and where it gets slow." },
+  { kind: "dnscheck", title: "DNS Checker", icon: "network", exp: true,
+    desc: "Time the router's DNS servers against well-known public ones near it, see on a globe where the answers come from, and get the fastest." },
   { kind: "bgpcheck", title: "BGP Config Checker", icon: "security", exp: true,
     desc: "Read a router's BGP settings, filters and sessions, and list what's wrong or risky with how to fix it. Changes nothing." },
 ];
 const fmtBytes = (b) => { b = Math.max(0, b || 0); const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; } return `${b.toFixed(i === 0 || b >= 100 ? 0 : 1)} ${u[i]}`; };
 const fmtBps = (b) => { b = Math.max(0, b || 0); const u = ["bps", "Kbps", "Mbps", "Gbps"]; let i = 0; while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; } return `${b.toFixed(i === 0 || b >= 100 ? 0 : 1)} ${u[i]}`; };
-const diagKind = (r) => r.kind === "torch" ? "Traffic Watch" : r.kind === "link" ? "Link test" : r.kind === "sniff" ? "Packet Sniffer" : r.kind === "trace" ? "Traceroute" : r.kind === "bgpcheck" ? "BGP Config Checker" : "Speed Test";
+const diagKind = (r) => r.kind === "torch" ? "Traffic Watch" : r.kind === "link" ? "Link test" : r.kind === "sniff" ? "Packet Sniffer" : r.kind === "trace" ? "Traceroute" : r.kind === "bgpcheck" ? "BGP Config Checker" : r.kind === "dnscheck" ? "DNS Checker" : "Speed Test";
 const diagStatus = (r) => r.status === "running" ? `<span class="pill up-run">running${r.progress ? ` ${Math.round(r.progress * 100)}%` : ""}</span>`
   : r.status === "done" ? `<span class="pill up-done">done</span>` : r.status === "cancelled" ? `<span class="pill">stopped</span>` : `<span class="status err">failed</span>`;
 function diagSummary(r) {
@@ -8725,6 +8727,8 @@ function diagSummary(r) {
   if (r.kind === "link") return `${x.down_mbps ?? "—"}↓ / ${x.up_mbps ?? "—"}↑ Mbps → ${esc(x.target || "")}`;
   if (r.kind === "sniff") return `${(x.packets || 0).toLocaleString()} packets · ${fmtBytes(x.bytes)} · ${x.hosts_seen} hosts`;
   if (r.kind === "trace") return `${esc(x.target)} · ${x.reached ? `${Math.round(x.total_ms || 0)} ms` : "no answer from the target"} · ${x.hops.length} hops${x.findings.some((f) => f.sev === "bad") ? ` · <span class="status err">trouble on the way</span>` : ""}`;
+  if (r.kind === "dnscheck") { const f = x.servers.find((s) => s.rank === 1), m = x.servers.filter((s) => s.mine === "set" || s.mine === "isp" ).map((s) => s.dns == null ? "no answer" : `${Math.round(s.dns)} ms`);
+    return `${x.servers.length} servers${f ? ` · fastest ${esc(f.provider || f.ip)} ${Math.round(f.dns)} ms` : ""}${m.length ? ` · the router's: ${m.join(", ")}` : ""}${x.findings.some((y) => y.sev === "bad") ? ` · <span class="status err">problem</span>` : ""}`; }
   if (r.kind === "bgpcheck") return x.configured ? `${x.connections.length} connection${x.connections.length === 1 ? "" : "s"} · ${x.counts.fail || 0} problems · ${x.counts.warn || 0} warnings` : "BGP isn't set up";
   return `${x.down_mbps} Mbps down${x.latency && x.latency.avg != null ? ` · ${x.latency.avg} ms` : ""}`;
 }
@@ -8735,6 +8739,7 @@ async function diagView(arg) {
   if (arg === "sniff") return diagSniffForm();
   if (arg === "trace") return diagTraceForm();
   if (arg === "bgpcheck") return diagBgpForm();
+  if (arg === "dnscheck") return diagDnsForm();
   if (/^\d+$/.test(arg || "")) return diagReport(arg);
   return diagLanding();
 }
@@ -8943,6 +8948,7 @@ async function diagReport(id) {
   if (location.hash !== `#diag/${id}`) return;   // the page moved on while this was loading
   if (running) window._diagRT = setTimeout(() => { if (location.hash === `#diag/${r.id}`) diagReport(r.id); }, 3000);
   if (r.kind === "trace") return diagTracePage(r);
+  if (r.kind === "dnscheck") return diagDnsPage(r);
   const head = `<p><a href="#diag">← Diagnostics</a></p><div class="row"><h1>${diagKind(r)}</h1><span class="spacer"></span>${diagStatus(r)}</div>
     <p class="muted">${esc(r.device || "")}${r.org ? ` — ${esc(r.org)}` : ""}${x && x.scope ? ` · ${esc(x.scope)}` : ""} · started ${when(r.started_at || r.created_at)}</p>`;
   let body;

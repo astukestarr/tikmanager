@@ -40,6 +40,7 @@ import bgpcheck
 import routingbuild
 import routingrules
 from traceroute import TraceError, Tracer, options as trace_options
+from dnscheck import DnsCheck, DnsError
 import diagbundle
 import osmshapes
 from ipam import Ipam, IpamError
@@ -204,6 +205,7 @@ mdocs = MikrotikDocs(settings.data_dir)   # MikroTik's own documentation (manual
 autoblock = AutoBlock(db, settings, poller.client, secev)   # addresses guessing router passwords: blocked on every router
 geo = GeoIP(settings.data_dir, lambda: integ.config("ipinfo").get("token", ""), dev=settings.dev)   # IPinfo Lite, per country
 tracer = Tracer(diag, geo, STATIC / "map" / "codes.json")   # Diagnostics > Traceroute
+dnscheck = DnsCheck(diag, tracer)   # Diagnostics > DNS Checker (places servers the way the traceroute does)
 threats = ThreatLists(settings.data_dir, dev=settings.dev)   # known bad networks (Spamhaus DROP + FireHOL Level 1)
 region = RegionBlock(db, settings, poller.client, geo, autoblock, threats)   # region (country) blocking + known bad networks per client
 flowlog = Flows(db, settings, geo, poller.client, routerlogs)
@@ -603,6 +605,12 @@ class Handler(BaseHTTPRequestHandler):
                 w.writerow([h["n"], h["address"] or "*", csv_safe(h["host"]), csv_safe(h["org"]), h["asn"] or "", csv_safe(loc.get("name") or ""), loc.get("how") or "", h["loss"], h["avg"],
                             h["best"], h["worst"], h["added"], h["km"], csv_safe(h["note"])])
             fname = f"traceroute-{run['id']}.csv"
+        elif run["kind"] == "dnscheck":
+            w.writerow(["rank", "server", "provider", "router_uses", "dns_ms_median", "dns_ms_fastest", "dns_ms_slowest", "answered", "asked", "ping_ms", "place", "note"])
+            for x in res.get("servers", []):
+                w.writerow([x.get("rank") or "", x["ip"], csv_safe(x.get("provider") or x.get("org") or ""), x.get("mine") or "", x["dns"], x["fastest"], x["slowest"],
+                            x["answered"], x["asked"], x["ping"], csv_safe((x.get("loc") or {}).get("name") or ""), csv_safe(x.get("note") or "")])
+            fname = f"dns-check-{run['id']}.csv"
         elif run["kind"] == "bgpcheck":
             w.writerow(["severity", "connection", "finding", "detail", "fix", "command"])
             for f in res.get("findings", []):
@@ -659,6 +667,12 @@ class Handler(BaseHTTPRequestHandler):
                           + (f", {c['ms_then']} ms then, {c['ms_now']} ms now" if c.get("diff") is not None else "")
                           + (f"; the way changed at hop {c['moved']['n']} ({c['moved']['was']} -> {c['moved']['now']})" if c.get("moved") else "; same way")]
             lines += ["", "Places are worked out from router names, timing and country data, so they can be off."]
+        elif run["kind"] == "dnscheck":
+            subject = f"DNS check report - {dev}"
+            lines = [f"DNS Checker on {dev} ({run.get('org') or ''})", ""] + [f"- {f['text']}" + (f"\n  {f['cmd']}" if f.get("cmd") else "") for f in res.get("findings", [])]
+            lines += ["", "Servers, fastest first (middle answer time):"]
+            lines += [f"  {x.get('rank') or '-':>2}  {x['ip']:<16} {(str(x['dns']) + ' ms') if x['dns'] is not None else 'no answer':>10}  {x.get('provider') or x.get('org') or ''}"
+                      + ("  (this router uses it)" if x.get("mine") in ("set", "isp") else "") for x in res.get("servers", [])]
         elif run["kind"] == "bgpcheck":
             subject = f"BGP check report - {dev}"
             lines = [f"BGP Config Checker on {dev} ({run.get('org') or ''})", ""]
@@ -4062,6 +4076,18 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 rid = diag.start_job("bgpcheck", d, {}, s["email"], f"BGP check started by {s['email']}", lambda job: bgpcheck.check(bgpcheck.gather(job.client, d["version"] or "")))
                 db.audit(s["email"], "diagnostics BGP check", d["name"], self.client_ip(), org_id=d["org_id"])
+            return self.json({"ok": True, "id": rid})
+        if path == "/api/diag/dnscheck":   # DNS Checker: the router's DNS servers next to public ones (read-only)
+            s = self.require(tech=True, write=True)
+            b = self.body()
+            d = self.device_for(s, int(b.get("device_id") or 0))
+            if not d["online"]:
+                raise HttpError(409, f"{d['name']} is offline.")
+            try:
+                rid = dnscheck.start(d, s["email"], b.get("extra") or "")
+            except DnsError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "diagnostics DNS check", d["name"], self.client_ip(), org_id=d["org_id"], detail=str(b.get("extra") or "")[:100])
             return self.json({"ok": True, "id": rid})
         if path == "/api/diag/sniff":   # start a Packet Sniffer capture (metadata only, to router memory) - sensitive
             s = self.require(tech=True, perm="winbox")
