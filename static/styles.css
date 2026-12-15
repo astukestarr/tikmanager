@@ -1286,6 +1286,12 @@ pre.cfg .rw-hit { background: var(--accent-soft); font-weight: 700; }
 .dn-popular table { font-size: .86em; }
 .dn-popular td { vertical-align: top; padding-top: 6px; padding-bottom: 6px; }
 .dn-popular td.mono { white-space: nowrap; }
+.dn-addr { display: flex; align-items: center; gap: 8px; }
+.dn-addr span { min-width: 15ch; }
+.dn-copy { font: inherit; font-size: .8em; padding: 0 6px; line-height: 1.5; border: 1px solid var(--border); border-radius: 4px;
+  background: transparent; color: var(--muted); cursor: pointer; }
+.dn-copy:hover, .dn-copy:focus-visible { color: var(--text); border-color: currentColor; }
+.dn-copy.ok { color: var(--good); border-color: currentColor; }
 @media (max-width: 1100px) { .dn-form { grid-template-columns: minmax(0, 1fr); } }
 .tr-kpis { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
 .tr-kpis b { display: block; font-size: 20px; font-weight: 800; white-space: nowrap; } .tr-kpis span { font-size: 12px; color: var(--muted); }

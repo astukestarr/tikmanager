@@ -526,8 +526,21 @@ async function diagDnsForm() {
     <div class="card dn-popular"><h2>Popular public DNS servers</h2>
       <div class="table-wrap"><table><thead><tr><th>Provider</th><th>Addresses</th><th>What it does</th></tr></thead><tbody>
       ${(always.popular || []).map((p) => `<tr><td><b>${esc(p.name)}</b>${p.cc ? ` <span class="muted small">${esc(p.cc)}</span>` : ""}</td>
-        <td class="mono">${esc(p.ip)}${p.second ? `<br>${esc(p.second)}` : ""}</td><td class="small">${esc(p.note)}</td></tr>`).join("")}</tbody></table></div></div></div>`;
+        <td class="mono">${[p.ip, p.second].filter(Boolean).map((a) => `<div class="dn-addr"><span>${esc(a)}</span><button type="button" class="dn-copy" data-copy="${esc(a)}" title="Copy ${esc(a)}" aria-label="Copy ${esc(a)}">Copy</button></div>`).join("")}</td>
+        <td class="small">${esc(p.note)}</td></tr>`).join("")}</tbody></table></div></div></div>`;
   diagStart("/api/diag/dnscheck", () => ({ extra: $("dExtra").value.trim() }));
+  document.querySelector(".dn-popular").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-copy]");
+    if (!b) return;
+    const ok = await copyText(b.dataset.copy);
+    if (!ok) {   // the browser wouldn't copy: select the address so Ctrl+C does
+      const r = document.createRange(); r.selectNodeContents(b.previousElementSibling);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+    }
+    b.textContent = ok ? "Copied" : "Ctrl+C";
+    b.classList.toggle("ok", ok);
+    setTimeout(() => { b.textContent = "Copy"; b.classList.remove("ok"); }, 1500);
+  });
   dnsAlways(always);
 }
 
