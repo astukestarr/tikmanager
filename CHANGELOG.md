@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.31.0-beta.2 - 2026-12-14
+
+- **DNS Checker: the globe stayed empty** for a router with no saved location whose country couldn't be found (IPinfo
+  not connected, or the router's internet address isn't public). The router is now drawn next to the DNS server with the
+  shortest ping (the big public services answer from a site close by), with every server and the lines to them; if nothing
+  can be placed at all, the servers that can are still shown.
+
 ## 4.31.0-beta.1 - 2026-12-14
 
 - **DNS Checker** (Diagnostics, experimental). Every new website or app connection starts with a name lookup, so a slow DNS

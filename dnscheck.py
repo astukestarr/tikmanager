@@ -153,6 +153,19 @@ def findings(servers, conf):
     return out
 
 
+def guess_origin(servers):
+    """Where to draw a router that has no saved location and no country (no IPinfo, or its address isn't public): at the
+    placed server with the shortest ping - anycast resolvers answer from a site close by, so that's near the router.
+    None when nothing could be placed."""
+    def t(s):
+        return s["ping"] if s["ping"] is not None else s["fastest"]
+    placed = [s for s in servers if s["loc"] and t(s) is not None]
+    if not placed:
+        return None
+    near = min(placed, key=lambda s: (s["loc"]["how"] == "country", t(s)))
+    return {**near["loc"], "name": f"near {near['loc']['name']}", "how": "guess", "approx": True}
+
+
 class DnsCheck:
     def __init__(self, diag, tracer):
         self.diag, self.tracer = diag, tracer
@@ -218,5 +231,9 @@ class DnsCheck:
 
     def _report(self, done, conf, origin, cc, total):
         servers = rank([dict(s) for s in done])
+        origin = origin or guess_origin(servers)
+        for s in servers:   # the router's own servers on private addresses are wherever the router is
+            if not s["loc"] and origin and not is_public(s["ip"]):
+                s["loc"] = {**origin, "how": "router"}
         return {"origin": origin, "cc": cc, "servers": servers, "conf": conf, "tested": len(done), "total": total,
                 "geo": bool(self.tracer.geo.meta().get("countries")), "findings": findings(servers, conf)}

@@ -549,7 +549,7 @@ function dnsStops(x) {
     st.sub = top ? `${st.router ? `${names.join(", ")} ` : `${st.name} · `}${trMs(top.dns)}` : st.router ? (st.list.length ? `${st.list.length} not answering` : "") : `${st.name} · no answer`;
   }
   const legs = o ? stops.slice(1).map((st, i) => ({ a: 0, b: i + 1, ms: Math.min(...st.list.map((s) => s.dns ?? 999)), level: st.level, approx: st.approx })) : [];
-  return { stops: o ? stops : [], legs };
+  return { stops, legs };   // no router point: the servers alone, without lines
 }
 
 let dnsView = null;   // the DNS check on screen: { id, globe, sig }
@@ -596,7 +596,7 @@ function diagDnsPage(r) {
       <h2>${running ? "So far" : "What we found"}</h2>${x.findings.map((f) => `<div class="rw-find ${f.sev === "bad" ? "fail" : f.sev}"><p class="small">${esc(f.text)}</p>${f.cmd ? `<pre class="cfg">${esc(f.cmd)}</pre>` : ""}</div>`).join("")}
       <div class="actions">${v.stops.length > 1 ? `<button type="button" class="btn primary" id="dnFly">Visit each one</button>` : ""}<button type="button" class="btn" id="dnPic">Save picture</button></div>
       <p class="small tr-key"><i class="ok"></i>fast <i class="warn"></i>slower <i class="bad"></i>slow or not answering</p>
-      ${x.origin && !x.origin.approx ? "" : `<p class="small muted">This router has no saved location, so it's drawn in the middle of its country. Set it on the router's page.</p>`}
+      ${x.origin && !x.origin.approx ? "" : `<p class="small muted">This router has no saved location, so it's drawn ${x.origin?.how === "guess" ? "next to the DNS server with the shortest ping" : x.origin ? "in the middle of its country" : "nowhere - only the servers are shown"}. Set it on the router's page.</p>`}
       ${x.geo ? "" : `<p class="small muted">Connect IPinfo in Admin > Integrations so the router's country (and its public DNS servers) can be found.</p>`}`;
     $("dnFly")?.addEventListener("click", () => { if (v.globe.playing) v.globe.stop(); else { $("dnGlobe").scrollIntoView({ block: "nearest" }); v.globe.play(); } });
     $("dnPic").addEventListener("click", async () => {
