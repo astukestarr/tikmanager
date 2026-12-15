@@ -826,7 +826,7 @@ interactive session).
   resolvers on its **Always tested** list (administrators edit it) and every check includes them; **Also test** adds an
   address for one run. Only reputable public resolvers are listed, and it changes nothing on the router. Next to the form,
   a list of **popular public DNS servers** gives both addresses of each and what it filters (malware, ads, adult sites, or
-  nothing).
+  nothing), each with a **Copy** button.
 - **BGP Config Checker** - reads a router's BGP connections, filters and sessions and lists what's wrong or risky, with how to
   fix it: missing or wide-open filters, rules that are never reached, and networks on your announce list (up to 200 IPv4 per
   connection) that the output filter stops. It only reads.

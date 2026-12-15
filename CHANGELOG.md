@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.33.0 - 2026-12-15
+
+A small convenience in the DNS Checker. There's nothing you need to do after upgrading.
+
+- **DNS Checker: copy buttons.** Every address in the popular public DNS servers list has a Copy button. If the browser
+  won't allow copying, the address is selected instead so Ctrl+C copies it.
+
 ## 4.33.0-beta.1 - 2026-12-15
 
 - **DNS Checker: copy buttons.** Every address in the popular public DNS servers list has a Copy button. If the browser
