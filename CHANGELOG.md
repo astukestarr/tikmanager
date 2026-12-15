@@ -3,6 +3,22 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.31.0 - 2026-12-14
+
+A DNS Checker. There's nothing you need to do after upgrading.
+
+- **DNS Checker** (Diagnostics, experimental). Every new website or app connection starts with a name lookup, so a slow DNS
+  server makes a fast line feel slow. Pick a router: it times the router's own DNS servers (set by hand or handed out by the
+  ISP) against well-known public resolvers for its country - Cloudflare, Google, Quad9, OpenDNS and others, plus national
+  ones such as CIRA Canadian Shield or DNS4EU - measured on the router itself, ranks them and maps on a globe where the
+  answers come from. It says when the router's servers don't answer, miss lookups, are much slower than the fastest, or
+  when there's only one, with the command to fix it. It changes nothing on the router.
+- **Always tested list.** Keep up to 10 DNS servers (your own resolvers, or the ones you recommend) on the DNS Checker
+  page; every check on every router tests them too. Anyone who can change settings can edit it. **Also test** adds up to
+  5 addresses for a single run.
+- A router with no saved location and no known country is drawn next to its nearest DNS server instead of leaving the
+  globe empty. Set the router's location on its page for the best map.
+
 ## 4.31.0-beta.3 - 2026-12-14
 
 - **DNS Checker: Always tested list.** Keep a list of up to 10 DNS servers (your own resolvers, or the ones you recommend

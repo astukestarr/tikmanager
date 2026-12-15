@@ -3,7 +3,7 @@
 A self-hosted **network management platform** for MSPs and IT teams, built around MikroTik RouterOS: adopt routers with
 one command, monitor them (health, uptime, ISPs, packet loss), back up their configuration nightly, upgrade firmware
 safely on a schedule, push scripts and run commands, build WireGuard and IPsec tunnels and BGP / OSPF routing with guided
-wizards, alert when BGP or OSPF neighbors go down, run on-demand diagnostics (even a traceroute on a 3D globe), keep them secure and compliant, and give people
+wizards, alert when BGP or OSPF neighbors go down, run on-demand diagnostics (even a traceroute and a DNS speed check on a 3D globe), keep them secure and compliant, and give people
 remote access. On top of that it gives you:
 
 - **IPAM** - a full IP Address Management workspace that **discovers** subnets, live IP usage and VLANs from your
@@ -42,7 +42,7 @@ the roadmap; I just build the changes myself so the auth and router-management c
 - [Updating TikManager](#updating-tikmanager) - what changed in each version: [CHANGELOG.md](CHANGELOG.md)
 - Using it: [Routers](#routers) · [Maps](#maps-where-routers-are-and-whats-behind-them) · [WireGuard port](#changing-the-wireguard-port) · [Winbox](#winbox-through-tikmanager) · [Firewall & NAT](#firewall--nat-rules) · [IPAM](#ipam-ip-address-management) ([sites, floors & equipment](#site-plans-floor-plans-and-equipment), [site sheets](#printable-site-sheets)) · [Collectors](#network-collectors-clients-with-no-mikrotik-or-unifi) · [Discovered](#discovered-mikrotiks-not-in-tikmanager-yet) · [Security](#security-sign-in-attempts-everywhere) · [Alerts](#alerts-connectwise-tickets-teams-and-email) · [Clients and their users](#clients-and-their-users) ·
   [Configuration backups](#configuration-backups) · [Router upgrades](#router-upgrades-routeros-and-firmware) ·
-  [Site-to-site VPN](#site-to-site-vpn) · [Router Wizard](#router-wizard-wireguard-and-ipsec-tunnels) ([BGP, OSPF & route filters](#bgp-ospf-and-route-filter-wizards-experimental)) · [Remote access](#remote-access-wireguard-for-windows) · [Router health](#router-health-dashboard) · [Diagnostics](#diagnostics-traffic-watch-packet-sniffer-link-test) ([traceroute & BGP checker](#traceroute-and-bgp-config-checker-experimental)) · [MikroTik docs](#mikrotik-docs-in-the-help-center) · [Compliance](#compliance) · [Tasks](#tasks-scripts-groups-schedules-automatic-firmware-updates) ·
+  [Site-to-site VPN](#site-to-site-vpn) · [Router Wizard](#router-wizard-wireguard-and-ipsec-tunnels) ([BGP, OSPF & route filters](#bgp-ospf-and-route-filter-wizards-experimental)) · [Remote access](#remote-access-wireguard-for-windows) · [Router health](#router-health-dashboard) · [Diagnostics](#diagnostics-traffic-watch-packet-sniffer-link-test) ([traceroute, DNS & BGP checkers](#traceroute-dns-checker-and-bgp-config-checker-experimental)) · [MikroTik docs](#mikrotik-docs-in-the-help-center) · [Compliance](#compliance) · [Tasks](#tasks-scripts-groups-schedules-automatic-firmware-updates) ·
   [Integrations](#integrations) · [Admin](#admin)
 - Running it: [Keeping it secure](#keeping-it-secure) · [Where things live](#where-things-live-on-the-server) ·
   [Troubleshooting adoption](#if-a-router-registers-but-never-comes-online)
@@ -808,7 +808,7 @@ Each router's page also has an **Uptime** bar (1M / 14d / 7d / 3d / 1d, with the
 history) and a **Console** tab that runs a RouterOS command and shows the output - a command runner (use Winbox for a full
 interactive session).
 
-### Traceroute and BGP Config Checker (experimental)
+### Traceroute, DNS Checker and BGP Config Checker (experimental)
 
 - **Traceroute** - pick a router and an address and follow the path on a 3D globe: every hop, its time and packet loss, and
   where a delay really starts. It allows for distance, so an ocean crossing isn't called slow. Hops are placed from router
@@ -817,6 +817,12 @@ interactive session).
   one of its routing tables (to test each internet connection), with UDP instead of ICMP probes, or with more hops. A
   traceroute to an address the router traced before is **compared with last time** (faster or slower, where the way
   changed, links to earlier runs); a chart shows every hop's time, and **Save picture** downloads the globe.
+- **DNS Checker** - times the router's own DNS servers (set by hand or handed out by the ISP) against well-known public
+  resolvers for its country (Cloudflare, Google, Quad9 and others, plus national ones such as CIRA Canadian Shield or
+  DNS4EU), measured on the router itself. It ranks them by answer time, maps on the globe where the answers come from, and
+  says when the router's servers are slow, miss lookups or are the only one, with the command to switch. Keep your own
+  resolvers on its **Always tested** list (administrators edit it) and every check includes them; **Also test** adds an
+  address for one run. Only reputable public resolvers are listed, and it changes nothing on the router.
 - **BGP Config Checker** - reads a router's BGP connections, filters and sessions and lists what's wrong or risky, with how to
   fix it: missing or wide-open filters, rules that are never reached, and networks on your announce list (up to 200 IPv4 per
   connection) that the output filter stops. It only reads.
