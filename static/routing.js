@@ -513,15 +513,38 @@ function traceCompare(x) {
 
 // ===== Diagnostics > DNS Checker (dnscheck.py) ========================================================================
 async function diagDnsForm() {
-  const online = (await api("/api/diag/candidates")).routers.filter((r) => r.online);
+  const [cand, always] = await Promise.all([api("/api/diag/candidates"), api("/api/diag/dns-always")]);
+  const online = cand.routers.filter((r) => r.online);
   $("main").innerHTML = `<p><a href="#diag">← Diagnostics</a></p><div class="row"><h1>DNS Checker</h1> <span class="pill">Experimental</span></div>
     <p class="muted">Every new website or app connection starts with a name lookup. This asks the router's DNS servers and well-known public ones in its
       country for a few popular names, from the router, ranks them by how fast they answer and maps where the answers come from. It changes nothing.</p>
     <div class="card">${diagRouterPick(online)}<label class="field">Also test <span class="muted">(optional - up to 5 addresses, e.g. a client's own DNS server)</span>
       <input id="dExtra" maxlength="200" placeholder="e.g. 192.168.1.10" spellcheck="false" autocapitalize="off"></label>
       <div class="actions"><button class="btn primary" type="button" id="dStart" ${online.length ? "" : "disabled"}>Check DNS</button></div><p class="small status" id="dMsg"></p>
-      <p class="small muted">Only reputable public resolvers are listed - not the open servers found by scanning the internet, which are often someone's misconfigured router.</p></div>`;
+      <p class="small muted">Only reputable public resolvers are listed - not the open servers found by scanning the internet, which are often someone's misconfigured router.</p></div>
+    <div class="card" id="dAlways"></div>`;
   diagStart("/api/diag/dnscheck", () => ({ extra: $("dExtra").value.trim() }));
+  dnsAlways(always);
+}
+
+// Servers every DNS check also tests - e.g. your own resolvers, or ones you recommend to clients. One list for all routers.
+function dnsAlways(a, editing) {
+  const box = $("dAlways"), text = a.servers.map((s) => `${s.ip}${s.name ? ` ${s.name}` : ""}`).join("\n");
+  box.innerHTML = `<div class="row"><h2>Always tested</h2><span class="spacer"></span>${a.can_edit && !editing ? `<button class="btn" type="button" id="daEdit">Edit</button>` : ""}</div>
+    <p class="small muted">Servers added to every DNS check, on every router - such as your own resolvers or the ones you recommend.</p>
+    ${editing ? `<label class="field">One server a line: its IPv4 address, then a name if you like <span class="muted">(up to 10)</span>
+        <textarea id="daText" rows="5" spellcheck="false" autocapitalize="off" placeholder="192.0.2.53 Our resolver">${esc(text)}</textarea></label>
+      <div class="actions"><button class="btn primary" type="button" id="daSave">Save</button><button class="btn" type="button" id="daCancel">Cancel</button></div><p class="small status" id="daMsg"></p>`
+    : a.servers.length ? `<div class="table-wrap"><table><tbody>${a.servers.map((s) => `<tr><td class="mono">${esc(s.ip)}</td><td>${esc(s.name || "")}</td></tr>`).join("")}</tbody></table></div>`
+    : `<p class="muted small">None yet.${a.can_edit ? "" : " An administrator can add them."}</p>`}`;
+  $("daEdit")?.addEventListener("click", () => dnsAlways(a, true));
+  $("daCancel")?.addEventListener("click", () => dnsAlways(a));
+  $("daSave")?.addEventListener("click", async () => {
+    try {
+      const r = await post("/api/diag/dns-always", { text: $("daText").value });
+      dnsAlways({ ...a, servers: r.servers });
+    } catch (e) { $("daMsg").textContent = e.message; $("daMsg").className = "small status err"; }
+  });
 }
 
 const dnsLevel = (s, best) => s.dns == null ? "bad" : best == null || s.dns <= Math.max(best * 1.5, best + 10) ? "ok" : s.dns <= best * 3 ? "warn" : "bad";
@@ -577,7 +600,7 @@ function diagDnsPage(r) {
     if (v.shape !== shape) { v.globe.fit(!v.shape); v.shape = shape; }
     v.sig = sig;
     const best = x.servers.find((s) => s.rank === 1), max = Math.max(1, ...x.servers.map((s) => s.slowest || s.dns || 0));
-    const tag = (s) => s.mine === "set" ? `<span class="pill up-done">router uses it</span>` : s.mine === "isp" ? `<span class="pill up-done">router uses it (from the ISP)</span>` : s.mine === "added" ? `<span class="pill">added</span>` : "";
+    const tag = (s) => s.mine === "set" ? `<span class="pill up-done">router uses it</span>` : s.mine === "isp" ? `<span class="pill up-done">router uses it (from the ISP)</span>` : s.mine === "added" ? `<span class="pill">added</span>` : s.mine === "always" ? `<span class="pill">always tested</span>` : "";
     $("dnList").innerHTML = `<div class="table-wrap"><table class="tr-hops dn-list"><thead><tr><th>#</th><th>Server</th><th>Answers from</th><th>DNS time</th><th>Ping</th><th>Answered</th><th></th></tr></thead><tbody>
       ${x.servers.map((s) => `<tr class="click ${dnsLevel(s, best?.dns) === "bad" ? "bad" : dnsLevel(s, best?.dns) === "warn" ? "warn" : ""}" data-ip="${esc(s.ip)}" tabindex="0"><td><b>${s.rank ?? "—"}</b></td>
         <td><b>${esc(s.provider || s.org || (s.mine === "isp" ? "Your ISP" : s.ip))}</b> ${tag(s)}<div class="mono small">${esc(s.ip)}</div></td>

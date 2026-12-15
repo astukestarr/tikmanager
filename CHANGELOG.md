@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.31.0-beta.3 - 2026-12-14
+
+- **DNS Checker: Always tested list.** Keep a list of up to 10 DNS servers (your own resolvers, or the ones you recommend
+  to clients) on the DNS Checker page, each with a name if you like. Every DNS check on every router tests them, right after
+  the router's own servers, and marks them "always tested" in the results. Anyone who can change settings can edit it; the
+  change is audit-logged.
+
 ## 4.31.0-beta.2 - 2026-12-14
 
 - **DNS Checker: the globe stayed empty** for a router with no saved location whose country couldn't be found (IPinfo

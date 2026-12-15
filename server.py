@@ -205,7 +205,7 @@ mdocs = MikrotikDocs(settings.data_dir)   # MikroTik's own documentation (manual
 autoblock = AutoBlock(db, settings, poller.client, secev)   # addresses guessing router passwords: blocked on every router
 geo = GeoIP(settings.data_dir, lambda: integ.config("ipinfo").get("token", ""), dev=settings.dev)   # IPinfo Lite, per country
 tracer = Tracer(diag, geo, STATIC / "map" / "codes.json")   # Diagnostics > Traceroute
-dnscheck = DnsCheck(diag, tracer)   # Diagnostics > DNS Checker (places servers the way the traceroute does)
+dnscheck = DnsCheck(diag, tracer, db)   # Diagnostics > DNS Checker (places servers the way the traceroute does)
 threats = ThreatLists(settings.data_dir, dev=settings.dev)   # known bad networks (Spamhaus DROP + FireHOL Level 1)
 region = RegionBlock(db, settings, poller.client, geo, autoblock, threats)   # region (country) blocking + known bad networks per client
 flowlog = Flows(db, settings, geo, poller.client, routerlogs)
@@ -2011,6 +2011,9 @@ class Handler(BaseHTTPRequestHandler):
             s = self.require(tech=True)
             d = self.device_for(s, int(q.get("device_id") or 0))
             return self.json(tracer.options(d, poller.client(d) if d["online"] else None))
+        if path == "/api/diag/dns-always":   # DNS Checker: the servers every check also tests
+            s = self.require(tech=True)
+            return self.json({"servers": dnscheck.always(), "can_edit": self.can(s, "settings")})
         if path == "/api/diag/runs":   # recent runs across all routers
             self.require(tech=True)
             rows = db.q("""SELECT r.*, d.name AS device, o.name AS org FROM diag_runs r LEFT JOIN devices d ON d.id=r.device_id
@@ -4089,6 +4092,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(400, str(e)) from None
             db.audit(s["email"], "diagnostics DNS check", d["name"], self.client_ip(), org_id=d["org_id"], detail=str(b.get("extra") or "")[:100])
             return self.json({"ok": True, "id": rid})
+        if path == "/api/diag/dns-always":   # save the servers every DNS check also tests (fleet-wide: an administrator setting)
+            s = self.require(tech=True, admin=True)
+            try:
+                servers = dnscheck.save_always(self.body().get("text") or "")
+            except DnsError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "DNS Checker always-tested list changed", f"{len(servers)} servers", self.client_ip())
+            return self.json({"ok": True, "servers": servers})
         if path == "/api/diag/sniff":   # start a Packet Sniffer capture (metadata only, to router memory) - sensitive
             s = self.require(tech=True, perm="winbox")
             b = self.body()

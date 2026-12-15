@@ -14,6 +14,7 @@ A short traceroute to each server is placed on the map the same way the Tracerou
 last routers' names, checked against the time it takes.
 """
 import ipaddress
+import json
 import statistics
 import time
 
@@ -22,7 +23,8 @@ from traceroute import is_public, locate
 
 NAMES = ("www.google.com", "www.microsoft.com", "www.amazon.com")   # cached at every resolver
 ROUNDS = 2
-MAX_SERVERS = 20
+MAX_SERVERS = 30
+ALWAYS_MAX = 10   # the saved "always tested" list
 MAX_SECONDS = 200
 
 # ip, provider, second address (to set both), what it does, country ("" = answers from nearby everywhere)
@@ -64,9 +66,9 @@ def ipv4(x):
         return None
 
 
-def candidates(conf, cc, extra):
-    """The servers to test, in order: the router's own, the public ones for this country, then the ones the person added.
-    [{ip, provider, second, note, cc, mine: "set" / "isp" / ""}]"""
+def candidates(conf, cc, extra, always=()):
+    """The servers to test, in order: the router's own, the saved "always tested" list, the public ones for this country,
+    then the ones added for this run. [{ip, provider, second, note, cc, mine: "set" / "isp" / "always" / "added" / ""}]"""
     out, seen = [], set()
 
     def add(ip, **kw):
@@ -77,6 +79,11 @@ def candidates(conf, cc, extra):
         add(ip, mine="set")
     for ip in conf.get("dynamic") or []:
         add(ip, mine="isp")
+    for a in always:
+        if a["ip"] in seen:   # the router uses it already: keep that, with the saved name
+            s = next(s for s in out if s["ip"] == a["ip"])
+            s["provider"] = s["provider"] or a["name"]
+        add(a["ip"], provider=a["name"], mine="always")
     for ip, name, second, note, where in PUBLIC + [DNS4EU]:
         if not where or where == cc or (where == "EU" and cc in EU):
             add(ip, provider=name, second=second, note=note, cc=where if where != "EU" else cc)
@@ -100,6 +107,25 @@ def extra_servers(text):
             out.append(ip)
     if len(out) > 5:
         raise DnsError("Add at most 5 servers of your own.")
+    return out
+
+
+def always_servers(text):
+    """The saved "always tested" list, one server a line: an IPv4 address, then an optional name
+    ("10.20.0.53 Head office DNS"). [{ip, name}]"""
+    out = []
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        first, _, name = line.replace(",", " ", 1).partition(" ")
+        ip = ipv4(first)
+        if not ip:
+            raise DnsError(f"{first} isn't an IPv4 address.")
+        if all(a["ip"] != ip for a in out):
+            out.append({"ip": ip, "name": " ".join(name.split())[:60]})
+    if len(out) > ALWAYS_MAX:
+        raise DnsError(f"Keep the list to {ALWAYS_MAX} servers.")
     return out
 
 
@@ -167,8 +193,20 @@ def guess_origin(servers):
 
 
 class DnsCheck:
-    def __init__(self, diag, tracer):
-        self.diag, self.tracer = diag, tracer
+    def __init__(self, diag, tracer, db):
+        self.diag, self.tracer, self.db = diag, tracer, db
+
+    def always(self):
+        """The servers every DNS check also tests (Diagnostics > DNS Checker > Always tested). [{ip, name}]"""
+        try:
+            return always_servers("\n".join(f"{a['ip']} {a.get('name') or ''}" for a in json.loads(self.db.setting("dns_always") or "[]")))
+        except (ValueError, TypeError, KeyError):
+            return []
+
+    def save_always(self, text):
+        servers = always_servers(text)
+        self.db.set_setting("dns_always", json.dumps(servers))
+        return servers
 
     def start(self, d, user, extra_text=""):
         extra = extra_servers(extra_text)
@@ -179,7 +217,7 @@ class DnsCheck:
         conf = client.dns_config()
         origin = self.tracer.origin(d)
         cc = (origin or {}).get("cc") or self.tracer._geo(d.get("wan_ip"))[0]
-        servers = candidates(conf, cc, extra)
+        servers = candidates(conf, cc, extra, self.always())
         if not servers:
             raise DnsError("There's nothing to test.")
         done = []
