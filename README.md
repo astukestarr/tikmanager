@@ -227,7 +227,9 @@ the server's - there's nothing to update on the phone.
 (behind a modem's NAT) the address the router reaches TikManager from, or the LTE operator - with each router and link on
 it. When several routers on the same ISP lose that link or go offline together it shows **possible outage**, raises the
 **Possible ISP outage** alert and adds a hint to their link-down alerts. Optionally, a free Cloudflare Radar API token
-adds Cloudflare's verified outages per ISP.
+adds Cloudflare's verified outages per ISP. Each ISP also links to **IODA** (Georgia Tech's outage measurements for that
+network) and **GeoBlackout** (outage reports from the public, in the 34 countries it covers) to check from outside;
+alerts about a likely ISP outage include the IODA link. These are links only - no data from either site is copied.
 
 ## Critical checks
 
@@ -822,7 +824,9 @@ interactive session).
   DNS4EU), measured on the router itself. It ranks them by answer time, maps on the globe where the answers come from, and
   says when the router's servers are slow, miss lookups or are the only one, with the command to switch. Keep your own
   resolvers on its **Always tested** list (administrators edit it) and every check includes them; **Also test** adds an
-  address for one run. Only reputable public resolvers are listed, and it changes nothing on the router.
+  address for one run. Only reputable public resolvers are listed, and it changes nothing on the router. Next to the form,
+  a list of **popular public DNS servers** gives both addresses of each and what it filters (malware, ads, adult sites, or
+  nothing).
 - **BGP Config Checker** - reads a router's BGP connections, filters and sessions and lists what's wrong or risky, with how to
   fix it: missing or wide-open filters, rules that are never reached, and networks on your announce list (up to 200 IPv4 per
   connection) that the output filter stops. It only reads.
