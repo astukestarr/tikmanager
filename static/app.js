@@ -2547,6 +2547,18 @@ async function adminTechs() {
 // --- Network > ISPs (isp.py): every ISP the routers use, which routers / links are on it, and known problems ---------------
 const ispView = { open: null };
 const ISP_STATE = { up: ["dot on", "up"], down: ["dot off", "down"], "router offline": ["dot off", "router offline"], unknown: ["dot pending", "unknown (router offline)"] };
+// Outside views of an ISP, as links only (their data isn't copied into TikManager): IODA (Georgia Tech) measures each
+// network itself; GeoBlackout collects outage reports from the public, for the countries below (country code -> its path).
+const GEOBLACKOUT = { US: "us", CA: "en-ca", MX: "mx", GT: "gt", AR: "ar", BR: "br", CL: "cl", CO: "co", PE: "pe", VE: "ve", BE: "be", DK: "dk", DE: "de",
+  ES: "es", FR: "fr", IE: "ie", IT: "it", NL: "nl", NO: "no", AT: "at", PL: "pl", PT: "pt", CH: "ch", FI: "fi", SE: "se", GB: "uk", ZA: "za", IN: "en-in",
+  ID: "id", SG: "en-sg", TR: "tr", JP: "jp", AU: "au", NZ: "nz" };
+function ispElsewhere(g) {
+  const a = (href, text, title) => `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" title="${esc(title)}">${esc(text)}</a>`;
+  const links = [g.asn ? a(`https://ioda.inetintel.cc.gatech.edu/asn/${Number(g.asn)}`, `IODA (AS${Number(g.asn)})`, "Georgia Tech's outage measurements for this network") : "",
+    GEOBLACKOUT[g.cc] ? a(`https://geoblackout.com/${GEOBLACKOUT[g.cc]}`, `GeoBlackout (${g.cc})`, "Outage reports from the public in this country") : ""].filter(Boolean);
+  return links.length ? `<p class="small isp-else">Check elsewhere: ${links.join(" · ")}</p>` : "";
+}
+
 async function ispsPage() {
   const x = await api("/api/isps");
   const bad = x.isps.filter((g) => g.outage || g.radar.some((r) => r.ongoing));
@@ -2565,7 +2577,7 @@ async function ispsPage() {
             <span class="isp-sum">${g.outage ? `<span class="pill up-failed">possible outage</span>` : ""}${ongoing.length ? `<span class="pill up-failed">Radar: outage</span>` : ""}
               ${g.down ? `<span class="pill up-sched">${g.down} link${g.down === 1 ? "" : "s"} down</span>` : ""}${g.offline ? `<span class="pill up-sched">${g.offline} router${g.offline === 1 ? "" : "s"} offline</span>` : ""}
               ${!g.affected && !ongoing.length ? `<span class="pill up-done">OK</span>` : ""}</span></button>
-          ${ispView.open === g.key ? `<div class="isp-body">
+          ${ispView.open === g.key ? `<div class="isp-body">${ispElsewhere(g)}
             ${g.radar.length ? `<div class="isp-radar">${g.radar.map((r) => `<div class="small"><b>${r.ongoing ? "Ongoing" : "Ended"}</b> - ${esc(r.summary || r.cause || "outage")}
               <span class="muted">${day(r.start)}${r.end ? ` to ${day(r.end)}` : ""}</span>${r.link ? ` <a href="${esc(safeUrl(r.link))}" target="_blank" rel="noopener noreferrer">details</a>` : ""}</div>`).join("")}
               <div class="small muted">Cloudflare Radar - last 7 days</div></div>` : ""}

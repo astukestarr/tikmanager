@@ -55,6 +55,36 @@ EU = {"AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "H
 DNS4EU = ("86.54.11.100", "DNS4EU", "86.54.11.200", "", "EU")
 
 
+# The reference list on the DNS Checker page: well-known public resolvers and their filtering variants (name, first,
+# second, what it does, where). Only for people to read - the test itself uses PUBLIC above.
+POPULAR = [
+    ("Cloudflare", "1.1.1.1", "1.0.0.1", "Fast, no filtering", ""),
+    ("Cloudflare for Families", "1.1.1.2", "1.0.0.2", "Blocks malware", ""),
+    ("Cloudflare for Families", "1.1.1.3", "1.0.0.3", "Blocks malware and adult sites", ""),
+    ("Google Public DNS", "8.8.8.8", "8.8.4.4", "No filtering", ""),
+    ("Quad9", "9.9.9.9", "149.112.112.112", "Blocks malware", ""),
+    ("Quad9 (unfiltered)", "9.9.9.10", "149.112.112.10", "No filtering", ""),
+    ("Cisco OpenDNS", "208.67.222.222", "208.67.220.220", "Blocks phishing", ""),
+    ("OpenDNS FamilyShield", "208.67.222.123", "208.67.220.123", "Blocks adult sites", ""),
+    ("AdGuard DNS", "94.140.14.14", "94.140.15.15", "Blocks ads and trackers", ""),
+    ("AdGuard DNS Family", "94.140.14.15", "94.140.15.16", "Blocks ads, trackers and adult sites", ""),
+    ("Control D", "76.76.2.0", "76.76.10.0", "No filtering", ""),
+    ("Control D", "76.76.2.2", "76.76.10.2", "Blocks ads, trackers and malware", ""),
+    ("CleanBrowsing Security", "185.228.168.9", "185.228.169.9", "Blocks malware and phishing", ""),
+    ("CleanBrowsing Family", "185.228.168.168", "185.228.169.168", "Blocks adult sites, forces safe search", ""),
+    ("DNS4EU Protective", "86.54.11.1", "86.54.11.201", "Blocks malware", "EU"),
+    ("DNS4EU (unfiltered)", "86.54.11.100", "86.54.11.200", "No filtering", "EU"),
+    ("Gcore", "95.85.95.85", "2.56.220.2", "No filtering", ""),
+    ("DNS.SB", "185.222.222.222", "45.11.45.11", "No filtering, no logging", ""),
+    ("Mullvad DNS", "194.242.2.2", "", "No filtering, no logging", ""),
+    ("Hurricane Electric", "74.82.42.42", "", "No filtering", "US"),
+    ("Comodo Secure DNS", "8.26.56.26", "8.20.247.20", "Blocks malware", "US"),
+    ("CIRA Canadian Shield", "149.112.121.10", "149.112.122.10", "Blocks malware", "CA"),
+    ("DNS.WATCH", "84.200.69.80", "84.200.70.40", "No filtering, no logging", "DE"),
+    ("UncensoredDNS", "91.239.100.100", "89.233.43.71", "No filtering", "DK"),
+]
+
+
 class DnsError(ValueError):
     pass
 

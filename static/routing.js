@@ -518,11 +518,15 @@ async function diagDnsForm() {
   $("main").innerHTML = `<p><a href="#diag">← Diagnostics</a></p><div class="row"><h1>DNS Checker</h1> <span class="pill">Experimental</span></div>
     <p class="muted">Every new website or app connection starts with a name lookup. This asks the router's DNS servers and well-known public ones in its
       country for a few popular names, from the router, ranks them by how fast they answer and maps where the answers come from. It changes nothing.</p>
-    <div class="card">${diagRouterPick(online)}<label class="field">Also test <span class="muted">(optional - up to 5 addresses, e.g. a client's own DNS server)</span>
+    <div class="dn-form"><div><div class="card">${diagRouterPick(online)}<label class="field">Also test <span class="muted">(optional - up to 5 addresses, e.g. a client's own DNS server)</span>
       <input id="dExtra" maxlength="200" placeholder="e.g. 192.168.1.10" spellcheck="false" autocapitalize="off"></label>
       <div class="actions"><button class="btn primary" type="button" id="dStart" ${online.length ? "" : "disabled"}>Check DNS</button></div><p class="small status" id="dMsg"></p>
       <p class="small muted">Only reputable public resolvers are listed - not the open servers found by scanning the internet, which are often someone's misconfigured router.</p></div>
-    <div class="card" id="dAlways"></div>`;
+    <div class="card" id="dAlways"></div></div>
+    <div class="card dn-popular"><h2>Popular public DNS servers</h2>
+      <div class="table-wrap"><table><thead><tr><th>Provider</th><th>Addresses</th><th>What it does</th></tr></thead><tbody>
+      ${(always.popular || []).map((p) => `<tr><td><b>${esc(p.name)}</b>${p.cc ? ` <span class="muted small">${esc(p.cc)}</span>` : ""}</td>
+        <td class="mono">${esc(p.ip)}${p.second ? `<br>${esc(p.second)}` : ""}</td><td class="small">${esc(p.note)}</td></tr>`).join("")}</tbody></table></div></div></div>`;
   diagStart("/api/diag/dnscheck", () => ({ extra: $("dExtra").value.trim() }));
   dnsAlways(always);
 }

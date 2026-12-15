@@ -26,6 +26,7 @@ DETECT_EVERY = 600
 RADAR_EVERY = 1800
 OUTAGE_MIN, OUTAGE_SHARE = 2, 0.3
 RADAR_URL = "https://api.cloudflare.com/client/v4/radar/annotations/outages"
+IODA_URL = "https://ioda.inetintel.cc.gatech.edu/asn/"   # Georgia Tech's outage dashboard for one network (linked, not read)
 
 
 def is_public(ip):
@@ -157,6 +158,8 @@ class ISPs:
                         + (" - likely an ISP outage" if g["outage"] else ""))
         if radar:
             bits.append(f"Cloudflare Radar reports an outage for {g['name']}: {radar[0].get('summary') or 'ongoing'}")
+        if (g["outage"] or radar) and g["asn"]:   # somewhere to look from outside (a link only - IODA's data isn't copied)
+            bits.append(f"IODA's view of this network: {IODA_URL}{int(g['asn'])}")
         return ". ".join(bits)
 
     # --- Cloudflare Radar ----------------------------------------------------------------------------------------

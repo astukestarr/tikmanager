@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.32.0-beta.1 - 2026-12-15
+
+- **DNS Checker: popular public DNS servers.** Next to the form, a list of well-known public resolvers - Cloudflare, Google,
+  Quad9, OpenDNS, AdGuard, Control D, CleanBrowsing, DNS4EU and others - with both addresses and what each one filters
+  (malware, ads, adult sites, or nothing), to pick from when you set a router's DNS or fill the Always tested list.
+- **ISPs: check elsewhere.** Opening an ISP on Network > ISPs now links to IODA (Georgia Tech's outage measurements for
+  that network) and to GeoBlackout (outage reports from the public, for the 34 countries it covers). Alerts about a likely
+  ISP outage end with the IODA link. These are links only - neither site's data is copied into TikManager.
+
 ## 4.31.0 - 2026-12-14
 
 A DNS Checker. There's nothing you need to do after upgrading.

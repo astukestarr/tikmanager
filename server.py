@@ -40,7 +40,7 @@ import bgpcheck
 import routingbuild
 import routingrules
 from traceroute import TraceError, Tracer, options as trace_options
-from dnscheck import DnsCheck, DnsError
+from dnscheck import POPULAR, DnsCheck, DnsError
 import diagbundle
 import osmshapes
 from ipam import Ipam, IpamError
@@ -2013,7 +2013,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(tracer.options(d, poller.client(d) if d["online"] else None))
         if path == "/api/diag/dns-always":   # DNS Checker: the servers every check also tests
             s = self.require(tech=True)
-            return self.json({"servers": dnscheck.always(), "can_edit": self.can(s, "settings")})
+            return self.json({"servers": dnscheck.always(), "can_edit": self.can(s, "settings"),
+                              "popular": [dict(zip(("name", "ip", "second", "note", "cc"), p)) for p in POPULAR]})
         if path == "/api/diag/runs":   # recent runs across all routers
             self.require(tech=True)
             rows = db.q("""SELECT r.*, d.name AS device, o.name AS org FROM diag_runs r LEFT JOIN devices d ON d.id=r.device_id
