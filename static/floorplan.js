@@ -318,7 +318,7 @@ window.FloorPlan = (function () {
     list.forEach((w, i) => svg("path", { d: `M ${w[0]} ${w[1]} L ${w[2]} ${w[3]}`, class: "fp-w fp-w-" + w[4] + (edit && st.picked.includes(w) ? " sel" : ""), "stroke-width": wide }, S));
     if (edit) {
       list.forEach((w, i) => svg("path", { d: `M ${w[0]} ${w[1]} L ${w[2]} ${w[3]}`, class: "fp-w-hit", "data-wall": i, "stroke-width": Math.max(px(12), wide) }, S));
-      list.forEach((w) => { if (w[5] && lenW(w) > px(46)) svg("text", { x: (w[0] + w[2]) / 2, y: (w[1] + w[3]) / 2 - px(7), class: "fp-size fp-w-high", "font-size": px(10) }, S).textContent = fmtLen(w[5]) + " high"; });
+      list.forEach((w) => { if (w[5] && lenW(w) > px(46)) svg("text", { x: (w[0] + w[2]) / 2, y: (w[1] + w[3]) / 2 - px(7), class: "fp-size fp-w-high", "font-size": px(10), "stroke-width": px(3) }, S).textContent = fmtLen(w[5]) + " high"; });
       const L = st.lasso; if (L) svg("rect", { x: Math.min(L[0], L[2]), y: Math.min(L[1], L[3]), width: Math.abs(L[2] - L[0]), height: Math.abs(L[3] - L[1]), class: "fp-new", "stroke-width": px(1.5) }, S);
       const w = st.picked.length === 1 ? st.picked[0] : null;
       if (w) [0, 2].forEach((k) => svg("circle", { cx: w[k], cy: w[k + 1], r: px(6), class: "fp-pt", "data-wend": k, "stroke-width": px(1.5) }, S));

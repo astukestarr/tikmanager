@@ -12,8 +12,8 @@ from pathlib import Path
 
 from version import __version__
 
-RELEASE = "4.33.0"   # the release these slides describe
-SINCE = "4.32.0"     # the full release before it
+RELEASE = "4.34.0"   # the release these slides describe
+SINCE = "4.33.0"     # the full release before it
 
 # id, title, text, screenshot (static/whatsnew/<img>.jpg) or None, where "Show me" goes (a page) or None, who: tech / all
 SLIDES_2_0 = [
@@ -467,12 +467,26 @@ SLIDES_4_33 = [
              "Winbox, a router's DNS settings or the Always tested list. If your browser won't allow copying, the address is "
              "selected so Ctrl+C does it."},
 ]
-SLIDES = SLIDES_4_33   # the current release line's slides (what's new since the last full release, 4.32.0)
+SLIDES_4_34 = [
+    {"id": "walls-picture", "title": "Draw a floor plan from a picture", "img": "walls-picture", "view": None, "who": "tech",
+     "text": "In IPAM > Locations > 3D, open a building, then Floor plan > Walls > Pick a picture. TikManager finds the walls, "
+             "doors and windows and shows them as a draft over your picture. Type the building's width to set the scale, then Use "
+             "these walls. The picture stays in your browser. Busy drawings need some tidying up, and angled walls are drawn by hand."},
+    {"id": "walls-edit", "title": "Walls, doors and windows by hand", "img": "walls-edit", "view": None, "who": "tech",
+     "text": "The same Walls tool draws, stretches, changes and removes walls, doors and windows, with Undo. Shift+click or "
+             "Shift+drag picks several at once, so you can give a block of offices 9' walls inside a taller shop. With Draw room, "
+             "click inside a closed rectangular space to make it a room."},
+    {"id": "walls-3d", "title": "See a building at full wall height", "img": "walls-3d", "view": None, "who": "tech",
+     "text": "A building's 3D view has a Low walls / Full height switch. Low walls lets you see into the rooms; Full height draws the "
+             "walls as high as they really are, with the openings for doors and windows. Set the building's height with Floor to "
+             "floor in Edit building. Drawn walls print on site sheets too."},
+]
+SLIDES = SLIDES_4_34   # the current release line's slides (what's new since the last full release, 4.33.0)
 IDS = {s["id"] for s in SLIDES}
 
 # Every release's tour stays here, so Admin > Settings > Version & updates can show past ones. When a new release line
 # starts, add its tour as a new entry (keep its screenshots under their own names) and point RELEASE / SINCE / SLIDES at it.
-TOURS = {"4.33.0": {"since": "4.32.0", "slides": SLIDES_4_33}, "4.32.0": {"since": "4.31.0", "slides": SLIDES_4_32}, "4.31.0": {"since": "4.30.0", "slides": SLIDES_4_31}, "4.30.0": {"since": "4.29.0", "slides": SLIDES_4_30}, "4.29.0": {"since": "4.28.0", "slides": SLIDES_4_29}, "4.28.0": {"since": "4.27.0", "slides": SLIDES_4_28}, "4.27.0": {"since": "4.26.0", "slides": SLIDES_4_27}, "4.26.0": {"since": "4.25.0", "slides": SLIDES_4_26}, "4.25.0": {"since": "4.24.0", "slides": SLIDES_4_25}, "4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
+TOURS = {"4.34.0": {"since": "4.33.0", "slides": SLIDES_4_34}, "4.33.0": {"since": "4.32.0", "slides": SLIDES_4_33}, "4.32.0": {"since": "4.31.0", "slides": SLIDES_4_32}, "4.31.0": {"since": "4.30.0", "slides": SLIDES_4_31}, "4.30.0": {"since": "4.29.0", "slides": SLIDES_4_30}, "4.29.0": {"since": "4.28.0", "slides": SLIDES_4_29}, "4.28.0": {"since": "4.27.0", "slides": SLIDES_4_28}, "4.27.0": {"since": "4.26.0", "slides": SLIDES_4_27}, "4.26.0": {"since": "4.25.0", "slides": SLIDES_4_26}, "4.25.0": {"since": "4.24.0", "slides": SLIDES_4_25}, "4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
          "2.0.0": {"since": "1.46.1", "slides": SLIDES_2_0}, "1.46.0": {"since": "1.45.1", "slides": SLIDES_1_46}}
 CHANGELOG = Path(__file__).resolve().parent / "CHANGELOG.md"
 STABLE = re.compile(r"^## (\d+)\.(\d+)\.(\d+)(?: - (\S+))?\s*$")

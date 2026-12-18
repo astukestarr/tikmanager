@@ -8,8 +8,8 @@ remote access. On top of that it gives you:
 
 - **IPAM** - a full IP Address Management workspace that **discovers** subnets, live IP usage and VLANs from your
   managed MikroTiks and UniFi/UISP, with a visual IP map, a capacity dashboard, VLANs, VRFs, devices and more - plus
-  your sites, buildings, floors, rooms and racks **in 3D**, drawn to scale: campus site plans, floor plans you draw, every
-  device in its rack units, the cables between them, and the cameras, access points and panels that aren't in a rack.
+  your sites, buildings, floors, rooms and racks **in 3D**, drawn to scale: campus site plans, floor plans you draw
+  or trace from a picture, every device in its rack units, the cables between them, and the cameras, access points and panels that aren't in a rack.
   Print any of it as clean **site sheets**, and let alerts tell you which rack to walk to.
 - **Network collectors** - a lightweight agent you push from PowerShell or an RMM to a box at a client that has **no**
   MikroTik or UniFi, so its network (and, over SNMP, its devices and VLANs) still shows up in IPAM.
@@ -523,6 +523,18 @@ All in **IPAM > Locations > 3D**:
 - **Floors:** Edit building takes the number of floors and basement levels; each room is on one. 3D shows them stacked.
 - **Floor plan** (on a floor): draw rooms to scale, move, resize and turn them, add doors and entrances, and give the
   building any outline. Racks and equipment move with their room.
+- **Walls from a picture** (Floor plan > **Walls** > **Pick a picture**): TikManager finds the walls, doors and windows in a
+  PNG, JPEG or WebP of a floor plan and shows them as a draft over it. Type the building's width, or measure something you
+  know, to set the scale, then **Use these walls**. The picture stays in your browser; it isn't uploaded or saved. Only
+  straight up-down and left-right walls are found, so expect some tidying up on busy drawings.
+- **Walls by hand:** the same tool draws, stretches, changes and removes walls, doors and windows, with Undo. Shift+click or
+  Shift+drag picks several, and each can have its own height. With **Draw room**, click inside a closed rectangular space to
+  make it a room.
+- **Low walls / Full height** (a building's 3D view): cut the walls down to see into the rooms, or show them at their real
+  height. Set the building's with **Floor to floor** in Edit building.
+
+![Walls, doors and windows found in a picture of a floor plan](docs/releases/4.34.0/walls.jpg)
+
 - **Equipment outside racks:** access points, cameras, ONTs, access control / alarm / fire panels, mini splits, gates, signs
   and more, on a wall, the ceiling, the floor or a pole. Add it on either plan, or in a room's 3D view with
   **+ Equipment** (the room needs a width and length). Link a piece to its IPAM device to see its address and whether it's online.

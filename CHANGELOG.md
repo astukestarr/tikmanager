@@ -3,6 +3,25 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.34.0 - 2026-12-18
+
+Floor plans can be drawn from a picture, and buildings show in 3D with real walls. There's nothing you need to do after
+upgrading.
+
+- **Floor plans: draw the walls from a picture.** In a building's Floor plan, pick Walls, then Pick a picture (PNG, JPEG
+  or WebP). TikManager finds the walls, doors and windows and shows them as a draft over the picture. Set the scale by
+  typing the building's width or measuring something you know, then pick Use these walls. It can also set the building's
+  outline. The picture stays in your browser: it isn't uploaded or saved. Angled walls aren't found, and busy drawings
+  need some tidying up afterwards.
+- **Floor plans: walls, doors and windows by hand.** The same Walls tool draws, stretches, changes and removes them, with
+  Undo. Shift+click or Shift+drag picks several at once. They show in 3D and on printed site sheets.
+- **Floor plans: a height for each wall,** for example 9' offices inside a taller shop.
+- **Floor plans: rooms from walls.** With Draw room, click inside a closed rectangular space to make it a room, with its
+  doors in place.
+- **3D buildings: Low walls or Full height.** Cut the walls down to see into the rooms, or show them at their real height.
+- **Fixed:** large buildings, and tall ones with their floors stacked, ran off the screen in 3D.
+- **Fixed since beta 2:** wall heights on the floor plan were hard to read in dark mode.
+
 ## 4.34.0-beta.2 - 2026-12-18
 
 - **3D buildings: Low walls or Full height.** A new switch at the top of a building's 3D view. Low walls (as before) lets

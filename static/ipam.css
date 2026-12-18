@@ -624,7 +624,8 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .fp-w { fill: none; stroke-linecap: butt; pointer-events: none; }
 .fp-w-w { stroke: #2d5f96; } .fp-w-d { stroke: #f08a1c; } .fp-w-n { stroke: #58aefc; }
 .fp-w.sel { stroke: #d99a00; }
-.fp-w-high { fill: #2d5f96; } [data-mode="dark"] .fp-w-high { fill: #9cc4ee; }
+/* outlined, so it reads over the walls and the picture */
+.fp-w-high { fill: #2d5f96; stroke: var(--panel); paint-order: stroke; stroke-linejoin: round; } [data-mode="dark"] .fp-w-high { fill: #9cc4ee; }
 .fp-w-hit { fill: none; stroke: transparent; cursor: pointer; }
 .fp-draft { fill: rgba(46, 157, 91, .12); pointer-events: none; }
 .fp-pic { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
