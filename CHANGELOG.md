@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.34.0-beta.1 - 2026-12-18
+
+- **Floor plans: draw the walls from a picture.** In a building's Floor plan, pick Walls, then Pick a picture (PNG, JPEG
+  or WebP). TikManager finds the walls, doors and windows and shows them as a draft over the picture. Set the scale by
+  typing the building's width or measuring something you know, then pick Use these walls. It can also set the building's
+  outline. The picture stays in your browser: it isn't uploaded or saved. Angled walls aren't found, and busy drawings
+  need some tidying up afterwards.
+- **Floor plans: walls, doors and windows by hand.** The same Walls tool draws, stretches, changes and removes them, with
+  Undo. They show in the 3D view and on printed site sheets.
+- **Floor plans: rooms from walls.** With Draw room, click inside a closed rectangular space to make it a room, with its
+  doors in place.
+- **Fixed:** large buildings ran off the screen in the 3D view.
+
 ## 4.33.0 - 2026-12-15
 
 A small convenience in the DNS Checker. There's nothing you need to do after upgrading.

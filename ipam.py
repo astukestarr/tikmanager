@@ -795,15 +795,18 @@ class Ipam:
 
     TURNS = (0, 90, 180, 270)
 
-    def building_plan(self, building_id, floor, rooms, user, outline=None, entrances=None, fixtures=None, removed=None):
+    def building_plan(self, building_id, floor, rooms, user, outline=None, entrances=None, fixtures=None, removed=None, walls=None):
         """Save one floor's plan from the floor plan editor: every room's spot and turn, its size where it was drawn or
-        resized, its name, and new rooms drawn on the plan (no id; created on that floor with no rack). Everything is
+        resized, its name, and new rooms drawn on the plan (no id; created on that floor with no rack). `walls` replaces
+        the walls drawn on that floor (None: leave them; []: none). Everything is
         checked before anything is written, so a bad room leaves the floor as it was."""
         bid = int(building_id)
-        bl = self.db.one("SELECT location_id, floors, basements, width_cm, depth_cm, outline FROM ipam_buildings WHERE id=?", (bid,))
+        bl = self.db.one("SELECT location_id, floors, basements, width_cm, depth_cm, outline, walls FROM ipam_buildings WHERE id=?", (bid,))
         if not bl:
             raise IpamError("That building doesn't exist.")
         floor = self._room_floor({"floor": floor}, bl)
+        if walls is not None:
+            walls = self._check_walls(walls)
         shape = self._outline(bl["outline"])
         new_shape = False
         if outline is not None:   # [] clears it (back to a plain rectangle); a list of points sets it
@@ -867,6 +870,13 @@ class Ipam:
         if entrances is not None:
             self.db.run("UPDATE ipam_buildings SET entrances=?, updated_at=? WHERE id=?", (json.dumps(entrances) if entrances else None, now, bid))
             changed.append("entrances")
+        if walls is not None:
+            every = self._walls(bl["walls"])
+            every.pop(str(floor), None)
+            if walls:
+                every[str(floor)] = walls
+            self.db.run("UPDATE ipam_buildings SET walls=?, updated_at=? WHERE id=?", (json.dumps(every, separators=(",", ":")) if every else None, now, bid))
+            changed.append(f"{len(walls)} walls, doors and windows")
         for rid, row in plan:
             if rid:
                 self.db.run(f"UPDATE ipam_rooms SET {', '.join(f'{k}=?' for k in row)}, updated_at=? WHERE id=?", (*row.values(), now, rid))
@@ -1065,6 +1075,10 @@ class Ipam:
                 if dx or dy:
                     self.db.run("UPDATE ipam_rooms SET pos_x_cm=pos_x_cm+?, pos_y_cm=pos_y_cm+?, updated_at=? WHERE building_id=? AND pos_x_cm IS NOT NULL AND pos_y_cm IS NOT NULL", (dx, dy, now, bid))
                     self.db.run("UPDATE ipam_fixtures SET x_cm=x_cm+?, y_cm=y_cm+?, updated_at=? WHERE building_id=?", (dx, dy, now, bid))
+                    every = self._walls(self.db.one("SELECT walls FROM ipam_buildings WHERE id=?", (bid,))["walls"])
+                    if every:
+                        moved = {f: [[round(w[0] + dx, 1), round(w[1] + dy, 1), round(w[2] + dx, 1), round(w[3] + dy, 1), w[4]] for w in ws] for f, ws in every.items()}
+                        self.db.run("UPDATE ipam_buildings SET walls=? WHERE id=?", (json.dumps(moved, separators=(",", ":")), bid))
                 changed.append("new shape for " + mine[bid])
             sets = {"site_x_cm": x, "site_y_cm": y, "site_turn": t, "updated_at": now, **shape}
             self.db.run(f"UPDATE ipam_buildings SET {', '.join(f'{k}=?' for k in sets)} WHERE id=?", (*sets.values(), bid))
@@ -1108,6 +1122,29 @@ class Ipam:
                         "width": self._num(d.get("width") or 90, f"{name}: door width", 40, 1000),
                         "swing": d.get("swing") if d.get("swing") in self.SWINGS else "in"})
         return json.dumps(out)
+
+    def _check_walls(self, walls):
+        """Walls from the floor plan editor: [x1, y1, x2, y2, kind] in cm from the building's back-left; kind w (wall),
+        d (door) or n (window)."""
+        if not isinstance(walls, list) or len(walls) > 1000:
+            raise IpamError("Up to 1000 walls, doors and windows on a floor.")
+        out = []
+        for w in walls:
+            if not isinstance(w, (list, tuple)) or len(w) != 5 or w[4] not in ("w", "d", "n"):
+                raise IpamError("A wall on the plan isn't complete - reload and try again.")
+            p = [self._num(v, "A wall's position", -100000, 100000) for v in w[:4]]
+            if abs(p[0] - p[2]) + abs(p[1] - p[3]) >= 1:   # (a wall with no length is nothing)
+                out.append([*p, w[4]])
+        return out
+
+    @staticmethod
+    def _walls(raw):
+        """The stored walls of a building -> {floor (text): [[x1, y1, x2, y2, kind], ...]}."""
+        try:
+            v = json.loads(raw) if raw else {}
+        except ValueError:
+            v = {}
+        return v if isinstance(v, dict) else {}
 
     def _check_entrances(self, ents, ring):
         if not ents:
@@ -1415,7 +1452,7 @@ class Ipam:
         where, args = ("WHERE l.org_id=?", (int(org_id),)) if org_id else ("", ())
         locs = self.db.q(f"""SELECT l.id, l.name, l.address, l.org_id, o.name AS org, l.site, l.site_lat, l.site_lon FROM ipam_locations l
             LEFT JOIN orgs o ON o.id=l.org_id {where} ORDER BY l.name""", args)
-        bldgs = self.db.q(f"""SELECT b.id, b.name, b.notes, b.location_id, b.floors, b.basements, b.width_cm, b.depth_cm, b.storey_cm, b.outline, b.entrances,
+        bldgs = self.db.q(f"""SELECT b.id, b.name, b.notes, b.location_id, b.floors, b.basements, b.width_cm, b.depth_cm, b.storey_cm, b.outline, b.entrances, b.walls,
             b.address, b.site_x_cm, b.site_y_cm, b.site_turn FROM ipam_buildings b
             JOIN ipam_locations l ON l.id=b.location_id {where} ORDER BY b.name""", args)
         rooms = self.db.q(f"""SELECT rm.id, rm.name, rm.notes, rm.building_id, rm.width_cm, rm.depth_cm, rm.height_cm, rm.floor,
@@ -1467,7 +1504,7 @@ class Ipam:
         for b in bldgs:
             loc_bldgs[b["location_id"]].append({**{c: b[c] for c in ("id", "name", "notes", "floors", "basements", "width_cm", "depth_cm", "storey_cm",
                                                                       "address", "site_x_cm", "site_y_cm", "site_turn")},
-                                               "outline": self._outline(b["outline"]), "entrances": self._json_list(b["entrances"]) or [],
+                                               "outline": self._outline(b["outline"]), "entrances": self._json_list(b["entrances"]) or [], "walls": self._walls(b["walls"]),
                                                "rooms": bldg_rooms[b["id"]]})
         loc_gear = by(locs, "id")
         for f in self.db.q(f"""SELECT f.id, f.location_id, f.building_id, f.floor, f.kind, f.name, f.model, f.mount, f.x_cm, f.y_cm, f.z_cm, f.turn,

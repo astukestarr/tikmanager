@@ -1394,7 +1394,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"id": ipam.room_save(b, who)})
             if m := re.fullmatch(r"/api/ipam/buildings/(\d+)/plan", path):   # the floor plan editor: rooms drawn, moved, resized
                 created, changed = ipam.building_plan(int(m.group(1)), b.get("floor"), b.get("rooms"), who, b.get("outline"), b.get("entrances"),
-                                                      b.get("fixtures"), b.get("fixtures_removed"))
+                                                      b.get("fixtures"), b.get("fixtures_removed"), b.get("walls"))
                 db.audit(who, "ipam floor plan saved", f"building {m.group(1)}", self.client_ip(),
                          detail=", ".join(changed) + (f" ({len(created)} new)" if created else ""))
                 return self.json({"ok": True, "created": created})

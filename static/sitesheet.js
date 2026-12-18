@@ -101,12 +101,13 @@ window.SiteSheet = (function () {
   // One floor, or with `focus` a close-up of one of its rooms. Returns { S, close }: the drawing, and the rooms too small on
   // it for what's in them - their racks and equipment are left to a close-up of their own.
   function drawFloor(b, f, rooms, fx, tags, focus) {
-    const L = P().bldgLayout(b), doors = P().floorDoors(b, f), ring = P().ringOf(b);
+    const L = P().bldgLayout(b), drawn = P().wallsOn(b, f), doors = P().openTo(b, f, P().floorDoors(b, f)), ring = P().ringOf(b);
     const at = (r) => { const s = L.spots[r.id], z = L.size[r.id], t = s.turn === 90 || s.turn === 270; return { s, z, w: t ? z.d : z.w, d: t ? z.w : z.d }; };   // its spot, and its size as it's turned
     let x1 = 0, y1 = 0, x2 = ring ? L.W : 0, y2 = ring ? L.D : 0;
     const take = (a, e, g, h) => { x1 = Math.min(x1, a); y1 = Math.min(y1, e); x2 = Math.max(x2, g); y2 = Math.max(y2, h); };
     rooms.forEach((r) => { const { s, w, d } = at(r); take(s.x - w / 2, s.y - d / 2, s.x + w / 2, s.y + d / 2); });
     fx.forEach((q) => take(q.x_cm, q.y_cm, q.x_cm, q.y_cm));
+    drawn.forEach(([a, e, g, h]) => take(Math.min(a, g), Math.min(e, h), Math.max(a, g), Math.max(e, h)));
     if (focus) { const { s, w, d } = at(focus), m = 45; x1 = s.x - w / 2 - m; y1 = s.y - d / 2 - m; x2 = s.x + w / 2 + m; y2 = s.y + d / 2 + m; }
     const c = focus ? canvas(x1, y1, x2, y2, 325, 300) : canvas(x1, y1, x2, y2), marks = [], home = {};   // home: equipment -> the room it's in
     gearMarks(fx).forEach((m, i) => { const r = rooms.find((q) => { const { s, w, d } = at(q); return Math.abs(m.x - s.x) <= w / 2 + 25 && Math.abs(m.y - s.y) <= d / 2 + 25; }); home[i] = r?.id; });
@@ -114,7 +115,7 @@ window.SiteSheet = (function () {
     const close = focus ? [] : rooms.filter((r) => { const { w, d } = at(r); return has(r) && (w * c.s < 110 || d * c.s < 75); });
     if (ring) {
       svg("polygon", { points: pts(ring), class: "ss-slab" }, c.S);
-      ring.forEach((p, i) => {   // the outside wall, open at the entrances
+      if (!drawn.length) ring.forEach((p, i) => {   // the outside wall, open at the entrances (walls drawn on the plan include it)
         const q = ring[(i + 1) % ring.length], len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, u = [(q[0] - p[0]) / len, (q[1] - p[1]) / len];
         P().wallRuns(len, (b.entrances || []).filter((e) => e.edge === i)).forEach(([a, z]) =>
           svg("line", { x1: p[0] + u[0] * a, y1: p[1] + u[1] * a, x2: p[0] + u[0] * z, y2: p[1] + u[1] * z, class: "ss-wall", "stroke-width": c.px(3) }, c.S));
@@ -135,6 +136,7 @@ window.SiteSheet = (function () {
         if (!close.includes(r) && (!focus || focus === r)) marks.push({ x: s.x + lx * co - ly * si, y: s.y + lx * si + ly * co, no: tags[k.id], color: "#252b34", square: true });
       });
     });
+    drawn.forEach(([a, e, g, h, k]) => { if (k !== "d") svg("line", { x1: a, y1: e, x2: g, y2: h, class: k === "n" ? "ss-win" : "ss-wall", "stroke-width": c.px(k === "n" ? 1.2 : 2.2) }, c.S); });   // a door is a gap
     const all = marks.concat(gearMarks(fx).filter((m, i) => (focus ? home[i] === focus.id : !close.some((r) => r.id === home[i]))));
     if (!focus) rooms.forEach((r) => {   // names over everything, where no marker covers them: the middle, else further to the front or back
       const { s, w, d } = at(r), half = Math.min(w * 0.46, c.px(r.name.length * 3.3)) + c.px(9), tall = c.px(16);
@@ -187,7 +189,7 @@ window.SiteSheet = (function () {
     let first = true;
     if (opt.floors) for (const f of P().levelsOf(b)) {
       const rooms = b.rooms.filter((r) => onFloor(b, r) === f), fx = (loc.fixtures || []).filter((q) => q.building_id === b.id && (q.floor || 1) === f);
-      if (!rooms.length && !fx.length) continue;
+      if (!rooms.length && !fx.length && !P().wallsOn(b, f).length) continue;
       const sec = el("section", "ss-floor" + (first ? "" : " next")); first = false;
       if (ml) sec.appendChild(el("h3", null, P().floorName(b, f)));
       const plan = drawFloor(b, f, rooms, fx, tags); sec.appendChild(plan.S);
@@ -244,7 +246,7 @@ window.SiteSheet = (function () {
         [b.name, b.address, (b.floors || 1) + (b.basements ? " + " + plural(b.basements, "basement") : ""), b.rooms.length, racksOf(b).length, unitsIn(b)])));
     }
     // a building with no rooms placed and nothing in it yet doesn't get a page of its own
-    const worth = (b) => only || racksOf(b).some((x) => x.k.units.length || x.k.items.length) || b.rooms.some((r) => r.pos_x_cm != null) || (loc.fixtures || []).some((f) => f.building_id === b.id);
+    const worth = (b) => Object.keys(b.walls || {}).length > 0 || only || racksOf(b).some((x) => x.k.units.length || x.k.items.length) || b.rooms.some((r) => r.pos_x_cm != null) || (loc.fixtures || []).some((f) => f.building_id === b.id);
     const bare = bl.filter((b) => !worth(b));
     bl.filter(worth).forEach((b) => body.appendChild(buildingSheets(b)));
     if (bare.length) body.appendChild(el("p", "ss-sub", "No floor plan or equipment recorded yet in: " + bare.map((b) => b.name).join(", ") + "."));

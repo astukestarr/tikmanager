@@ -506,6 +506,39 @@ window.Loc3D = (function () {
     return out;
   }
 
+  // The walls drawn on a floor plan (or traced from a picture): [[x1, y1, x2, y2, "w" | "d" | "n"], ...] in cm
+  const wallsOn = (b, f) => (b.walls && b.walls[f]) || [];
+  // Where a room's own wall runs along a drawn one, only the drawn one shows (it has the doors and windows): gaps for
+  // wallRuns, by room, on top of `doors` (from floorDoors).
+  function openTo(b, f, doors) {
+    const W = wallsOn(b, f); if (!W.length) return doors;
+    const L = bldgLayout(b), out = {};
+    for (const r of b.rooms) {
+      if (!doors[r.id]) continue;
+      const s = L.spots[r.id], z = L.size[r.id], t = (s.turn || 0) * Math.PI / 180, co = Math.round(Math.cos(t)), si = Math.round(Math.sin(t)), gaps = [];
+      const at = (x, y) => { const p = x - s.x, q = y - s.y; return [p * co + q * si + z.w / 2, -p * si + q * co + z.d / 2]; };   // plan -> the room's own coordinates
+      for (const [x1, y1, x2, y2] of W) {
+        const p = at(x1, y1), q = at(x2, y2), flat = Math.abs(p[1] - q[1]) < 5, up = Math.abs(p[0] - q[0]) < 5; if (flat === up) continue;
+        const i = flat ? 0 : 1, c = (p[1 - i] + q[1 - i]) / 2, a = Math.min(p[i], q[i]), e = Math.max(p[i], q[i]), len = flat ? z.w : z.d, far = flat ? z.d : z.w;
+        if (e < 5 || a > len - 5) continue;
+        const wall = Math.abs(c) <= 25 ? (flat ? "back" : "left") : Math.abs(c - far) <= 25 ? (flat ? "front" : "right") : null;
+        if (wall) gaps.push({ wall, at: (a + e) / 2, width: e - a, swing: "none", shared: true });
+      }
+      out[r.id] = doors[r.id].concat(gaps);
+    }
+    return out;
+  }
+  // the drawn walls of a floor in 3D: walls, windows as a sill with glass above it, a door as a strip on the floor
+  function drawWalls(b, f, x0, y0, z, bs, h) {
+    for (const [x1, y1, x2, y2, k] of wallsOn(b, f)) {
+      const len = Math.hypot(x2 - x1, y2 - y1) * bs, t = 5, g = group(x0 + (x1 + x2) / 2 * bs, y0 + (y1 + y2) / 2 * bs, z, Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI, len, t);
+      if (k === "d") { box({ x: 0, y: 0, z: 1, w: len, d: t, h: 1, color: "#d9892b", sides: "t", parent: g, tip: ["Door", fmtLen(Math.hypot(x2 - x1, y2 - y1)) + " wide"] }); continue; }
+      const low = k === "n" ? h * 0.3 : h;
+      box({ x: 0, y: 0, w: len, d: t, h: low, color: "#7b8799", cls: "wall", parent: g });
+      if (k === "n") box({ x: 0, y: t / 3, z: low, w: len, d: t / 3, h: h - low, color: "#6db3f2", cls: "wall glass", parent: g });
+    }
+  }
+
   // Where each rack of a room stands (cm, from the left / back wall) - its saved spot, or an automatic one along the back
   // wall for racks not placed yet. Also the room's size: measured, or just big enough for an automatic row.
   function roomLayout(r) {
@@ -534,6 +567,7 @@ window.Loc3D = (function () {
       spots[r.id] = { x: r.pos_x_cm, y: r.pos_y_cm, turn: t, placed: true };
       maxR = Math.max(maxR, r.pos_x_cm + fp.w / 2); maxB = Math.max(maxB, r.pos_y_cm + fp.d / 2);
     }
+    for (const ws of Object.values(b.walls || {})) for (const [x1, y1, x2, y2] of ws) { maxR = Math.max(maxR, x1, x2); maxB = Math.max(maxB, y1, y2); }
     const lim = b.width_cm || Infinity, top = maxB ? maxB + G : M; let bottom = maxB;
     const levels = levelsOf(b);
     for (const f of levels) {
@@ -570,7 +604,7 @@ window.Loc3D = (function () {
     return g;
   }
   function sceneBuilding(b) {   // a floor plan (one floor), or every floor stacked: rooms drawn to scale with their racks
-    if (!b.rooms.length && !ringOf(b)) { ground(-240, -160, 480, 320); return { rx: 56, rz: -24, span: 640, empty: "No rooms in this building yet." }; }
+    if (!b.rooms.length && !ringOf(b) && !Object.keys(b.walls || {}).length) { ground(-240, -160, 480, 320); return { rx: 56, rz: -24, span: 640, empty: "No rooms in this building yet." }; }
     const bs = 0.4, L = bldgLayout(b), fsel = shownFloor(b), levels = levelsOf(b);
     const W = L.W * bs, D = L.D * bs, x0 = -W / 2, y0 = -D / 2;
     const shown = fsel == null ? levels : [fsel], storey = (b.storey_cm || 350) * bs;
@@ -580,9 +614,10 @@ window.Loc3D = (function () {
       const slab = box({ x: x0, y: y0, z, w: W, d: D, h: 4, color: f < 0 ? "#aab4c3" : "#b9c3d1", cls: fsel == null ? "slab" : "", sides: shape ? "t" : "tflrb",
         go: fsel == null ? fk : null, hid: fsel == null ? fk : null, tip: fsel == null ? [floorName(b, f), plural(rooms.length, "room") + " · click to open this floor"] : null });
       if (shape) slab.faces.top.style.clipPath = "polygon(" + shape.map(([x, y]) => x + "px " + y + "px").join(",") + ")";   // an odd-shaped floor
-      const R = ringOf(b);
+      const R = ringOf(b), drawn = wallsOn(b, f).length > 0;
       if (fsel != null && R) {   // the outside walls, with a gap and a mat at each entrance: all round an outline, the back and left of a rectangle
         R.forEach((p, i) => {
+          if (drawn) return;   // the walls drawn on the plan include the outside ones
           if (!shape && (i === 1 || i === 2)) return;   // a rectangle's right and front walls would hide its rooms
           const q = R[(i + 1) % R.length], len = Math.hypot(q[0] - p[0], q[1] - p[1]) * bs, ang = Math.atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI;
           const ents = (b.entrances || []).filter((e) => e.edge === i).map((e) => ({ at: e.at * bs, width: e.width * bs }));
@@ -599,7 +634,8 @@ window.Loc3D = (function () {
         });
       }
       if (fsel == null) label(x0 - 20, y0 + D * 0.6, z + 12, floorName(b, f), [plural(rooms.length, "room")], fk, "dim");
-      const fd = floorDoors(b, f);
+      const fd = openTo(b, f, floorDoors(b, f));
+      drawWalls(b, f, x0, y0, z + 4, bs, fsel == null ? 22 : 30);
       fixturesOn(path[0], b, f).forEach((x) => drawFixture(x, x0 + x.x_cm * bs, y0 + x.y_cm * bs, z + 4, bs));
       rooms.forEach((r) => {
         const sp = L.spots[r.id], lay = L.size[r.id].lay;
@@ -610,7 +646,7 @@ window.Loc3D = (function () {
     if (b.width_cm && fsel != null) { label(0, y0 + D + 30, 0, fmtLen(b.width_cm), ["width"], null, "dim"); label(x0 + W + 40, 0, 0, fmtLen(b.depth_cm), ["length"], null, "dim"); }
     const H = (shown.length - 1) * storey;
     view.panZ = H / 2;
-    return fsel == null && shown.length > 1 ? { rx: 64, rz: -28, span: Math.max(W, D) * 1.2 + H + 200, top: "60%" } : { rx: 56, rz: -24, span: Math.max(W, D) + 160 };
+    return fsel == null && shown.length > 1 ? { rx: 64, rz: -28, span: Math.max(W, D) * 1.2 + H + 200, top: "60%" } : { rx: 56, rz: -24, span: Math.max(W, D) * 1.12 + 120, persp: Math.max(1700, Math.max(W, D) * 2) + "px" };   // a big building seen from further off, or its near corner fills the view
   }
 
   function sceneRoom(r) {
@@ -848,7 +884,7 @@ window.Loc3D = (function () {
     planHost = el("div", "fp-host"); left.appendChild(planHost);
     crumbsBar.querySelector(".l3-lvl").textContent = "Floor plan";
     FloorPlan.open({ host: planHost, side, bldg: { id: b.id, name: b.name, width_cm: b.width_cm, depth_cm: b.depth_cm, outline: b.outline, entrances: b.entrances },
-      floor: f, floorLabel: multiLevel(b) ? floorName(b, f) : "", extent: { w: L.W, d: L.D }, rooms, ghosts, devices, fixtures: fixturesOn(path[0], b, f),
+      walls: wallsOn(b, f), floor: f, floorLabel: multiLevel(b) ? floorName(b, f) : "", extent: { w: L.W, d: L.D }, rooms, ghosts, devices, fixtures: fixturesOn(path[0], b, f),
       ghostLabel: below == null ? "" : below < 0 ? "the " + floorName(b, below).toLowerCase() : floorName(b, below).toLowerCase(),
       onClose: (saved) => { planHost?.remove(); planHost = null; stage.hidden = false; side.onclick = null; side.onchange = null; if (saved) show(path.map((p) => p.id)); else render(); } });
   }
@@ -1387,6 +1423,6 @@ window.Loc3D = (function () {
   // the floor the building view shows (for + Room's default floor), or null
   function floor() { const b = path[1]; return b && path.length === 2 ? shownFloor(b) : null; }
   // the same layout and names for the printable sheets (sitesheet.js)
-  const plan = { bldgLayout, siteLayout, footOn, floorDoors, levelsOf, multiLevel, floorName, floorOf, ringOf, footprint, wallRuns, rackKind, uSpan, LINK_MEDIA };
+  const plan = { bldgLayout, siteLayout, footOn, floorDoors, wallsOn, openTo, levelsOf, multiLevel, floorName, floorOf, ringOf, footprint, wallRuns, rackKind, uSpan, LINK_MEDIA };
   return { plan, show, open, leave, devices, link, here, floor };
 })();

@@ -620,6 +620,16 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .fp-pt.sel { fill: #2f7cf6; }
 .fp-pt.first { fill: #2f7cf6; cursor: pointer; }
 .fp-mid { fill: #2f7cf6; fill-opacity: .25; stroke: #2f7cf6; cursor: copy; }
+.fp-img { opacity: .6; pointer-events: none; }
+.fp-w { fill: none; stroke-linecap: butt; pointer-events: none; }
+.fp-w-w { stroke: #2d5f96; } .fp-w-d { stroke: #f08a1c; } .fp-w-n { stroke: #58aefc; }
+.fp-w.sel { stroke: #d99a00; }
+.fp-w-hit { fill: none; stroke: transparent; cursor: pointer; }
+.fp-draft { fill: rgba(46, 157, 91, .12); pointer-events: none; }
+.fp-pic { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+.fp-check { display: flex; gap: 6px; align-items: center; margin-top: 10px; font-size: 13px; }
+.l3-box.wall.glass .l3-face { opacity: .6; }
+.ss-win { stroke: #4a90d9; }
 .fp-hint { position: absolute; left: 12px; bottom: 10px; font-size: 12px; color: var(--muted); background: var(--panel);
   padding: 3px 8px; border-radius: 6px; box-shadow: 0 0 0 1px var(--border); pointer-events: none; }
 .fp-zoom { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 4px; }
