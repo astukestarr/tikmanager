@@ -36,6 +36,8 @@ window.Loc3D = (function () {
   let fitZoom = 1, labels = [], busy = false, bound = false;
   let gear = null;      // Equipment (room view): { room, W, D, H, o: the room on its floor plan, st, T: the shared tool, els }
   let arrange = null;   // Arrange racks (room view): { room, W, D, items: {rackId: {x, y, facing}}, sel, els: {rackId: group} }
+  let tallWalls = false;   // a building's walls at their real height, or cut down low to see into the rooms (kept in this browser)
+  try { tallWalls = localStorage.getItem("tm.ipam.walls") === "full"; } catch { /* private window */ }
   let floorSel = {};    // building id -> the floor its view shows (null / absent = all floors, stacked)
 
   // ---- data helpers ------------------------------------------------------------------------------------------
@@ -522,20 +524,28 @@ window.Loc3D = (function () {
         const i = flat ? 0 : 1, c = (p[1 - i] + q[1 - i]) / 2, a = Math.min(p[i], q[i]), e = Math.max(p[i], q[i]), len = flat ? z.w : z.d, far = flat ? z.d : z.w;
         if (e < 5 || a > len - 5) continue;
         const wall = Math.abs(c) <= 25 ? (flat ? "back" : "left") : Math.abs(c - far) <= 25 ? (flat ? "front" : "right") : null;
-        if (wall) gaps.push({ wall, at: (a + e) / 2, width: e - a, swing: "none", shared: true });
+        if (wall) gaps.push({ wall, at: (a + e) / 2, width: e - a, swing: "none", shared: true, drawn: true });
       }
       out[r.id] = doors[r.id].concat(gaps);
     }
     return out;
   }
+  // a full-height wall carries on above its doors: the bottom of that piece (scene px from the floor), or null for low walls
+  const overDoor = (h, bs) => (tallWalls && h > 220 * bs ? 210 * bs : null);
   // the drawn walls of a floor in 3D: walls, windows as a sill with glass above it, a door as a strip on the floor
-  function drawWalls(b, f, x0, y0, z, bs, h) {
-    for (const [x1, y1, x2, y2, k] of wallsOn(b, f)) {
+  // h: how high the floor's walls are drawn; at full height a wall with a height of its own has that (no higher than the
+  // next floor, when there is one)
+  function drawWalls(b, f, x0, y0, z, bs, floorH) {
+    for (const [x1, y1, x2, y2, k, own] of wallsOn(b, f)) {
+      const h = tallWalls && own ? (multiLevel(b) ? Math.min(own * bs, floorH) : own * bs) : floorH, top = overDoor(h, bs);
       const len = Math.hypot(x2 - x1, y2 - y1) * bs, t = 5, g = group(x0 + (x1 + x2) / 2 * bs, y0 + (y1 + y2) / 2 * bs, z, Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI, len, t);
-      if (k === "d") { box({ x: 0, y: 0, z: 1, w: len, d: t, h: 1, color: "#d9892b", sides: "t", parent: g, tip: ["Door", fmtLen(Math.hypot(x2 - x1, y2 - y1)) + " wide"] }); continue; }
-      const low = k === "n" ? h * 0.3 : h;
-      box({ x: 0, y: 0, w: len, d: t, h: low, color: "#7b8799", cls: "wall", parent: g });
-      if (k === "n") box({ x: 0, y: t / 3, z: low, w: len, d: t / 3, h: h - low, color: "#6db3f2", cls: "wall glass", parent: g });
+      if (k === "d") { box({ x: 0, y: 0, z: 1, w: len, d: t, h: 1, color: "#d9892b", sides: "t", parent: g, tip: ["Door", fmtLen(Math.hypot(x2 - x1, y2 - y1)) + " wide"] });
+        if (top) box({ x: 0, y: 0, z: top, w: len, d: t, h: h - top, color: "#7b8799", cls: "wall drawn", parent: g });
+        continue; }
+      const low = k === "n" ? (top ? 90 * bs : Math.min(h * 0.4, 90 * bs)) : h, high = top || h;   // a window from 90 cm up to the height of a door
+      box({ x: 0, y: 0, w: len, d: t, h: low, color: "#7b8799", cls: "wall drawn", parent: g });
+      if (k === "n" && top) box({ x: 0, y: 0, z: top, w: len, d: t, h: h - top, color: "#7b8799", cls: "wall drawn", parent: g });
+      if (k === "n") box({ x: 0, y: t / 3, z: low, w: len, d: t / 3, h: high - low, color: "#6db3f2", cls: "wall glass drawn", parent: g });
     }
   }
 
@@ -589,12 +599,18 @@ window.Loc3D = (function () {
     const g = group(px, py, z, sp.turn || 0, w, d), P = { parent: g };
     box({ x: 0, y: 0, w, d, h: 2, color: "#d6dde7", go, hid: k, ...P,
       tip: [r.name, (measured(r) ? fmtLen(r.width_cm) + " × " + fmtLen(r.depth_cm) + " · " : "") + plural(r.racks.length, "rack") + " · " + plural(unitsOf(r).length, "device")] });
-    const wall = (x, y, ww, dd) => box({ x, y, z: 2, w: ww, d: dd, h: wh, color: "#7b8799", cls: "wall", go, hid: k, ...P });
+    const wall = (x, y, ww, dd, up = 0) => box({ x, y, z: 2 + up, w: ww, d: dd, h: wh - up, color: "#7b8799", cls: "wall", go, hid: k, ...P });
     const doors = opts.doors || doorsOf(r, lay.W), on = (wl) => doors.filter((x) => x.wall === wl);
     wallRuns(lay.W, on("back")).forEach(([a, b]) => wall(a * bs, 0, (b - a) * bs, 4));          // walls, with a gap for each door
     wallRuns(lay.W, on("front")).forEach(([a, b]) => wall(a * bs, d - 4, (b - a) * bs, 4));
     wallRuns(lay.D, on("left")).forEach(([a, b]) => wall(0, a * bs, 4, (b - a) * bs));
     wallRuns(lay.D, on("right")).forEach(([a, b]) => wall(w - 4, a * bs, 4, (b - a) * bs));
+    const top = overDoor(wh, bs);
+    if (top) doors.filter((x) => !x.drawn).forEach((x) => {   // the wall above each door
+      const a = Math.max(0, x.at - x.width / 2) * bs, up = x.wall === "left" || x.wall === "right", b = Math.min(up ? lay.D : lay.W, x.at + x.width / 2) * bs;
+      if (b - a < 1) return;
+      if (up) wall(x.wall === "left" ? 0 : w - 4, a, 4, b - a, top); else wall(a, x.wall === "back" ? 0 : d - 4, b - a, 4, top);
+    });
     r.racks.forEach((kk) => {
       const s = lay.spots[kk.id], fp = footprint(kk, s.facing), dm = rackDims(kk);
       box({ x: (s.x - fp.w / 2) * bs, y: (s.y - fp.d / 2) * bs, z: 2 + (kk.floor_gap_cm || 0) * bs, w: fp.w * bs, d: fp.d * bs, h: dm.h * bs, ...P,
@@ -608,6 +624,7 @@ window.Loc3D = (function () {
     const bs = 0.4, L = bldgLayout(b), fsel = shownFloor(b), levels = levelsOf(b);
     const W = L.W * bs, D = L.D * bs, x0 = -W / 2, y0 = -D / 2;
     const shown = fsel == null ? levels : [fsel], storey = (b.storey_cm || 350) * bs;
+    const full = Math.max(storey - 8, 30), wallH = tallWalls ? full : fsel == null ? 22 : 30;
     const shape = b.outline ? b.outline.map(([x, y]) => [x * bs, y * bs]) : null;
     shown.forEach((f, i) => {
       const z = fsel == null ? i * storey : 0, fk = "floor:" + f, rooms = b.rooms.filter((r) => (levels.includes(floorOf(r)) ? floorOf(r) : 1) === f);
@@ -622,7 +639,8 @@ window.Loc3D = (function () {
           const q = R[(i + 1) % R.length], len = Math.hypot(q[0] - p[0], q[1] - p[1]) * bs, ang = Math.atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI;
           const ents = (b.entrances || []).filter((e) => e.edge === i).map((e) => ({ at: e.at * bs, width: e.width * bs }));
           const g = group(x0 + (p[0] + q[0]) / 2 * bs, y0 + (p[1] + q[1]) / 2 * bs, z + 4, ang, len, 6);
-          wallRuns(len, ents).forEach(([a, c]) => box({ x: a, y: 0, w: c - a, d: 6, h: shape ? 16 : 46, color: "#8d99ab", cls: "wall", parent: g }));
+          wallRuns(len, ents).forEach(([a, c]) => box({ x: a, y: 0, w: c - a, d: 6, h: tallWalls ? full : shape ? 16 : 46, color: "#8d99ab", cls: "wall", parent: g }));
+          const top = overDoor(full, bs); if (top) ents.forEach((e) => box({ x: e.at - e.width / 2, y: 0, z: top, w: e.width, d: 6, h: full - top, color: "#8d99ab", cls: "wall", parent: g }));
         });
         (b.entrances || []).forEach((e) => {
           if (e.edge >= R.length) return;
@@ -633,20 +651,20 @@ window.Loc3D = (function () {
           box({ x: 0, y: 0, w: e.width * bs, d: 120 * bs, h: 1, cls: "doormat ent", sides: "t", parent: g, tip: ["Entrance", fmtLen(e.width) + " wide"] });
         });
       }
-      if (fsel == null) label(x0 - 20, y0 + D * 0.6, z + 12, floorName(b, f), [plural(rooms.length, "room")], fk, "dim");
+      if (fsel == null) label(x0 - (tallWalls ? 110 : 20), y0 + D * 0.6, z + 12, floorName(b, f), [plural(rooms.length, "room")], fk, "dim");
       const fd = openTo(b, f, floorDoors(b, f));
-      drawWalls(b, f, x0, y0, z + 4, bs, fsel == null ? 22 : 30);
+      drawWalls(b, f, x0, y0, z + 4, bs, wallH);
       fixturesOn(path[0], b, f).forEach((x) => drawFixture(x, x0 + x.x_cm * bs, y0 + x.y_cm * bs, z + 4, bs));
       rooms.forEach((r) => {
         const sp = L.spots[r.id], lay = L.size[r.id].lay;
-        drawPlanRoom(r, lay, sp, x0 + sp.x * bs, y0 + sp.y * bs, z + 4, bs, { go: true, wallH: fsel == null ? 22 : 30, doors: fd[r.id] });
-        if (fsel != null) label(x0 + sp.x * bs, y0 + sp.y * bs, 140, r.name, [measured(r) ? fmtLen(r.width_cm) + " × " + fmtLen(r.depth_cm) : null, plural(r.racks.length, "rack"), statusPart(r)].filter(Boolean), key("room", r));
+        drawPlanRoom(r, lay, sp, x0 + sp.x * bs, y0 + sp.y * bs, z + 4, bs, { go: true, wallH: tallWalls && r.height_cm ? Math.min(r.height_cm * bs, full) : wallH, doors: fd[r.id] });
+        if (fsel != null) label(x0 + sp.x * bs, y0 + sp.y * bs, tallWalls ? Math.max(140, full + 20) : 140, r.name, [measured(r) ? fmtLen(r.width_cm) + " × " + fmtLen(r.depth_cm) : null, plural(r.racks.length, "rack"), statusPart(r)].filter(Boolean), key("room", r));
       });
     });
-    if (b.width_cm && fsel != null) { label(0, y0 + D + 30, 0, fmtLen(b.width_cm), ["width"], null, "dim"); label(x0 + W + 40, 0, 0, fmtLen(b.depth_cm), ["length"], null, "dim"); }
+    if (b.width_cm && fsel != null) { const up = tallWalls ? Math.max(full, ...wallsOn(b, fsel).map((w) => (w[5] || 0) * bs)) + 25 : 0; label(0, y0 + D + 30, up, fmtLen(b.width_cm), ["width"], null, "dim"); label(x0 + W + 40, 0, up, fmtLen(b.depth_cm), ["length"], null, "dim"); }
     const H = (shown.length - 1) * storey;
     view.panZ = H / 2;
-    return fsel == null && shown.length > 1 ? { rx: 64, rz: -28, span: Math.max(W, D) * 1.2 + H + 200, top: "60%" } : { rx: 56, rz: -24, span: Math.max(W, D) * 1.12 + 120, persp: Math.max(1700, Math.max(W, D) * 2) + "px" };   // a big building seen from further off, or its near corner fills the view
+    return fsel == null && shown.length > 1 ? { rx: 64, rz: -28, span: Math.max(W, D) * 1.2 + H + 200, top: "60%", persp: Math.max(1700, (Math.max(W, D) + H) * 2) + "px" } : { rx: 56, rz: -24, span: Math.max(W, D) * 1.12 + 120, persp: Math.max(1700, Math.max(W, D) * 2) + "px" };   // a big building seen from further off, or its near corner fills the view
   }
 
   function sceneRoom(r) {
@@ -882,8 +900,8 @@ window.Loc3D = (function () {
     const ghosts = below == null ? [] : b.rooms.filter((r) => on(r, below)).map((r) => ({ name: r.name, cx: L.spots[r.id].x, cy: L.spots[r.id].y, w: L.size[r.id].w, d: L.size[r.id].d, turn: L.spots[r.id].turn || 0 }));
     stage.hidden = true; tip.hidden = true;
     planHost = el("div", "fp-host"); left.appendChild(planHost);
-    crumbsBar.querySelector(".l3-lvl").textContent = "Floor plan";
-    FloorPlan.open({ host: planHost, side, bldg: { id: b.id, name: b.name, width_cm: b.width_cm, depth_cm: b.depth_cm, outline: b.outline, entrances: b.entrances },
+    crumbsBar.querySelector(".l3-lvl").textContent = "Floor plan"; crumbsBar.querySelector("[data-l3walls]")?.parentNode.remove();
+    FloorPlan.open({ host: planHost, side, bldg: { id: b.id, name: b.name, width_cm: b.width_cm, depth_cm: b.depth_cm, storey_cm: b.storey_cm, outline: b.outline, entrances: b.entrances },
       walls: wallsOn(b, f), floor: f, floorLabel: multiLevel(b) ? floorName(b, f) : "", extent: { w: L.W, d: L.D }, rooms, ghosts, devices, fixtures: fixturesOn(path[0], b, f),
       ghostLabel: below == null ? "" : below < 0 ? "the " + floorName(b, below).toLowerCase() : floorName(b, below).toLowerCase(),
       onClose: (saved) => { planHost?.remove(); planHost = null; stage.hidden = false; side.onclick = null; side.onchange = null; if (saved) show(path.map((p) => p.id)); else render(); } });
@@ -976,6 +994,13 @@ window.Loc3D = (function () {
     });
     return seg;
   }
+  function wallsToggle() {
+    const seg = el("div", "seg-toggle l3-units"); seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Wall height");
+    [[false, "Low walls", "Cut the walls down to see into the rooms"], [true, "Full height", "Show the walls at the building's real floor height"]].forEach(([v, t, ti]) => {
+      const b = el("button", v === tallWalls ? "on" : null, t); b.type = "button"; b.title = ti; b.dataset.l3walls = v ? "full" : "low"; seg.appendChild(b);
+    });
+    return seg;
+  }
   function renderCrumbs() {
     crumbsBar.textContent = "";
     const add = (txt, idx, cur) => {
@@ -987,6 +1012,7 @@ window.Loc3D = (function () {
     path.forEach((p, i) => add(p.name, i + 1, i === path.length - 1));
     const c = current(), fl = path.length === 2 && multiLevel(c) && shownFloor(c) != null ? floorName(c, shownFloor(c)) : null;
     crumbsBar.appendChild(el("span", "l3-lvl", arrange ? "Arranging racks" : gear ? "Equipment" : fl || LEVELS[path.length] + " view"));
+    if (path.length === 2 && !planHost) crumbsBar.appendChild(wallsToggle());
     crumbsBar.appendChild(unitsToggle());
     crumbsBar.appendChild(locViewToggle());
   }
@@ -1262,6 +1288,7 @@ window.Loc3D = (function () {
         else { view.rz += a === "rotl" ? -45 : 45; applyCam(); }
         return;
       }
+      const wl = e.target.closest("[data-l3walls]"); if (wl) { tallWalls = wl.dataset.l3walls === "full"; try { localStorage.setItem("tm.ipam.walls", wl.dataset.l3walls); } catch { /* private window */ } return rerenderKeepView(); }
       const un = e.target.closest("[data-l3units]"); if (un) { await setLenUnits(un.dataset.l3units); return rerenderKeepView(); }
       if (gear && side.contains(e.target)) {
         if (e.target.closest("[data-l3gearsave]")) return saveGear();

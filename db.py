@@ -515,7 +515,7 @@ CREATE TABLE IF NOT EXISTS ipam_buildings (           -- a building at a locatio
   width_cm REAL, depth_cm REAL, storey_cm REAL,         -- footprint (left->right, back->front) and floor-to-floor height; NULL = not measured
   outline TEXT,                                         -- an odd-shaped building's outline: JSON [[x, y], ...] in cm from the back-left; NULL = a rectangle
   entrances TEXT,                                       -- doors in the outside wall: JSON [{edge, at, width}] (edge i runs from corner i to i+1); NULL = none
-  walls TEXT,                                           -- walls drawn on its floor plans (or traced from a picture): JSON {floor: [[x1, y1, x2, y2, w|d|n], ...]} in cm; d = door, n = window
+  walls TEXT,                                           -- walls drawn on its floor plans (or traced from a picture): JSON {floor: [[x1, y1, x2, y2, w|d|n, height?], ...]} in cm; d = door, n = window
   address TEXT,                                         -- its own street address, when it differs from its location's (a campus)
   site_x_cm REAL, site_y_cm REAL,                       -- its centre on the location's site plan (cm from the plan's origin); NULL = not placed
   site_turn REAL NOT NULL DEFAULT 0                     -- turned on the site plan, degrees clockwise

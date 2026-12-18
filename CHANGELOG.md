@@ -3,6 +3,18 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.34.0-beta.2 - 2026-12-18
+
+- **3D buildings: Low walls or Full height.** A new switch at the top of a building's 3D view. Low walls (as before) lets
+  you see into the rooms; Full height draws the walls at the building's Floor to floor height (Edit building), with wall
+  above the doors. Your browser remembers which you picked.
+- **Floor plans: a height for each wall.** In Floor plan > Walls, pick one or more walls and type their height, for example
+  9' offices inside a taller shop. It shows in 3D with Full height picked. Doors and windows have their own height too.
+- **Floor plans: change several walls at once.** Shift+click adds a wall to the selection, Shift+drag picks everything in a
+  box, and there are Select all and Select inside walls buttons.
+- **Fixed:** tall buildings with their floors stacked ran off the screen in 3D, and clicking a drawn wall now selects the
+  room behind it.
+
 ## 4.34.0-beta.1 - 2026-12-18
 
 - **Floor plans: draw the walls from a picture.** In a building's Floor plan, pick Walls, then Pick a picture (PNG, JPEG

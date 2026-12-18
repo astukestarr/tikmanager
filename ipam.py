@@ -1077,7 +1077,7 @@ class Ipam:
                     self.db.run("UPDATE ipam_fixtures SET x_cm=x_cm+?, y_cm=y_cm+?, updated_at=? WHERE building_id=?", (dx, dy, now, bid))
                     every = self._walls(self.db.one("SELECT walls FROM ipam_buildings WHERE id=?", (bid,))["walls"])
                     if every:
-                        moved = {f: [[round(w[0] + dx, 1), round(w[1] + dy, 1), round(w[2] + dx, 1), round(w[3] + dy, 1), w[4]] for w in ws] for f, ws in every.items()}
+                        moved = {f: [[round(w[0] + dx, 1), round(w[1] + dy, 1), round(w[2] + dx, 1), round(w[3] + dy, 1), *w[4:]] for w in ws] for f, ws in every.items()}
                         self.db.run("UPDATE ipam_buildings SET walls=? WHERE id=?", (json.dumps(moved, separators=(",", ":")), bid))
                 changed.append("new shape for " + mine[bid])
             sets = {"site_x_cm": x, "site_y_cm": y, "site_turn": t, "updated_at": now, **shape}
@@ -1125,16 +1125,16 @@ class Ipam:
 
     def _check_walls(self, walls):
         """Walls from the floor plan editor: [x1, y1, x2, y2, kind] in cm from the building's back-left; kind w (wall),
-        d (door) or n (window)."""
+        d (door) or n (window). A sixth value is that piece's own height; without it, it's as high as the floor."""
         if not isinstance(walls, list) or len(walls) > 1000:
             raise IpamError("Up to 1000 walls, doors and windows on a floor.")
         out = []
         for w in walls:
-            if not isinstance(w, (list, tuple)) or len(w) != 5 or w[4] not in ("w", "d", "n"):
+            if not isinstance(w, (list, tuple)) or len(w) not in (5, 6) or w[4] not in ("w", "d", "n"):
                 raise IpamError("A wall on the plan isn't complete - reload and try again.")
             p = [self._num(v, "A wall's position", -100000, 100000) for v in w[:4]]
             if abs(p[0] - p[2]) + abs(p[1] - p[3]) >= 1:   # (a wall with no length is nothing)
-                out.append([*p, w[4]])
+                out.append([*p, w[4]] + ([self._num(w[5], "A wall's height", 50, 2000)] if len(w) == 6 and w[5] is not None else []))
         return out
 
     @staticmethod

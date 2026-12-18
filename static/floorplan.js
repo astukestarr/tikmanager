@@ -191,13 +191,14 @@ window.FloorPlan = (function () {
   }
 
   // ---- walls: drawn by hand, or traced from a picture of the plan (wallscan.js) ------------------------------------------
-  // st.walls: [[x1, y1, x2, y2, "w" | "d" | "n"], ...] in cm (d = door, n = window). st.scan: a picture being traced, not
+  // st.walls: [[x1, y1, x2, y2, "w" | "d" | "n", height?], ...] in cm (d = door, n = window; no height: as high as the
+  // floor). st.picked: the ones selected (the same arrays). st.scan: a picture being traced, not
   // used yet: { found (from WallScan.scan), ring, k (cm per pixel), outline (use its shape?), measure }. st.img: the picture
   // behind the plan { url, w, h, k, x, y }. The picture stays in this browser: it's never sent to the server or saved.
   const KIND = { wall: "w", door: "d", window: "n" }, KIND_NAME = { w: "Wall", d: "Door", n: "Window" };
   const flatW = (w) => Math.abs(w[1] - w[3]) < 1, upW = (w) => Math.abs(w[0] - w[2]) < 1, lenW = (w) => Math.hypot(w[2] - w[0], w[3] - w[1]);
   function undoPoint() { st.wallsUndo.push(JSON.stringify(st.walls)); if (st.wallsUndo.length > 60) st.wallsUndo.shift(); st.wallsChanged = true; st.dirty = true; }
-  function undoWalls() { const p = st.wallsUndo.pop(); if (!p) return; st.walls = JSON.parse(p); st.selWall = null; st.wallsChanged = true; st.dirty = true; draw(); side(); }
+  function undoWalls() { const p = st.wallsUndo.pop(); if (!p) return; st.walls = JSON.parse(p); st.picked = []; st.wallsChanged = true; st.dirty = true; draw(); side(); }
   // the traced walls at the current scale, with the building's back-left corner where the plan has it
   function draftWalls() {
     const s = st.scan, seg = s.found.walls, R = s.outline && s.ring ? s.ring : seg.flatMap((w) => (w.o === "h" ? [[w.a, w.c], [w.b, w.c]] : [[w.c, w.a], [w.c, w.b]]));
@@ -229,7 +230,7 @@ window.FloorPlan = (function () {
       if (have) { s.k = have / (b - a); s.from = "the building's width on record"; }
       else if (doors.length > 1) { s.k = doorCm / doors[doors.length >> 1]; s.from = "its doors, taken to be " + fmtLen(doorCm) + " wide"; }
       else { s.k = 3000 / (b - a); s.from = "nothing but a guess"; }
-      st.scan = s; st.img = { url, w: c.width, h: c.height }; st.showImg = true; st.selWall = null; st.wallKind = null; fit();
+      st.scan = s; st.img = { url, w: c.width, h: c.height }; st.showImg = true; st.picked = []; st.wallKind = null; fit();
     } catch (e) { toast(e.message); } finally { if (st === mine) { st.busy = false; draw(); side(); } }
   }
   function useScan() {
@@ -269,7 +270,7 @@ window.FloorPlan = (function () {
     const i = flatW(n) ? 0 : upW(n) ? 1 : -1, tol = Math.max(25, 10 / st.view.s); if (i < 0) { st.walls.push(n); return n; }
     const c = n[1 - i], host = st.walls.filter((w) => (i ? upW(w) : flatW(w)) && Math.abs(w[1 - i] - c) <= tol && Math.min(w[i], w[i + 2]) < Math.max(n[i], n[i + 2]) && Math.max(w[i], w[i + 2]) > Math.min(n[i], n[i + 2]))
       .sort((p, q) => Math.abs(p[1 - i] - c) - Math.abs(q[1 - i] - c))[0];
-    if (host) { n[1 - i] = n[3 - i] = host[1 - i]; }
+    if (host) { n[1 - i] = n[3 - i] = host[1 - i]; if (host[5]) n[5] = host[5]; }
     const a = Math.min(n[i], n[i + 2]), b = Math.max(n[i], n[i + 2]), out = [];
     for (const w of st.walls) {
       const p = Math.min(w[i], w[i + 2]), q = Math.max(w[i], w[i + 2]);
@@ -314,10 +315,12 @@ window.FloorPlan = (function () {
   function drawWallLines(S, px) {
     const list = st.scan ? draftWalls().walls : st.walls, edit = st.tool === "walls" && !st.scan, wide = Math.max(px(3.5), 12);
     if (st.scan && st.scan.outline) svg("polygon", { points: draftWalls().ring.map((p) => p.join(",")).join(" "), class: "fp-draft" }, S);
-    list.forEach((w, i) => svg("path", { d: `M ${w[0]} ${w[1]} L ${w[2]} ${w[3]}`, class: "fp-w fp-w-" + w[4] + (edit && st.selWall === i ? " sel" : ""), "stroke-width": wide }, S));
+    list.forEach((w, i) => svg("path", { d: `M ${w[0]} ${w[1]} L ${w[2]} ${w[3]}`, class: "fp-w fp-w-" + w[4] + (edit && st.picked.includes(w) ? " sel" : ""), "stroke-width": wide }, S));
     if (edit) {
       list.forEach((w, i) => svg("path", { d: `M ${w[0]} ${w[1]} L ${w[2]} ${w[3]}`, class: "fp-w-hit", "data-wall": i, "stroke-width": Math.max(px(12), wide) }, S));
-      const w = list[st.selWall];
+      list.forEach((w) => { if (w[5] && lenW(w) > px(46)) svg("text", { x: (w[0] + w[2]) / 2, y: (w[1] + w[3]) / 2 - px(7), class: "fp-size fp-w-high", "font-size": px(10) }, S).textContent = fmtLen(w[5]) + " high"; });
+      const L = st.lasso; if (L) svg("rect", { x: Math.min(L[0], L[2]), y: Math.min(L[1], L[3]), width: Math.abs(L[2] - L[0]), height: Math.abs(L[3] - L[1]), class: "fp-new", "stroke-width": px(1.5) }, S);
+      const w = st.picked.length === 1 ? st.picked[0] : null;
       if (w) [0, 2].forEach((k) => svg("circle", { cx: w[k], cy: w[k + 1], r: px(6), class: "fp-pt", "data-wend": k, "stroke-width": px(1.5) }, S));
       if (st.newWall) { const n = st.newWall; svg("path", { d: `M ${n[0]} ${n[1]} L ${n[2]} ${n[3]}`, class: "fp-w fp-w-" + n[4] + " sel", "stroke-width": wide }, S);
         svg("text", { x: (n[0] + n[2]) / 2, y: (n[1] + n[3]) / 2 - px(9), class: "fp-size", "font-size": px(12) }, S).textContent = fmtLen(lenW(n)); }
@@ -357,11 +360,16 @@ window.FloorPlan = (function () {
     const seg = el("div", "seg-toggle");
     [[null, "Select"], ["w", "Wall"], ["d", "Door"], ["n", "Window"]].forEach(([k, t]) => { const b = btn(t, "kind:" + (k || "")); b.className = (st.wallKind || null) === k ? "on" : ""; seg.appendChild(b); });
     box.appendChild(seg);
-    const w = st.walls[st.selWall];
-    if (w) {
-      box.appendChild(el("p", "small", KIND_NAME[w[4]] + ", " + fmtLen(lenW(w)) + " long. Make it a:"));
-      acts(...["w", "d", "n"].filter((k) => k !== w[4]).map((k) => btn(KIND_NAME[k], "is:" + k)), btn("Remove", "del"));
-    } else box.appendChild(el("p", "muted small", st.walls.length ? "On this floor: " + count(st.walls) + ". Click one to change it." : "No walls drawn on this floor yet."));
+    const W = st.picked, w = W.length === 1 ? W[0] : null;
+    if (W.length) {
+      box.appendChild(el("p", "small", w ? KIND_NAME[w[4]] + ", " + fmtLen(lenW(w)) + " long." : "Selected: " + count(W) + "."));
+      const hs = [...new Set(W.map((x) => x[5] || 0))], hi = el("input"); hi.dataset.fpf = "wallh"; hi.value = hs.length === 1 && hs[0] ? lenValue(r1(hs[0])) : "";
+      hi.placeholder = hs.length > 1 ? "Different heights" : "As high as the floor (" + fmtLen(st.bldg.storey_cm || 350) + ")"; box.appendChild(fieldRow("Height", hi));
+      box.appendChild(el("p", "muted small", "Leave it empty for the building's floor height. Heights show in 3D with Full height picked."));
+      box.appendChild(el("p", "small", "Make " + (w ? "it a:" : "them:")));
+      acts(...["w", "d", "n"].filter((k) => W.some((x) => x[4] !== k)).map((k) => btn(KIND_NAME[k], "is:" + k)), btn("Remove", "del"));
+    } else box.appendChild(el("p", "muted small", st.walls.length ? "On this floor: " + count(st.walls) + ". Click one to change it. Shift+click picks several, and Shift+drag picks everything in a box." : "No walls drawn on this floor yet."));
+    if (st.walls.length && !st.wallKind) acts(btn("Select all", "all"), btn("Select inside walls", "inner"), ...(W.length ? [btn("Select none", "none")] : []));
     if (st.walls.length) box.appendChild(el("p", "muted small", "To make rooms of them, pick Draw room and click inside a closed space."));
     const pic = el("div", "fp-pic"); pic.appendChild(el("h3", null, "Draw them from a picture"));
     pic.appendChild(el("p", "muted small", "Pick a picture of the floor plan (PNG, JPEG or WebP) and TikManager finds its walls, doors and windows. The picture stays in your browser: it isn't uploaded or saved."));
@@ -371,18 +379,28 @@ window.FloorPlan = (function () {
   }
   function wallClick(t) {   // the side panel's buttons; true when it was one of them
     const k = t.dataset.fpwall; if (!k) return false;
-    const s = st.scan, w = st.walls[st.selWall];
+    const s = st.scan;
     if (k === "file") { st.side.querySelector('[data-fpwallset="file"]').click(); return true; }
     if (k === "use") { useScan(); return true; }
     if (k === "discard") { st.scan = null; st.img = null; st.imgEl = null; fit(); }
     else if (k === "measure") s.measure = []; else if (k === "nomeasure") s.measure = null;
     else if (k === "img") st.showImg = !st.showImg;
     else if (k === "undo") { undoWalls(); return true; }
-    else if (k === "clear") { undoPoint(); st.walls = []; st.selWall = null; }
-    else if (k === "del") { undoPoint(); st.walls.splice(st.selWall, 1); st.selWall = null; }
-    else if (k.startsWith("kind:")) { st.wallKind = k.slice(5) || null; st.selWall = null; }
-    else if (k.startsWith("is:") && w) { undoPoint(); st.walls[st.selWall][4] = k.slice(3); }
+    else if (k === "clear") { undoPoint(); st.walls = []; st.picked = []; }
+    else if (k === "del") { undoPoint(); dropPicked(); }
+    else if (k === "none") st.picked = []; else if (k === "all") st.picked = [...st.walls];
+    else if (k === "inner") { st.picked = st.walls.filter((w) => !onOutside(w)); if (!st.picked.length) toast("No walls inside the building on this floor."); }
+    else if (k.startsWith("kind:")) { st.wallKind = k.slice(5) || null; st.picked = []; }
+    else if (k.startsWith("is:")) { undoPoint(); st.picked.forEach((w) => { w[4] = k.slice(3); }); }
     draw(); side(); return true;
+  }
+  function dropPicked() { st.walls = st.walls.filter((w) => !st.picked.includes(w)); st.picked = []; }
+  // is it part of the building's outside wall? (both ends on the same side of the outline, or - with none - at the plan's edge)
+  function onOutside(w) {
+    let R = st.outline;
+    if (!R) { const x = st.walls.flatMap((q) => [q[0], q[2]]), y = st.walls.flatMap((q) => [q[1], q[3]]), a = Math.min(...x), b = Math.max(...x), c = Math.min(...y), d = Math.max(...y); R = [[a, c], [b, c], [b, d], [a, d]]; }
+    return R.some((p, i) => { const q = R[(i + 1) % R.length], len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, u = [(q[0] - p[0]) / len, (q[1] - p[1]) / len];
+      return [[w[0], w[1]], [w[2], w[3]]].every(([x, y]) => { const g = (x - p[0]) * u[0] + (y - p[1]) * u[1]; return Math.abs((y - p[1]) * u[0] - (x - p[0]) * u[1]) < 20 && g > -20 && g < len + 20; }); });
   }
   function wallDown(e, p, t, base) {
     const s = st.scan, pan = () => { st.drag = { ...base, kind: "pan", vx: st.view.x, vy: st.view.y }; };
@@ -394,7 +412,12 @@ window.FloorPlan = (function () {
     }
     if (t.dataset.wend != null) { undoPoint(); st.drag = { ...base, kind: "wend", k: +t.dataset.wend }; st.svg.setPointerCapture(e.pointerId); return; }
     if (st.wallKind) { const a = wallEnd(p); st.newWall = [...a, ...a, st.wallKind]; st.drag = { ...base, kind: "wnew" }; st.svg.setPointerCapture(e.pointerId); return; }
-    st.selWall = t.dataset.wall != null ? +t.dataset.wall : null; pan(); draw(); side();
+    const hit = t.dataset.wall != null ? st.walls[+t.dataset.wall] : null;
+    if (e.shiftKey) {
+      if (hit) st.picked = st.picked.includes(hit) ? st.picked.filter((w) => w !== hit) : st.picked.concat([hit]);
+      st.lasso = [p.x, p.y, p.x, p.y]; st.drag = { ...base, kind: "lasso" }; st.svg.setPointerCapture(e.pointerId); draw(); return side();
+    }
+    st.picked = hit ? [hit] : []; pan(); draw(); side();
   }
 
   // ---- open / close ------------------------------------------------------------------------------------------------
@@ -404,7 +427,7 @@ window.FloorPlan = (function () {
   function open(opts) {
     st = { ...opts, rooms: opts.rooms.map((r, i) => ({ ...r, key: "r" + (r.id || "n" + i) })), outline: opts.bldg.outline ? opts.bldg.outline.map((p) => [...p]) : null,
       outlineChanged: false, sel: null, selPt: null, selDoor: null, tool: "move", draw: null, drawPts: null, newN: 0, dirty: false, view: null, drag: null,
-      walls: (opts.walls || []).map((w) => [...w]), wallsChanged: false, wallsUndo: [], selWall: null, wallKind: null, newWall: null, scan: null, img: null, showImg: true,
+      walls: (opts.walls || []).map((w) => [...w]), wallsChanged: false, wallsUndo: [], picked: [], lasso: null, wallKind: null, newWall: null, scan: null, img: null, showImg: true,
       ents: (opts.bldg.entrances || []).map((e) => ({ ...e })), entsChanged: false };
     st.gear = Fixtures.tool(st, { draw, side, snap, wall: gearWall });
     for (const r of st.rooms) { r.doors = r.doors ? r.doors.map((d) => ({ ...d })) : defaultDoors(r); fitDoors(r); }
@@ -539,7 +562,7 @@ window.FloorPlan = (function () {
   function hint() {
     const t = st.tool;
     st.hint.textContent = t === "walls" ? (st.scan ? (st.scan.measure ? "Click the two ends of something whose length you know" : "Blue: walls · orange: doors · light blue: windows · drag to pan · scroll to zoom")
-        : st.wallKind ? "Drag from one end to the other · Esc to stop · Ctrl+Z to undo" : "Click a wall to change it · pull its ends · Delete removes it · Ctrl+Z to undo")
+        : st.wallKind ? "Drag from one end to the other · Esc to stop · Ctrl+Z to undo" : "Click a wall to change it · Shift+click or Shift+drag for several · pull its ends · Delete removes · Ctrl+Z to undo")
       : t === "gear" ? "Pick equipment, then click where it goes · drag to move it · R turns it 15° · Delete removes it"
       : t === "doors" ? "Click a room's wall to add a door, or the building's outside wall for an entrance · drag a door along the wall · Delete removes it"
       : t === "room" ? (st.walls.length ? "Click inside a closed space to make it a room, or drag out a rectangle · Esc to stop" : "Drag out a rectangle to draw a room · Esc to stop")
@@ -646,6 +669,11 @@ window.FloorPlan = (function () {
   // a typed value in the side panel
   function typed(inp) {
     const k = inp.dataset.fpf;
+    if (k === "wallh") {
+      const empty = !inp.value.trim(), v = empty ? null : parseLen(inp.value);
+      if (!empty && (v == null || Number.isNaN(v) || v < 50 || v > 2000)) { toast("A wall is between " + fmtLen(50) + " and " + fmtLen(2000) + " high - try " + (lenUnits() === "imperial" ? "9'" : "2.7 m") + "."); return side(); }
+      undoPoint(); st.picked.forEach((w) => { w.length = 5; if (!empty) w.push(v); }); draw(); return side();
+    }
     if (k === "scanw" || k === "scanm") {
       const v = parseLen(inp.value), s = st.scan; if (!s) return;
       if (v == null || Number.isNaN(v) || v < 10) { toast("That isn't a length I can read - try " + (lenUnits() === "imperial" ? "64'" : "19.5 m") + "."); return side(); }
@@ -682,7 +710,7 @@ window.FloorPlan = (function () {
   function setTool(t) {
     if (st.busy) return;
     if (st.scan && t !== "walls") { toast("Pick Use these walls or Discard first."); return; }
-    st.selWall = null; st.newWall = null; st.wallKind = null;
+    st.picked = []; st.newWall = null; st.wallKind = null;
     st.tool = t; st.draw = null; st.drawPts = null; st.hover = null; st.selPt = null; st.selDoor = null;
     if (t === "outline" && !st.outline && !(st.bldg.width_cm && st.bldg.depth_cm)) st.drawPts = [];
     draw(); side();
@@ -813,7 +841,8 @@ window.FloorPlan = (function () {
       if (d.kind === "pan") { st.view.x = d.vx - (e.clientX - d.sx) / st.view.s; st.view.y = d.vy - (e.clientY - d.sy) / st.view.s; return draw(); }
       if (d.kind === "draw") { const to = (v, i) => { const s = stick([v], i); return s == null ? snap(v) : v + s; }; st.draw.x1 = Math.max(0, to(p.x, "x")); st.draw.y1 = Math.max(0, to(p.y, "y")); return draw(); }
       if (d.kind === "wnew") { const n = st.newWall; [n[2], n[3]] = wallEnd(p, n); return draw(); }
-      if (d.kind === "wend") { const w = st.walls[st.selWall]; if (!w) return; const o = d.k ? [w[0], w[1]] : [w[2], w[3]]; [w[d.k], w[d.k + 1]] = wallEnd(p, o, w); return draw(); }
+      if (d.kind === "lasso") { st.lasso[2] = p.x; st.lasso[3] = p.y; return draw(); }
+      if (d.kind === "wend") { const w = st.picked[0]; if (!w) return; const o = d.k ? [w[0], w[1]] : [w[2], w[3]]; [w[d.k], w[d.k + 1]] = wallEnd(p, o, w); return draw(); }
       if (d.kind === "door") {   // slide along the wall, or round the corner onto the room's nearest wall
         const sd = selDoor(); if (!sd) return;
         const q = toLocal(sd.r, p), dist = { back: Math.abs(q.y), front: Math.abs(q.y - sd.r.d), left: Math.abs(q.x), right: Math.abs(q.x - sd.r.w) };
@@ -858,9 +887,14 @@ window.FloorPlan = (function () {
       if (st.gear.up()) return side();
       const d = st.drag; st.drag = null;
       if (!d) return;
+      if (d.kind === "lasso") {
+        const [a, b, c, e] = st.lasso, x1 = Math.min(a, c), x2 = Math.max(a, c), y1 = Math.min(b, e), y2 = Math.max(b, e), m = 5; st.lasso = null;
+        if (d.moved) st.picked = [...new Set(st.picked.concat(st.walls.filter((w) => [w[0], w[2]].every((v) => v >= x1 - m && v <= x2 + m) && [w[1], w[3]].every((v) => v >= y1 - m && v <= y2 + m))))];
+        draw(); return side();
+      }
       if (d.kind === "wnew") {
         const n = st.newWall; st.newWall = null;
-        if (lenW(n) >= 10) { undoPoint(); st.selWall = st.walls.indexOf(putIn(n)); }
+        if (lenW(n) >= 10) { undoPoint(); st.picked = [putIn(n)]; }
         draw(); return side();
       }
       if (d.kind === "draw") {
@@ -884,13 +918,13 @@ window.FloorPlan = (function () {
         if (st.tool === "gear" && st.gear.key(e)) { e.stopImmediatePropagation(); return; }
         if (e.key === "Escape") {
           e.stopImmediatePropagation();
-          if (st.scan) { st.scan.measure = null; } else if (st.newWall) { st.newWall = null; st.drag = null; } else if (st.tool === "walls" && (st.wallKind || st.selWall != null)) { st.wallKind = null; st.selWall = null; }
+          if (st.scan) { st.scan.measure = null; } else if (st.newWall) { st.newWall = null; st.drag = null; } else if (st.tool === "walls" && (st.wallKind || st.picked.length)) { st.wallKind = null; st.picked = []; }
           else if (st.drawPts) { st.drawPts = null; st.hover = null; } else if (st.selDoor) st.selDoor = null; else if (st.tool !== "move") st.tool = "move"; else st.sel = null;
           draw(); side(); return;
         }
         if (st.tool === "walls" && !st.scan) {
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); return undoWalls(); }
-          if ((e.key === "Delete" || e.key === "Backspace") && st.walls[st.selWall]) { e.preventDefault(); undoPoint(); st.walls.splice(st.selWall, 1); st.selWall = null; draw(); return side(); }
+          if ((e.key === "Delete" || e.key === "Backspace") && st.picked.length) { e.preventDefault(); undoPoint(); dropPicked(); draw(); return side(); }
         }
         if (e.key === "Enter" && st.drawPts) { e.preventDefault(); return finishOutline(); }
         if ((e.key === "Delete" || e.key === "Backspace") && st.tool === "outline" && st.selPt != null && st.outline) {
@@ -924,7 +958,7 @@ window.FloorPlan = (function () {
     }) };
     if (st.outlineChanged) body.outline = st.outline || [];
     if (st.entsChanged) body.entrances = st.ents.map((e) => ({ edge: e.edge, at: r1(e.at), width: r1(e.width) }));
-    if (st.wallsChanged) body.walls = st.walls.map((w) => [r1(w[0]), r1(w[1]), r1(w[2]), r1(w[3]), w[4]]);
+    if (st.wallsChanged) body.walls = st.walls.map((w) => [r1(w[0]), r1(w[1]), r1(w[2]), r1(w[3]), w[4], ...(w[5] ? [r1(w[5])] : [])]);
     Object.assign(body, st.gear.body());
     try { await post("/api/ipam/buildings/" + st.bldg.id + "/plan", body); }
     catch (e) { toast(e.message); return; }

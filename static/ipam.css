@@ -624,10 +624,13 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .fp-w { fill: none; stroke-linecap: butt; pointer-events: none; }
 .fp-w-w { stroke: #2d5f96; } .fp-w-d { stroke: #f08a1c; } .fp-w-n { stroke: #58aefc; }
 .fp-w.sel { stroke: #d99a00; }
+.fp-w-high { fill: #2d5f96; } [data-mode="dark"] .fp-w-high { fill: #9cc4ee; }
 .fp-w-hit { fill: none; stroke: transparent; cursor: pointer; }
 .fp-draft { fill: rgba(46, 157, 91, .12); pointer-events: none; }
 .fp-pic { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
 .fp-check { display: flex; gap: 6px; align-items: center; margin-top: 10px; font-size: 13px; }
+/* drawn walls let clicks through to the rooms behind them */
+.l3-box.wall.drawn .l3-face { pointer-events: none; }
 .l3-box.wall.glass .l3-face { opacity: .6; }
 .ss-win { stroke: #4a90d9; }
 .fp-hint { position: absolute; left: 12px; bottom: 10px; font-size: 12px; color: var(--muted); background: var(--panel);
