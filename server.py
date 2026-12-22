@@ -1331,6 +1331,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"types": ipam.device_types()})
             if path == "/api/ipam/locations":
                 return self.json({"locations": ipam.locations(org or q.get("org"))})
+            if path == "/api/ipam/globe":   # the dashboard globe: located places, what's in them, offline routers there
+                return self.json(ipam.globe(org or q.get("org")))
             if path == "/api/ipam/locations/tree":   # the full hierarchy, for the Locations tab's 3D view
                 o = org or q.get("org")
                 return self.json({"locations": ipam.location_tree(o), "links": ipam.tree_links_for(o)})

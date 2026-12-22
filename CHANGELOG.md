@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.39.0-beta.1 - 2026-12-22
+
+A globe of your locations. There's nothing you need to do after upgrading.
+
+- **Locations globe** on My dashboard (Edit layout > + Add widget if you've already arranged your dashboard; it's
+  there by default otherwise). Every IPAM location with a position is a pin, red when a router there is offline. Pick
+  one to fly down to it and see its buildings, rooms, racks and devices. **Go inside** takes you straight into its
+  buildings in 3D. Anyone who can open IPAM sees it, and client users only see their own locations.
+- **A position for each location.** Editing a location in IPAM > Locations now has **Find the address on the map**
+  (only the address is sent, to OpenStreetMap, as on the Site map), or type the latitude and longitude yourself.
+  Locations whose site plan was taken from OpenStreetMap are already placed.
 ## 4.38.1-beta.1 - 2026-12-22
 
 A fix. There's nothing you need to do after upgrading.

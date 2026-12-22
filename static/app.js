@@ -479,15 +479,71 @@ const WIDGETS = [
   { id: "sec-kpis", title: "Security counts", cat: "Security", need: "sec", w: 12, tech: true, render: (c) => secKpis(c.sec) },
   { id: "sec-top-ips", title: "Top addresses trying to get in", cat: "Security", need: "sec", w: 6, tech: true, render: (c) => { const x = c.sec, cc = (a, n) => a ? `<span class="pill fl-cc" title="${esc(n || a)}">${esc(a)}</span>` : ""; return dCard("Top addresses trying to get in (24 hours)", dTable(x.top_ips, [["ip", "Address", (v, r) => `<span class="mono">${esc(v)}</span> ${cc(r.country)}${r.org ? `<div class="muted">${esc(r.org)}</div>` : ""}`], ["n", "Failed"], ["routers", "Routers"], ["last", "Last", (v) => ago(v)]], "No failed sign-ins in the last 24 hours.")); } },
   { id: "sec-cves", title: "Routers with known CVEs", cat: "Security", need: "sec", w: 6, tech: true, render: (c) => dCard("Routers with known CVEs", dTable(c.sec.cves, [["name", "Router", dRouter], ["version", "RouterOS"], ["cves", "CVEs"], ["max", "Worst score", (v) => v != null ? `<span class="pill ${v >= 7 ? "up-failed" : "up-sched"}">${v}</span>` : ""]], "No known CVEs for the RouterOS versions in use.")) },
+  { id: "loc-globe", title: "Locations globe", cat: "Overview", need: "loc", w: 12, ipam: true, render: (c) => locGlobeCard(c.loc) },
   { id: "maint-kpis", title: "Maintenance counts", cat: "Maintenance", need: "maint", w: 12, tech: true, render: (c) => maintKpis(c.maint) },
   { id: "maint-backups", title: "Backup problems", cat: "Maintenance", need: "maint", w: 6, tech: true, render: (c) => dCard("Backup problems", dTable(c.maint.backup_bad, [["name", "Router", dRouter], ["last", "Last backup", (v) => v ? ago(v) : "never"], ["error", "Problem", (v) => `<span class="muted">${esc(v)}</span>`]], "Every router has a backup from the last 2 days.")) },
   { id: "maint-behind", title: "Behind on RouterOS", cat: "Maintenance", need: "maint", w: 6, tech: true, render: (c) => dCard("Behind on RouterOS", dTable(c.maint.behind.slice(0, 15), [["name", "Router", dRouter], ["version", "Running"], ["latest", "Newest on its channel"]], "Every router runs the newest RouterOS on its channel.")) },
 ];
-const canUseWidget = (w) => !w.tech || isTech();
+const canUseWidget = (w) => (!w.tech || isTech()) && (!w.ipam || navOk("ipam"));
+
+// --- Locations globe: every IPAM location with a position as a pin; pick one to fly down to it, then into its 3D buildings.
+// The globe is a canvas that keeps animating, so it's built once and moved into the widget's placeholder after each
+// re-render (the board repaints whenever a widget's data arrives) instead of being rebuilt every time.
+let lgEl = null, lgGlobe = null, lgData = null;
+function locGlobeCard(x) {
+  const n = x.locations.length;
+  const sub = n ? `${n} location${n === 1 ? "" : "s"}${x.missing ? ` · ${x.missing} without a position yet` : ""}` : "";
+  return `<div class="card lg-card"><div class="row"><h2>Locations</h2><span class="muted small">${esc(sub)}</span></div>
+    ${n ? `<div class="lg-host" data-locglobe></div>`
+      : `<p class="muted">No locations on the globe yet. In IPAM > Locations, edit a location and use <b>Find the address on the map</b>${x.missing ? ` (${x.missing} location${x.missing === 1 ? " is" : "s are"} waiting for one)` : ""}.</p>
+         <a class="btn" href="/ipam">Open IPAM</a>`}</div>`;
+}
+function lgPanel(s) {
+  const p = lgEl.querySelector(".lg-panel");
+  if (!s) { p.innerHTML = `<p class="muted small">Pick a pin to fly to it. Drag to turn the globe, scroll to zoom.</p>`; return; }
+  const l = s.loc, bits = [[l.buildings, "building"], [l.rooms, "room"], [l.racks, "rack"], [l.devices, "device"]].filter(([v]) => v).map(([v, w]) => `${v} ${w}${v === 1 ? "" : "s"}`);
+  p.innerHTML = `<h3>${esc(l.name)}</h3>${l.client ? `<div class="small">${esc(l.client)}</div>` : ""}
+    ${l.address ? `<div class="small muted">${esc(l.address)}</div>` : ""}
+    <p class="small">${esc(bits.join(" · ") || "Nothing placed here yet")}</p>
+    ${l.down ? `<p class="small"><span class="pill up-failed">${l.down} router${l.down === 1 ? "" : "s"} offline</span></p>` : ""}
+    <a class="btn primary lg-go" href="/ipam#at/loc/${l.id}">${l.buildings ? "Go inside - 3D buildings" : "Open in 3D"}</a>
+    <button class="btn ghost small" type="button" data-lgall>Back to all locations</button>`;
+  p.querySelector("[data-lgall]").addEventListener("click", () => { lgGlobe.sel = -1; lgGlobe.fit(); lgPanel(null); });
+  p.querySelector(".lg-go").addEventListener("click", (e) => {   // a last swoop down to street level, then the 3D view
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    e.preventDefault(); lgEl.classList.add("lg-dive");
+    lgGlobe.flyTo(l.lat, l.lon, 14, 700).then(() => { location.href = `/ipam#at/loc/${l.id}`; });
+  });
+}
+function mountLocGlobe() {
+  const host = document.querySelector("[data-locglobe]");
+  const x = mineCtx && mineCtx.loc;
+  if (!host || !x || !window.Globe) return;
+  if (!lgEl) {
+    lgEl = document.createElement("div"); lgEl.className = "lg-wrap";
+    lgEl.innerHTML = `<div class="lg-globe"></div><div class="lg-panel"></div>`;
+    lgGlobe = new Globe(lgEl.querySelector(".lg-globe"), {
+      label: "Globe with your client locations. Pick a pin to see what's there and open its buildings in 3D.",
+      fitTitle: "Show every location",
+      onSelect: (s) => { lgGlobe.flyTo(s.lat, s.lon, Math.max(lgGlobe.zoom, 9), 1600); lgPanel(s); },
+    });
+  }
+  lgEl.classList.remove("lg-dive");
+  host.replaceWith(lgEl);
+  lgGlobe.wake();
+  if (lgData !== x) {   // new data (first time, or the board reloaded it): pins, then frame them all
+    lgData = x;
+    const stops = x.locations.map((l, i) => ({ lat: l.lat, lon: l.lon, n: String(i + 1), label: l.name,
+      sub: l.down ? `${l.down} offline` : l.client || `${l.buildings} building${l.buildings === 1 ? "" : "s"}`, level: l.down ? "bad" : "ok", loc: l }));
+    Globe.load().then(() => { lgGlobe.setPath(stops, []); lgGlobe.fit(true); }).catch(() => { lgEl.querySelector(".lg-globe").textContent = "The world map couldn't be loaded."; });
+    lgPanel(null);
+  }
+}
 // My dashboard = a free-placement grid: each widget has a position (x column, y row) and a size (w columns, h rows).
 const W_COLS = 12, W_ROWH = 118, W_GAP = 16, W_WSTEPS = [6, 12, 4, 3], W_HSTEPS = [1, 2, 3, 4, 6];
 const mineDefaultLayout = () => [{ id: "fleet-kpis", x: 0, y: 0, w: 12, h: 1 }, { id: "links-down", x: 0, y: 1, w: 6, h: 3 },
-  { id: "fleet-health", x: 6, y: 1, w: 6, h: 3 }, { id: "offline", x: 0, y: 4, w: 6, h: 3 }, { id: "events", x: 6, y: 4, w: 6, h: 3 }];
+  { id: "fleet-health", x: 6, y: 1, w: 6, h: 3 }, { id: "offline", x: 0, y: 4, w: 6, h: 3 }, { id: "events", x: 6, y: 4, w: 6, h: 3 },
+  { id: "loc-globe", x: 0, y: 7, w: 12, h: 4 }];   // left out by mineLayout() for anyone without IPAM
 const wHit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;   // do two footprints overlap?
 function wPack(moved, list) {   // resolve overlaps by pushing the OTHER widget down (the one you moved/resized stays put); gaps elsewhere are kept
   let g = 0, changed = true;
@@ -518,6 +574,7 @@ let mineEdit = false, mineWork = null, mineCtx = null;
 const DASH_FETCH = {   // the data each widget needs, by widget.need (shared by My dashboard and template-backed boards)
   dev: () => Promise.all([api("/api/devices"), api("/api/events")]).then(([devices, events]) => { const adopted = devices.filter((d) => d.state === "adopted"); return { devices, events, adopted, offline: adopted.filter((d) => !d.online) }; }),
   net: () => api("/api/dashboard/network"), sec: () => api("/api/dashboard/security"), maint: () => api("/api/dashboard/maintenance"),
+  loc: () => api("/api/ipam/globe"),
 };
 async function dashMine() {
   const layout = mineEdit ? mineWork : mineLayout();
@@ -542,6 +599,7 @@ async function dashBoardTemplate(tid) {
     const grid = $("dashBody").querySelector(".w-grid");
     if (grid) layout.forEach((it) => { const el = grid.querySelector(`.w-item[data-id="${it.id}"]`); if (el) { el.style.gridColumn = `${it.x + 1} / span ${it.w}`; el.style.gridRow = `${it.y + 1} / span ${it.h}`; } });
     bindRows(); bindTiles(); setBars($("main"));
+    mountLocGlobe();
   };
   paint();
   await Promise.all([...needs].filter((k) => mineCtx[k] == null).map((k) =>
@@ -563,6 +621,7 @@ function mineRender() {
   }
   mineBind();
   bindRows(); bindTiles(); setBars($("main"));
+  mountLocGlobe();
 }
 function mineCell(it) {
   const wdef = WIDGETS.find((w) => w.id === it.id); if (!wdef) return "";

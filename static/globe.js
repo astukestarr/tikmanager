@@ -57,17 +57,25 @@
       this.lat = 25; this.lon = -40; this.zoom = 1;
       this.stops = []; this.legs = []; this.sel = -1; this.t0 = performance.now(); this.hit = [];
       el.classList.add("globe");
-      el.innerHTML = `<canvas tabindex="0" role="img" aria-label="Globe with the path of the traceroute. The table below has the same information."></canvas>
+      el.innerHTML = `<canvas tabindex="0" role="img"></canvas>
         <div class="globe-ctl"><button type="button" data-g="in" title="Zoom in" aria-label="Zoom in">+</button><button type="button" data-g="out" title="Zoom out" aria-label="Zoom out">−</button>
-          <button type="button" data-g="fit" title="Show the whole path" aria-label="Show the whole path">⤢</button></div>
+          <button type="button" data-g="fit">⤢</button></div>
         <div class="globe-cap" aria-live="polite" hidden></div>`;
       this.cv = el.querySelector("canvas"); this.cx2 = this.cv.getContext("2d"); this.cap = el.querySelector(".globe-cap");
+      this.cv.setAttribute("aria-label", opts.label || "Globe with the path of the traceroute. The table below has the same information.");
+      const fit = el.querySelector("[data-g=fit]"); fit.title = opts.fitTitle || "Show the whole path"; fit.setAttribute("aria-label", fit.title);
       this._bind();
       this.ro = new ResizeObserver(() => this._size());
-      this.ro.observe(el);
-      this._size();
+      this.wake();
+    }
+
+    // Starts drawing (again): the loop stops by itself once the canvas leaves the page, so a globe that's kept and put
+    // back later (the dashboard's) calls this to come back to life.
+    wake() {
+      if (this.running) return;
+      this.running = true; this.ro.observe(this.el); this._size(); this.dirty = true;
       const loop = () => {
-        if (!this.cv.isConnected) { this.ro.disconnect(); return; }   // the page moved on
+        if (!this.cv.isConnected) { this.ro.disconnect(); this.running = false; return; }   // the page moved on
         if (this.dirty || this.fly || (this.legs.length && WORLD && !still())) this.draw();
         requestAnimationFrame(loop);
       };

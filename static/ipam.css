@@ -722,3 +722,7 @@ label.field.check input { margin-right: 4px; }
 .cf-add { display: grid; gap: 8px; border: 1px dashed var(--border); border-radius: 8px; padding: 10px; }
 .cf-add .btn { justify-self: start; }
 .home-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--muted); cursor: pointer; }
+/* a location's position for the dashboard globe (4.39) */
+.loc-find { margin: 4px 0 6px; }
+.loc-picks { display: grid; gap: 4px; margin-bottom: 8px; font-size: 12px; }
+.loc-pick { text-align: left; white-space: normal; }

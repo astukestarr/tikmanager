@@ -1311,3 +1311,14 @@ pre.cfg .rw-hit { background: var(--accent-soft); font-weight: 700; }
 .tr-chart circle.sel { stroke: var(--text); stroke-width: 3; }
 .tr-more { margin: 4px 0 10px; } .tr-more summary { cursor: pointer; color: var(--muted); } .tr-more[open] summary { margin-bottom: 10px; }
 @media (max-width: 1000px) { .tr-top { grid-template-columns: minmax(0, 1fr); } .globe { height: 62vh; min-height: 340px; } }
+
+/* Locations globe widget (My dashboard) */
+.w-body > .lg-card { height: 100%; display: flex; flex-direction: column; }
+.lg-card .row { gap: 10px; align-items: baseline; }
+.lg-wrap { flex: 1; min-height: 300px; display: flex; gap: 14px; }
+.lg-wrap .lg-globe.globe { flex: 1; height: auto; min-height: 300px; }
+.lg-panel { width: 250px; flex: none; display: flex; flex-direction: column; gap: 6px; }
+.lg-panel h3 { margin: 0; }
+.lg-panel .btn { align-self: flex-start; }
+.lg-wrap.lg-dive .lg-globe { transition: opacity .7s ease-in, filter .7s ease-in; opacity: .25; filter: blur(2px); }
+@media (max-width: 800px) { .lg-wrap { flex-direction: column; } .lg-panel { width: auto; } }

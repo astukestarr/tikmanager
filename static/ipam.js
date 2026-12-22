@@ -1253,10 +1253,33 @@ function locationDialog(l) {
   const box = el("div");
   box.appendChild(field("Name", inp("f_name", l?.name || "")));
   box.appendChild(field("Address", inp("f_addr", l?.address || "")));
-  box.appendChild(field("Client", sel("f_org", clientOpts(), l?.org_id || "")));
+  // where it is on the dashboard globe: look the address up (only the address goes to OpenStreetMap), or type it in
+  const pos = el("div", "field-row");
+  pos.appendChild(field("Latitude", inp("f_lat", l?.lat ?? "")));
+  pos.appendChild(field("Longitude", inp("f_lon", l?.lon ?? "")));
+  box.appendChild(pos);
+  const find = el("div", "loc-find");
+  const fb = el("button", "btn small", "Find the address on the map"); fb.type = "button";
+  const picks = el("div", "loc-picks");
+  fb.addEventListener("click", async () => {
+    picks.textContent = "Looking it up…";
+    try {
+      const r = await post("/api/geocode", { q: $("f_addr").value });
+      picks.textContent = "";
+      if (!r.results.length) { picks.textContent = "Nothing found for that address - type the latitude and longitude instead."; return; }
+      r.results.forEach((x) => {
+        const b = el("button", "btn tiny loc-pick", x.label); b.type = "button";
+        b.addEventListener("click", () => { $("f_lat").value = x.lat.toFixed(6); $("f_lon").value = x.lon.toFixed(6); picks.textContent = "Set - save to keep it."; });
+        picks.appendChild(b);
+      });
+    } catch (e) { picks.textContent = e.message; }
+  });
+  find.appendChild(fb); find.appendChild(el("span", "muted small", " Puts it on the dashboard's globe. Only the address is sent, to OpenStreetMap."));
+  box.appendChild(find); box.appendChild(picks);
   box.appendChild(field("Notes", inp("f_notes", l?.notes || "")));
   openDlg(l?.id ? "Edit location" : "New location", box, async () => {
-    await post("/api/ipam/locations", { id: l?.id, name: $("f_name").value, address: $("f_addr").value, org_id: $("f_org").value || null, notes: $("f_notes").value });
+    await post("/api/ipam/locations", { id: l?.id, name: $("f_name").value, address: $("f_addr").value, org_id: $("f_org").value || null, notes: $("f_notes").value,
+      lat: $("f_lat").value, lon: $("f_lon").value });
     await loadLookups();
     if (l?.id && locNav.loc && locNav.loc.id === l.id) { locNav.loc.name = $("f_name").value; await renderLocNav(); } else await showLocations();
   });

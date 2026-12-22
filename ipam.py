@@ -776,14 +776,52 @@ class Ipam:
             raise IpamError("Give the location a name.")
         org_id = int(b["org_id"]) if b.get("org_id") else None
         now = self._now()
+        pin = self._pin(b) if ("lat" in b or "lon" in b) else None   # where it is on the globe (left alone when not sent)
         if b.get("id"):
             self.db.run("UPDATE ipam_locations SET name=?, address=?, org_id=?, notes=?, updated_at=? WHERE id=?",
                         (name, str(b.get("address") or "")[:300] or None, org_id, str(b.get("notes") or "")[:1000] or None, now, int(b["id"])))
+            if pin is not None:
+                self.db.run("UPDATE ipam_locations SET lat=?, lon=? WHERE id=?", (*pin, int(b["id"])))
             return int(b["id"])
         lid = self.db.run("INSERT INTO ipam_locations (name, address, org_id, notes, created_by, created_at) VALUES (?,?,?,?,?,?)",
                           (name, str(b.get("address") or "")[:300] or None, org_id, str(b.get("notes") or "")[:1000] or None, user, now))
+        if pin is not None:
+            self.db.run("UPDATE ipam_locations SET lat=?, lon=? WHERE id=?", (*pin, lid))
         self._seed_building(lid, user)   # every location starts with a "Main Office" building (-> "Data Room" -> "Rack 1")
         return lid
+
+    def _pin(self, b):
+        """(lat, lon) from a form - both blank clears the pin; one without the other, or out of range, is refused."""
+        lat, lon = str(b.get("lat") if b.get("lat") is not None else "").strip(), str(b.get("lon") if b.get("lon") is not None else "").strip()
+        if not lat and not lon:
+            return (None, None)
+        if not lat or not lon:
+            raise IpamError("Give both a latitude and a longitude, or leave both empty.")
+        return (self._num(lat, "Latitude", -90, 90, 6), self._num(lon, "Longitude", -180, 180, 6))
+
+    def globe(self, org=None):
+        """Locations for the dashboard globe: where each is (its own pin, else where its site plan was taken from
+        OpenStreetMap), what's there, and how many of its linked routers are offline. Ones with no position are
+        counted, so the widget can say how many still need a pin."""
+        where, args = ("WHERE l.org_id=?", (int(org),)) if org else ("", ())
+        rows = self.db.q(f"""SELECT l.id, l.name, l.address, l.lat, l.lon, l.site_lat, l.site_lon, o.name AS org,
+            (SELECT COUNT(*) FROM ipam_buildings b WHERE b.location_id=l.id) AS buildings,
+            (SELECT COUNT(*) FROM ipam_rooms r JOIN ipam_buildings b ON b.id=r.building_id WHERE b.location_id=l.id) AS rooms,
+            (SELECT COUNT(*) FROM ipam_racks k WHERE k.location_id=l.id) AS racks,
+            (SELECT COUNT(*) FROM ipam_devices d WHERE d.location_id=l.id) AS devices,
+            (SELECT COUNT(*) FROM ipam_devices d JOIN devices r ON r.id=d.device_id
+               WHERE d.location_id=l.id AND r.state='adopted' AND r.online=0) AS down
+            FROM ipam_locations l LEFT JOIN orgs o ON o.id=l.org_id {where} ORDER BY l.name""", args)
+        out, missing = [], 0
+        for r in rows:
+            lat, lon = (r["lat"], r["lon"]) if r["lat"] is not None else (r["site_lat"], r["site_lon"])
+            if lat is None or lon is None:
+                missing += 1
+                continue
+            out.append({"id": r["id"], "name": r["name"], "address": r["address"] or "", "client": r["org"] or "",
+                        "lat": lat, "lon": lon, "buildings": r["buildings"], "rooms": r["rooms"], "racks": r["racks"],
+                        "devices": r["devices"], "down": r["down"]})
+        return {"locations": out, "missing": missing}
 
     def location_delete(self, lid):
         self.db.run("DELETE FROM ipam_locations WHERE id=?", (int(lid),))
