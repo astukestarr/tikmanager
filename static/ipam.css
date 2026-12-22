@@ -738,3 +738,9 @@ label.field.check input { margin-right: 4px; }
 .util-cell { min-width: 140px; }
 /* 4.40: switch port column */
 .ipam-table td.nowrap, .ipam-table td.mono, .ipam-table span.nowrap { white-space: nowrap; }
+/* 4.41: the Locations map at the top of the dashboard */
+.dash-card.loc-globe-card { margin-bottom: 16px; }
+.dash-card.loc-globe-card .dash-head span { font-weight: 400; margin-left: 6px; }
+.loc-globe-card .lg-wrap { height: 460px; }
+.loc-globe-card .lg-wrap .lg-globe.globe { height: 100%; }
+@media (max-width: 800px) { .loc-globe-card .lg-wrap { height: auto; } .loc-globe-card .lg-wrap .lg-globe.globe { height: 360px; } }

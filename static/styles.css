@@ -1279,6 +1279,9 @@ pre.cfg .rw-hit { background: var(--accent-soft); font-weight: 700; }
 .globe-ctl button:hover, .globe-ctl button:focus-visible { border-color: #fff; }
 .globe-cap { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); max-width: 90%; padding: 8px 16px; border-radius: 999px; font-size: 14px; color: #e6edf7; background: rgba(6, 12, 24, .85); text-align: center; }
 .globe-cap[hidden] { display: none; }
+.globe-attr { position: absolute; right: 0; bottom: 0; padding: 2px 8px; font-size: 11px; color: #1f2937; background: rgba(255, 255, 255, .78); border-top-left-radius: 6px; }
+.globe-attr a { color: #1d4ed8; }
+.globe-attr[hidden] { display: none; }
 .tr-top { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 16px; margin-top: 14px; }
 .tr-top .card { margin-top: 0; }
 .dn-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 520px); gap: 16px; align-items: start; }

@@ -487,9 +487,9 @@ const WIDGETS = [
 const canUseWidget = (w) => (!w.tech || isTech()) && (!w.ipam || navOk("ipam"));
 
 // --- Locations globe: every IPAM location with a position as a pin; pick one to fly down to it, then into its 3D buildings.
-// The globe is a canvas that keeps animating, so it's built once and moved into the widget's placeholder after each
-// re-render (the board repaints whenever a widget's data arrives) instead of being rebuilt every time.
-let lgEl = null, lgGlobe = null, lgData = null;
+// The Locations globe (static/locglobe.js) is a canvas that keeps animating, so one is kept and moved into the widget's
+// placeholder after each re-render (the board repaints whenever a widget's data arrives) instead of being rebuilt every time.
+let locGlobe = null;
 function locGlobeCard(x) {
   const n = x.locations.length;
   const sub = n ? `${n} location${n === 1 ? "" : "s"}${x.missing ? ` · ${x.missing} without a position yet` : ""}` : "";
@@ -498,46 +498,12 @@ function locGlobeCard(x) {
       : `<p class="muted">No locations on the globe yet. In IPAM > Locations, edit a location and use <b>Find the address on the map</b>${x.missing ? ` (${x.missing} location${x.missing === 1 ? " is" : "s are"} waiting for one)` : ""}.</p>
          <a class="btn" href="/ipam">Open IPAM</a>`}</div>`;
 }
-function lgPanel(s) {
-  const p = lgEl.querySelector(".lg-panel");
-  if (!s) { p.innerHTML = `<p class="muted small">Pick a pin to fly to it. Drag to turn the globe, scroll to zoom.</p>`; return; }
-  const l = s.loc, bits = [[l.buildings, "building"], [l.rooms, "room"], [l.racks, "rack"], [l.devices, "device"]].filter(([v]) => v).map(([v, w]) => `${v} ${w}${v === 1 ? "" : "s"}`);
-  p.innerHTML = `<h3>${esc(l.name)}</h3>${l.client ? `<div class="small">${esc(l.client)}</div>` : ""}
-    ${l.address ? `<div class="small muted">${esc(l.address)}</div>` : ""}
-    <p class="small">${esc(bits.join(" · ") || "Nothing placed here yet")}</p>
-    ${l.down ? `<p class="small"><span class="pill up-failed">${l.down} router${l.down === 1 ? "" : "s"} offline</span></p>` : ""}
-    <a class="btn primary lg-go" href="/ipam#at/loc/${l.id}">${l.buildings ? "Go inside - 3D buildings" : "Open in 3D"}</a>
-    <button class="btn ghost small" type="button" data-lgall>Back to all locations</button>`;
-  p.querySelector("[data-lgall]").addEventListener("click", () => { lgGlobe.sel = -1; lgGlobe.fit(); lgPanel(null); });
-  p.querySelector(".lg-go").addEventListener("click", (e) => {   // a last swoop down to street level, then the 3D view
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    e.preventDefault(); lgEl.classList.add("lg-dive");
-    lgGlobe.flyTo(l.lat, l.lon, 14, 700).then(() => { location.href = `/ipam#at/loc/${l.id}`; });
-  });
-}
 function mountLocGlobe() {
   const host = document.querySelector("[data-locglobe]");
   const x = mineCtx && mineCtx.loc;
-  if (!host || !x || !window.Globe) return;
-  if (!lgEl) {
-    lgEl = document.createElement("div"); lgEl.className = "lg-wrap";
-    lgEl.innerHTML = `<div class="lg-globe"></div><div class="lg-panel"></div>`;
-    lgGlobe = new Globe(lgEl.querySelector(".lg-globe"), {
-      label: "Globe with your client locations. Pick a pin to see what's there and open its buildings in 3D.",
-      fitTitle: "Show every location",
-      onSelect: (s) => { lgGlobe.flyTo(s.lat, s.lon, Math.max(lgGlobe.zoom, 9), 1600); lgPanel(s); },
-    });
-  }
-  lgEl.classList.remove("lg-dive");
-  host.replaceWith(lgEl);
-  lgGlobe.wake();
-  if (lgData !== x) {   // new data (first time, or the board reloaded it): pins, then frame them all
-    lgData = x;
-    const stops = x.locations.map((l, i) => ({ lat: l.lat, lon: l.lon, n: String(i + 1), label: l.name,
-      sub: l.down ? `${l.down} offline` : l.client || `${l.buildings} building${l.buildings === 1 ? "" : "s"}`, level: l.down ? "bad" : "ok", loc: l }));
-    Globe.load().then(() => { lgGlobe.setPath(stops, []); lgGlobe.fit(true); }).catch(() => { lgEl.querySelector(".lg-globe").textContent = "The world map couldn't be loaded."; });
-    lgPanel(null);
-  }
+  if (!host || !x || !window.LocGlobe) return;
+  locGlobe ||= new LocGlobe();
+  locGlobe.mount(host, x);
 }
 // My dashboard = a free-placement grid: each widget has a position (x column, y row) and a size (w columns, h rows).
 const W_COLS = 12, W_ROWH = 118, W_GAP = 16, W_WSTEPS = [6, 12, 4, 3], W_HSTEPS = [1, 2, 3, 4, 6];

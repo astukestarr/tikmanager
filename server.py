@@ -43,6 +43,7 @@ from traceroute import TraceError, Tracer, options as trace_options
 from dnscheck import POPULAR, DnsCheck, DnsError
 import diagbundle
 import osmshapes
+from maptiles import MapTiles, TileError
 from ipam import Ipam, IpamError, FIELD_KINDS
 from ipsecbuild import IpsecBuilds, IpsecError
 from mplsbuild import MplsBuilds, MplsCores, MplsError
@@ -175,6 +176,7 @@ dualwanbuilds = DualWanBuilds(db, poller.client, backups)   # Router Wizard > Du
 routingbuilds = routingbuild.RoutingBuilds(db, poller.client, backups, backups.vault, protect=settings.wg_network,   # Router Wizard > BGP / OSPF / Route Filter (experimental)
                                            watch=4 if settings.dev else routingbuild.WATCH)
 diag = Diagnostics(db, poller.client, settings, poller.api_password)   # Diagnostics: Traffic Watch, Speed Test, Link test
+maptiles = MapTiles(db, settings.data_dir)   # street-map squares for the Locations globe, fetched and cached here
 ipam = Ipam(db, poller.client, settings)   # IPAM: separated /ipam workspace - subnets/addresses discovered from routers + manual
 remote = RemoteAccess(db, poller.client, backups)   # Router page > Remote access (WireGuard for Windows into a router)
 remote.start()   # automatic revoke at each person's expiry date
@@ -1322,7 +1324,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ipam/settings":
                 if s["kind"] == "client":
                     raise HttpError(403, "Only technicians can do that.")
-                return self.json({"auto_minutes": ipam.auto_minutes(), **ipam.sync_status()})
+                return self.json({"auto_minutes": ipam.auto_minutes(), **ipam.sync_status(), **maptiles.public(), "admin": self.can(s, "settings")})
             if path == "/api/ipam/vlans":
                 return self.json({"vlans": ipam.vlans(org or q.get("org"))})
             if path == "/api/ipam/vrfs":
@@ -1332,7 +1334,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ipam/locations":
                 return self.json({"locations": ipam.locations(org or q.get("org"))})
             if path == "/api/ipam/globe":   # the dashboard globe: located places, what's in them, offline routers there
-                return self.json(ipam.globe(org or q.get("org")))
+                return self.json({**ipam.globe(org or q.get("org")), "tiles": bool(maptiles.source())})
+            if m := re.fullmatch(r"/api/ipam/tiles/(\d{1,2})/(\d{1,7})/(\d{1,7})\.png", path):   # a street-map square (see maptiles.py)
+                try:
+                    data, ctype = maptiles.get(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                except TileError as e:
+                    raise HttpError(e.status, str(e)) from None
+                return self.send(200, data, ctype, headers=[("Cache-Control", "private, max-age=604800")])
             if path == "/api/ipam/locations/tree":   # the full hierarchy, for the Locations tab's 3D view
                 o = org or q.get("org")
                 return self.json({"locations": ipam.location_tree(o), "links": ipam.tree_links_for(o)})
@@ -1404,9 +1412,18 @@ class Handler(BaseHTTPRequestHandler):
                 db.audit(who, "ipam custom field removed", f["name"] if f else m.group(1), self.client_ip())
                 return self.json({"ok": True})
             if path == "/api/ipam/settings":
-                mins = ipam.set_auto_minutes(b.get("auto_minutes"))
-                db.audit(who, "ipam scheduled sync changed", f"{mins} minutes" if mins else "off", self.client_ip())
-                return self.json({"auto_minutes": mins})
+                out = {}
+                if "auto_minutes" in b:
+                    mins = out["auto_minutes"] = ipam.set_auto_minutes(b.get("auto_minutes"))
+                    db.audit(who, "ipam scheduled sync changed", f"{mins} minutes" if mins else "off", self.client_ip())
+                cur = maptiles.public()
+                if "map_tiles" in b and (b["map_tiles"] != cur["map_tiles"] or (b["map_tiles"] == "custom" and b.get("map_tiles_url") != cur["map_tiles_url"])):
+                    try:
+                        out.update(maptiles.set_source(b["map_tiles"], b.get("map_tiles_url"), self.can(s, "settings")))
+                    except TileError as e:
+                        raise HttpError(e.status, str(e)) from None
+                    db.audit(who, "ipam street maps changed", {"osm": "OpenStreetMap", "off": "off"}.get(b["map_tiles"], "another tile service"), self.client_ip())
+                return self.json(out)
             if path == "/api/ipam/vlans":
                 return self.json({"id": ipam.vlan_save(b, who)})
             if m := re.fullmatch(r"/api/ipam/vlans/(\d+)/delete", path):

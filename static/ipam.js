@@ -443,6 +443,17 @@ async function settingsDialog() {
     (st.last_auto ? " Last run: " + new Date(st.last_auto * 1000).toLocaleString() + "." : "")));
   const mins = inp("f_auto", st.auto_minutes ?? 60); mins.type = "number"; mins.min = "0"; mins.max = "1440";
   box.appendChild(field("Sync every (minutes)", mins));
+  box.appendChild(el("h3", null, "Street maps"));
+  box.appendChild(el("p", "muted small", "The Locations map zooms down to the street on map squares this server fetches and keeps for 30 days - your " +
+    "browser only ever loads from TikManager. Only the squares' numbers go to the map service (they do show which area is being looked at), " +
+    "never a client's name." + (st.admin ? "" : " An administrator can point it at another tile service.")));
+  const tOpts = [{ value: "osm", label: "OpenStreetMap" }, { value: "off", label: "Off - the globe only" }];
+  if (st.admin || st.map_tiles === "custom") tOpts.push({ value: "custom", label: "Another tile service" });
+  const tSel = sel("f_tiles", tOpts, st.map_tiles || "osm"); tSel.disabled = !st.admin && st.map_tiles === "custom";
+  box.appendChild(field("Street maps from", tSel));
+  const tUrl = inp("f_tiles_url", st.map_tiles_url || "", "https://tile.example.com/{z}/{x}/{y}.png"); tUrl.disabled = !st.admin;
+  const tUrlField = field("Tile address", tUrl); tUrlField.hidden = tSel.value !== "custom"; box.appendChild(tUrlField);
+  tSel.addEventListener("change", () => { tUrlField.hidden = tSel.value !== "custom"; });
   box.appendChild(el("h3", null, "Custom fields"));
   box.appendChild(el("p", "muted small", "Extra details to keep on each subnet or address - a circuit ID, a cost centre, a warranty date. They show in the " +
     "edit dialogs and the address table, are searchable, and go in the CSV export (and are read back on import, by column name)."));
@@ -480,7 +491,8 @@ async function settingsDialog() {
     } catch (e) { const m = $("dlgMsg"); m.textContent = e.message; m.classList.remove("hidden"); }
   });
   openDlg("IPAM settings", box, async () => {
-    await post("/api/ipam/settings", { auto_minutes: +$("f_auto").value || 0 });
+    await post("/api/ipam/settings", { auto_minutes: +$("f_auto").value || 0,
+      ...(tSel.disabled ? {} : { map_tiles: tSel.value, map_tiles_url: tUrl.value.trim() }) });
     toast("Saved.");
   });
 }
@@ -922,6 +934,31 @@ function homeToggle() {
   l.appendChild(c); l.appendChild(document.createTextNode(" Start in IPAM when I sign in"));
   return l;
 }
+// The Locations map at the top of the dashboard (static/locglobe.js): one kept globe, moved into each new dashboard.
+// It fills in by itself once its data is here, so the rest of the dashboard never waits for it.
+let ipamGlobe = null;
+function locMapCard() {
+  const card = el("div", "dash-card wide loc-globe-card"), head = el("div", "dash-head", "Locations");
+  const sub = el("span", "muted small"); head.appendChild(sub); card.appendChild(head);
+  const body = el("div", "dash-body"); body.appendChild(el("p", "muted", "Loading the map…")); card.appendChild(body);
+  api("/api/ipam/globe").then((x) => {
+    if (!card.isConnected) return;   // the page moved on meanwhile
+    body.textContent = "";
+    const n = x.locations.length;
+    sub.textContent = n ? ` ${n} location${n === 1 ? "" : "s"}${x.missing ? ` · ${x.missing} without a position yet` : ""}` : "";
+    if (!n) {
+      body.appendChild(el("p", "muted", "No locations on the map yet. In Locations, edit a location and use Find the address on the map" +
+        (x.missing ? ` (${x.missing} location${x.missing === 1 ? " is" : "s are"} waiting for one).` : ".")));
+      return;
+    }
+    if (!window.LocGlobe) { body.appendChild(el("p", "muted", "The map couldn't be loaded.")); return; }
+    const host = el("div"); body.appendChild(host);
+    ipamGlobe ||= new LocGlobe({ open: (l) => { location.hash = "at/loc/" + l.id; } });
+    ipamGlobe.mount(host, x);
+  }).catch((e) => { body.textContent = ""; body.appendChild(el("p", "muted", e.message)); });
+  return card;
+}
+
 async function showDashboard() {
   const m = $("main"); m.textContent = "Loading…";
   let r; try { r = await api("/api/ipam/dashboard"); } catch (e) { m.textContent = e.message; return; }
@@ -942,6 +979,7 @@ async function showDashboard() {
   hero.appendChild(heroTile(fmtNum(c.devices), "Devices", fmtNum(c.vlans) + " VLANs · " + fmtNum(c.vrfs) + " VRFs", "", "devices"));
   hero.appendChild(heroTile(fmtNum(alertN), "Attention", alertN ? "needs a look" : "all clear", alertN ? "hot" : "ok"));
   m.appendChild(hero);
+  m.appendChild(locMapCard());
 
   const grid = el("div", "dash-grid");
 

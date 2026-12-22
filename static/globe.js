@@ -1,8 +1,10 @@
 "use strict";
 // Diagnostics > Traceroute: a globe drawn on a <canvas> from the built-in data in /map/world.json (tools/build_world.py) -
-// no map tiles, pictures or scripts from other sites. Drag to turn, wheel / pinch / buttons to zoom, or let it fly the way.
+// no pictures or scripts from other sites. Drag to turn, wheel / pinch / buttons to zoom, or let it fly the way.
 //   const g = new Globe(el, { onSelect(stop) });   await Globe.load();   g.setPath(stops, legs); g.fit(); g.play();
 // stops: [{ lat, lon, label, sub, level, approx, hops: [n, ...] }]   legs: [{ level, ms, approx }] (legs[i] joins stop i and i + 1)
+// opts.tiles(z, x, y) -> a same-origin URL turns on street maps: zoomed in close, map squares (web-mercator tiles, served and
+// cached by TikManager) are laid over the globe, down to street level.
 (function () {
   const RAD = Math.PI / 180;
   const COLOR = { ok: "#4ade80", info: "#7dd3fc", warn: "#fbbf24", bad: "#ff5a52" };
@@ -56,12 +58,14 @@
       this.el = el; this.opts = opts;
       this.lat = 25; this.lon = -40; this.zoom = 1;
       this.stops = []; this.legs = []; this.sel = -1; this.t0 = performance.now(); this.hit = [];
+      this.tiles = opts.tiles || null; this.tcache = new Map(); this.tbusy = 0;
       el.classList.add("globe");
       el.innerHTML = `<canvas tabindex="0" role="img"></canvas>
         <div class="globe-ctl"><button type="button" data-g="in" title="Zoom in" aria-label="Zoom in">+</button><button type="button" data-g="out" title="Zoom out" aria-label="Zoom out">−</button>
           <button type="button" data-g="fit">⤢</button></div>
-        <div class="globe-cap" aria-live="polite" hidden></div>`;
-      this.cv = el.querySelector("canvas"); this.cx2 = this.cv.getContext("2d"); this.cap = el.querySelector(".globe-cap");
+        <div class="globe-cap" aria-live="polite" hidden></div>
+        <div class="globe-attr" hidden>Map © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</div>`;
+      this.cv = el.querySelector("canvas"); this.cx2 = this.cv.getContext("2d"); this.cap = el.querySelector(".globe-cap"); this.attr = el.querySelector(".globe-attr");
       this.cv.setAttribute("aria-label", opts.label || "Globe with the path of the traceroute. The table below has the same information.");
       const fit = el.querySelector("[data-g=fit]"); fit.title = opts.fitTitle || "Show the whole path"; fit.setAttribute("aria-label", fit.title);
       this._bind();
@@ -109,7 +113,8 @@
       this.stops.forEach((s) => { m[0] += s.v[0]; m[1] += s.v[1]; m[2] += s.v[2]; });
       const len = Math.hypot(...m) || 1, c = m.map((x) => x / len);
       const far = Math.max(...this.stops.map((s) => Math.acos(Math.max(-1, Math.min(1, dot(s.v, c))))));
-      return { lat: Math.max(-60, Math.min(60, Math.asin(c[2]) / RAD)), lon: Math.atan2(c[1], c[0]) / RAD, zoom: far > 1.2 ? 1 : Math.max(1, Math.min(7, 0.8 / Math.sin(Math.max(0.06, far)))) };
+      const lat = Math.max(-60, Math.min(60, Math.asin(c[2]) / RAD)), cap = this.tiles ? this.zoomFor(16, lat) : 7;   // with street maps, one place frames close
+      return { lat, lon: Math.atan2(c[1], c[0]) / RAD, zoom: far > 1.2 ? 1 : Math.max(1, Math.min(cap, 0.8 / Math.sin(Math.max(this.tiles ? 2e-5 : 0.06, far)))) };
     }
     fit(quick) { const v = this.view(); return this.flyTo(v.lat, v.lon, v.zoom, quick ? 0 : 1200); }
 
@@ -168,7 +173,7 @@
     _bind() {
       const pts = new Map();
       let moved = 0, pinch = 0;
-      const zoomBy = (f) => { this.zoom = Math.max(0.8, Math.min(14, this.zoom * f)); this.dirty = true; };
+      const zoomBy = (f) => { this.zoom = Math.max(0.8, Math.min(this.maxZoom(), this.zoom * f)); this.dirty = true; };
       const touch = () => { if (this.playing) this.stop(); else this._land(); };
       this.cv.addEventListener("pointerdown", (e) => { touch(); pts.set(e.pointerId, [e.clientX, e.clientY]); this.cv.setPointerCapture(e.pointerId); moved = 0; pinch = 0; });
       this.cv.addEventListener("pointermove", (e) => {
@@ -207,7 +212,7 @@
         const g = e.target.dataset.g;
         if (!g) return;
         touch();
-        if (g === "fit") this.fit(); else this.flyTo(this.lat, this.lon, Math.max(0.8, Math.min(14, this.zoom * (g === "in" ? 1.6 : 1 / 1.6))), 250);
+        if (g === "fit") this.fit(); else this.flyTo(this.lat, this.lon, Math.max(0.8, Math.min(this.maxZoom(), this.zoom * (g === "in" ? 2 : 1 / 2))), 250);
       });
     }
     _at(e) {
@@ -217,6 +222,9 @@
       return best;
     }
     _r() { return Math.min(this.w, this.h) * 0.43 * this.zoom; }
+    // the globe zoom at which street-map level z (0 = the whole world in one square, 19 = a house) is shown at its own size
+    zoomFor(z, lat = this.lat) { return (2 ** z) * 256 / (2 * Math.PI * Math.max(0.05, Math.cos(lat * RAD))) / (Math.min(this.w || 600, this.h || 400) * 0.43); }
+    maxZoom() { return this.tiles ? this.zoomFor(19.3) : 14; }
 
     draw() {
       if (!this.w) return;
@@ -271,6 +279,7 @@
       g = c.createRadialGradient(cx - R * 0.4, cy - R * 0.45, R * 0.2, cx - R * 0.1, cy - R * 0.1, R * 1.15);
       g.addColorStop(0, "rgba(255,255,255,.10)"); g.addColorStop(0.5, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(2,6,16,.62)");
       c.fillStyle = g; c.beginPath(); c.arc(cx, cy, R + 0.5, 0, 7); c.fill();
+      const street = this.tiles ? this._tiles(c, at) : 0;   // 0..1: how far the street map has faded in
 
       const boxes = [];
       const free = (x, y, bw, bh) => { if (boxes.some((b) => x < b[0] + b[2] && x + bw > b[0] && y < b[1] + b[3] && y + bh > b[1])) return false; boxes.push([x, y, bw, bh]); return true; };
@@ -280,7 +289,7 @@
       this._path(c, at, now);
       this._marks(c, marks, w, boxes);
       c.textAlign = "center"; c.textBaseline = "middle"; c.lineWidth = 3; c.strokeStyle = "rgba(4,10,22,.75)";
-      if (this.zoom > 1.5) for (const t of WORLD.cities) {
+      if (this.zoom > 1.5 && street < 0.6) for (const t of WORLD.cities) {
         if (this.zoom < CITY_ZOOM[t.t]) break;
         const p = at(t.v);
         if (!inside(p)) continue;
@@ -297,6 +306,62 @@
         if (!inside(p) || !free(p[0] - bw / 2, p[1] - 8, bw, 16)) continue;
         c.strokeText(n, p[0], p[1]); c.fillStyle = "rgba(226,236,250,.6)"; c.fillText(n, p[0], p[1]);
       }
+    }
+
+    // Street maps: the squares around the middle of the view, each drawn onto the globe through three of its projected
+    // corners (close in, the globe is flat enough for that to be exact to the pixel). A square still loading is stood in for
+    // by the closest bigger square already here, so zooming never flashes blank.
+    _tiles(c, at) {
+      const zf = Math.log2(this._r() * Math.cos(this.lat * RAD) * 2 * Math.PI / 256);
+      const fade = Math.max(0, Math.min(1, zf - 5.5));
+      this.attr.hidden = !fade;
+      if (!fade) return 0;
+      const z = Math.max(0, Math.min(19, Math.round(zf))), n = 2 ** z, k = this.k;
+      const lonOf = (x) => x / n * 360 - 180, latOf = (y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) / RAD;
+      const s = Math.sin(this.lat * RAD), fx = ((((this.lon + 180) / 360) % 1 + 1) % 1) * n;
+      const fy = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n;
+      const px = 256 * 2 ** (zf - z), rx = Math.ceil(this.w / 2 / px) + 1, ry = Math.ceil(this.h / 2 / px) + 1;
+      c.save(); c.globalAlpha = fade;
+      for (let j = Math.floor(fy) - ry; j <= Math.floor(fy) + ry; j++) {
+        if (j < 0 || j >= n) continue;
+        for (let i = Math.floor(fx) - rx; i <= Math.floor(fx) + rx; i++) {
+          if (at(vec(latOf(j + 0.5), lonOf(i + 0.5)))[2] <= 0) continue;
+          const t = this._tile(z, ((i % n) + n) % n, j);
+          if (!t) continue;
+          // further out the globe's curve shows inside one square, so it's drawn in pieces (each flat enough to be exact)
+          const S = z <= 8 ? 8 : z <= 11 ? 4 : z <= 13 ? 2 : 1, D = 256 / S, cw = t.sw / S;
+          for (let b = 0; b < S; b++) {
+            const la = latOf(j + b / S), lb = latOf(j + (b + 1) / S);
+            for (let a = 0; a < S; a++) {
+              const p0 = at(vec(la, lonOf(i + a / S))), p1 = at(vec(la, lonOf(i + (a + 1) / S))), p2 = at(vec(lb, lonOf(i + a / S)));
+              if (p0[2] <= 0) continue;
+              c.setTransform(k * (p1[0] - p0[0]) / D, k * (p1[1] - p0[1]) / D, k * (p2[0] - p0[0]) / D, k * (p2[1] - p0[1]) / D, k * p0[0], k * p0[1]);
+              c.drawImage(t.im, t.sx + a * cw, t.sy + b * cw, cw, cw, 0, 0, D + 0.6, D + 0.6);   // a hair over, so pieces meet without a seam
+            }
+          }
+        }
+      }
+      c.restore();
+      return fade;
+    }
+    _tile(z, x, y) {   // the picture for a square (loading it if need be), else the part of a bigger square that covers it
+      const key = `${z}/${x}/${y}`;
+      let e = this.tcache.get(key);
+      if (!e && this.tbusy < 8) {
+        e = { im: new Image(), ok: false };
+        this.tbusy++;
+        e.im.onload = () => { e.ok = true; this.tbusy--; this.dirty = true; };
+        e.im.onerror = () => { e.bad = true; this.tbusy--; };
+        e.im.src = this.tiles(z, x, y);
+        this.tcache.set(key, e);
+        if (this.tcache.size > 600) for (const [kk, v] of this.tcache) { if (v.ok || v.bad) { this.tcache.delete(kk); if (this.tcache.size <= 500) break; } }
+      } else if (e) { this.tcache.delete(key); this.tcache.set(key, e); }   // recently used stays
+      if (e && e.ok) return { im: e.im, sx: 0, sy: 0, sw: 256 };
+      for (let d = 1; d <= 6 && d <= z; d++) {
+        const p = this.tcache.get(`${z - d}/${x >> d}/${y >> d}`);
+        if (p && p.ok) { const sw = 256 / 2 ** d; return { im: p.im, sx: (x - ((x >> d) << d)) * sw, sy: (y - ((y >> d) << d)) * sw, sw }; }
+      }
+      return null;
     }
 
     _stars(c, w, h) {

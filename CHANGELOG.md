@@ -3,14 +3,21 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
-## 4.40.2-beta.1 - 2026-12-22
+## 4.41.0-beta.1 - 2026-12-22
 
-A small change. There's nothing you need to do after upgrading.
+A street-level map of your locations. There's nothing you need to do after upgrading.
 
+- **Locations map on the IPAM dashboard.** The IPAM dashboard now opens with a map of every location that has a place
+  (red pins where a router is offline). It zooms from the whole globe all the way down to the street, with street names
+  and building outlines, so you can see exactly where a site is. Pick a pin, then **Street view** to fly down to it, or
+  **Go inside** to walk through its buildings in 3D. The Locations globe on My dashboard zooms to the street too.
+- **Where the street maps come from.** They're OpenStreetMap's maps, fetched by your TikManager server and kept on disk
+  for 30 days - your browser only ever loads from TikManager. Only the map squares' numbers are sent to OpenStreetMap
+  (they do show which area is being looked at), never a client's name. Turn them off, or (administrators) point the map
+  at another tile service, in **IPAM > Settings > Street maps**.
 - The What's new slide for the Locations globe now says how to add it if you've arranged My dashboard before:
-  **Edit layout > + Add widget > Locations globe**. (A dashboard you've arranged yourself never gets new widgets
-  added for you.)
-
+  **Edit layout > + Add widget > Locations globe**. (A dashboard you've arranged yourself never gets new widgets added
+  for you.)
 ## 4.40.1-beta.1 - 2026-12-22
 
 A small change. There's nothing you need to do after upgrading.
