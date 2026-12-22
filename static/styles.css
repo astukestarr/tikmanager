@@ -63,11 +63,11 @@ h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 16px; margin: 0 0 10px;
 .nav-name { color: #fff; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav-role { color: var(--nav-muted); font-size: 12px; }
 .nav-items { flex: 1; padding: 8px 10px; }
-.nav-items button, .nav-items a.nav-item { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 12px; margin: 1px 0;
+.nav-items button, .nav-items a.nav-item, .nav-items a.nav-top { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 12px; margin: 1px 0;
   border-radius: 8px; cursor: pointer; color: var(--nav-text); font-weight: 500; }
-.nav-items button svg { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--nav-muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.nav-items button:hover, .nav-items button:focus-visible, .nav-items a.nav-item:hover, .nav-items a.nav-item:focus-visible { background: rgba(255, 255, 255, .08); color: #fff; }
-.nav-items button:hover svg { stroke: #fff; }
+.nav-items button svg, .nav-items a.nav-top svg { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--nav-muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.nav-items button:hover, .nav-items button:focus-visible, .nav-items a.nav-item:hover, .nav-items a.nav-item:focus-visible, .nav-items a.nav-top:hover, .nav-items a.nav-top:focus-visible { background: rgba(255, 255, 255, .08); color: #fff; }
+.nav-items button:hover svg, .nav-items a.nav-top:hover svg { stroke: #fff; }
 .nav-items button.active { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .nav-items button.active svg { stroke: var(--on-accent); }
 .nav-items button.hidden { display: none; }

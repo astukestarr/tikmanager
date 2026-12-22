@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.38.1-beta.1 - 2026-12-22
+
+A fix. There's nothing you need to do after upgrading.
+
+- The **IPAM** item at the top of the sidebar (new in 4.37) showed as a large black square with a plain link under it.
+  It now looks like the other sidebar items.
+
 ## 4.38.0-beta.1 - 2026-12-22
 
 Prometheus and Zabbix. There's nothing you need to do after upgrading.
