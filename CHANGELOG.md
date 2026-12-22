@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.39.2-beta.1 - 2026-12-22
+
+A fix. There's nothing you need to do after upgrading.
+
+- **Check for updates** could show **Couldn't check** for up to an hour. Each check asked GitHub for the list of versions
+  a page at a time, and with over 400 versions that used up GitHub's limit of 60 requests an hour for a server
+  without a GitHub token. TikManager now reads the list of versions in one request that doesn't count against that limit,
+  and asks for the latest release only when it has changed. If the limit is ever reached anyway, the message says when it
+  resets.
+
 ## 4.39.1-beta.1 - 2026-12-22
 
 IPAM dashboard tidy-up. There's nothing you need to do after upgrading.

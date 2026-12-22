@@ -107,15 +107,48 @@ class Updates:
         return (getattr(self.s, "update_token", "") or os.environ.get("TM_UPDATE_TOKEN", "") or "").strip()
 
     def _get(self, url):
+        """A GitHub API call. Answers are kept with their ETag and asked for again conditionally: an unchanged answer
+        (304) doesn't count against the 60-an-hour limit an installation without a token has."""
         headers = {"Accept": "application/vnd.github+json", "User-Agent": USER_AGENT}
         tok = self._token()
         if tok:
             headers["Authorization"] = f"Bearer {tok}"
+        cache = self.__dict__.setdefault("_etags", {})
+        if url in cache:
+            headers["If-None-Match"] = cache[url][0]
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=20) as r:
-            return json.loads(r.read() or b"null")
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = json.loads(r.read() or b"null")
+                if r.headers.get("ETag"):
+                    cache[url] = (r.headers["ETag"], data)
+                return data
+        except urllib.error.HTTPError as e:
+            if e.code == 304 and url in cache:
+                return cache[url][1]
+            if e.code in (403, 429) and e.headers.get("X-RateLimit-Remaining") == "0":
+                reset = int(e.headers.get("X-RateLimit-Reset") or 0)
+                mins = max(1, round((reset - time.time()) / 60)) if reset else None
+                raise RuntimeError("GitHub's hourly limit for this server's address is used up"
+                                   + (f" - it resets in about {mins} minutes" if mins else "")) from None
+            raise
 
     def _tags(self):
+        """Every tag name. Read from git's own list of the repository's refs (one request, whatever the number of tags,
+        and not counted against the API limit); the API's tag pages are the fallback."""
+        try:
+            req = urllib.request.Request(f"https://github.com/{self.repo}.git/info/refs?service=git-upload-pack",
+                                         headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                body = r.read(8_000_000).decode("utf-8", "replace")
+            tags = sorted(set(re.findall(r"refs/tags/([^\s^]+)", body)))
+            if tags:
+                return tags
+        except (OSError, ValueError):
+            pass
+        return self._api_tags()
+
+    def _api_tags(self):
         """Every tag name - GitHub returns at most 100 per page, so read the pages until a short one (at most 10)."""
         out = []
         for page in range(1, 11):
