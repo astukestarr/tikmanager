@@ -76,6 +76,16 @@ def _ipint(ip):
 # Fields on an address row a sync is allowed to write (live-derived); everything else is the user's.
 _LIVE_FIELDS = ("mac", "hostname", "last_seen")
 
+FIELD_KINDS = ("text", "number", "date", "list")   # custom field types (ipam_fields.kind)
+HISTORY_DAYS = 400   # how long the per-IP history is kept
+_HIST_FIELDS = ("status", "hostname", "mac", "owner", "dns_name", "ptr", "notes")   # what a hand edit records
+AUTO_SYNC_DEFAULT = 60   # minutes between background syncs of every client's routers (setting ipam_auto_sync; 0 = off)
+
+
+def _mac(m):
+    """A MAC in one spelling (AA:BB:CC:DD:EE:FF) so 'aa-bb-…' and 'AA:BB:…' compare equal."""
+    return re.sub(r"[^0-9A-F]", "", str(m or "").upper())
+
 
 class Ipam:
     def __init__(self, db, client_for, settings=None):
@@ -430,16 +440,27 @@ class Ipam:
         # Define a DHCP pool by hand (for a subnet with no router-synced pool). Blank clears it.
         if "dhcp_start" in b or "dhcp_end" in b:
             fields["dhcp_ranges"] = self._dhcp_range_json(b.get("dhcp_start"), b.get("dhcp_end"), netobj)
+        if "threshold" in b:   # alert when this subnet is this % full (blank = the default, 80%)
+            t = str(b.get("threshold") or "").strip().rstrip("%")
+            if t and not (t.isdigit() and 1 <= int(t) <= 100):
+                raise IpamError("The alert threshold is a percentage from 1 to 100 (or blank for 80%).")
+            fields["threshold"] = int(t) if t else None
+        if "watch" in b:
+            fields["watch"] = 1 if b.get("watch") else 0
+        if "custom" in b:
+            old = self.db.one("SELECT custom FROM ipam_subnets WHERE id=?", (int(sid),)) if sid else None
+            fields["custom"] = self._custom("subnet", b.get("custom"), old["custom"] if old else None)
         if sid:
             cols = ", ".join(f"{k}=?" for k in fields)
             self.db.run(f"UPDATE ipam_subnets SET {cols} WHERE id=?", (*fields.values(), int(sid)))
             return int(sid)
         return self.db.run("INSERT INTO ipam_subnets (cidr, family, org_id, section_id, vlan_id, vrf_id, name, gateway, is_pool, "
-                           "mark_full, notes, dhcp_ranges, source, first_seen, created_by, created_at, updated_at) "
-                           "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'manual',?,?,?,?)",
+                           "mark_full, notes, dhcp_ranges, threshold, watch, custom, source, first_seen, created_by, created_at, updated_at) "
+                           "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'manual',?,?,?,?)",
                            (cidr, netobj.version, org_id, section_id, fields["vlan_id"], fields["vrf_id"], fields["name"],
                             fields["gateway"], fields["is_pool"], fields["mark_full"], fields["notes"],
-                            fields.get("dhcp_ranges"), now, user, now, now))
+                            fields.get("dhcp_ranges"), fields.get("threshold"), fields.get("watch", 0),
+                            fields.get("custom", "{}"), now, user, now, now))
 
     @staticmethod
     def _dhcp_range_json(start, end, netobj):
@@ -514,19 +535,156 @@ class Ipam:
         row = dict(status=status, hostname=str(b.get("hostname") or "")[:120] or None, mac=str(b.get("mac") or "")[:32] or None,
                    owner=str(b.get("owner") or "")[:120] or None, dns_name=str(b.get("dns_name") or "")[:255] or None,
                    ptr=str(b.get("ptr") or "")[:255] or None, notes=str(b.get("notes") or "")[:2000] or None, updated_at=now)
-        existing = self.db.one("SELECT id FROM ipam_addresses WHERE subnet_id=? AND ip=?", (sid, ip))
-        if b.get("id") or existing:
-            aid = int(b.get("id") or existing["id"])
-            cols = ", ".join(f"{k}=?" for k in row) + ", source='manual'"
-            self.db.run(f"UPDATE ipam_addresses SET {cols} WHERE id=?", (*row.values(), aid))
-            return aid
-        return self.db.run("INSERT INTO ipam_addresses (subnet_id, ip, ip_sort, status, hostname, mac, owner, dns_name, ptr, "
-                           "notes, source, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'manual',?,?,?)",
-                           (sid, ip, _ipint(ip), status, row["hostname"], row["mac"], row["owner"], row["dns_name"], row["ptr"],
-                            row["notes"], user, now, now))
+        existing = self.db.one("SELECT * FROM ipam_addresses WHERE id=? AND subnet_id=?", (int(b["id"]), sid)) if b.get("id") else None
+        existing = existing or self.db.one("SELECT * FROM ipam_addresses WHERE subnet_id=? AND ip=?", (sid, ip))
+        row["custom"] = self._custom("address", b.get("custom"), existing["custom"] if existing else None)
+        if existing:
+            if existing["ip"] != ip and self.db.one("SELECT 1 FROM ipam_addresses WHERE subnet_id=? AND ip=?", (sid, ip)):
+                raise IpamError(f"{ip} already has a record in this subnet.")
+            cols = ", ".join(f"{k}=?" for k in row) + ", ip=?, ip_sort=?, source='manual'"
+            self.db.run(f"UPDATE ipam_addresses SET {cols} WHERE id=?", (*row.values(), ip, _ipint(ip), existing["id"]))
+            ch = {k: [existing[k], row[k]] for k in _HIST_FIELDS if (existing[k] or None) != (row[k] or None)}
+            if existing["custom"] != row["custom"]:
+                ch["custom"] = [json.loads(existing["custom"] or "{}"), json.loads(row["custom"])]
+            if existing["ip"] != ip:   # renumbered: the old address's history says where it went
+                self._hist(sid, existing["ip"], "removed", user, {"moved to": [None, ip]}, now)
+                self._hist(sid, ip, "new", user, {k: [None, row[k]] for k in _HIST_FIELDS if row[k]}, now)
+            elif ch:
+                self._hist(sid, ip, "changed", user, ch, now)
+            return existing["id"]
+        aid = self.db.run("INSERT INTO ipam_addresses (subnet_id, ip, ip_sort, status, hostname, mac, owner, dns_name, ptr, "
+                          "notes, custom, source, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'manual',?,?,?)",
+                          (sid, ip, _ipint(ip), status, row["hostname"], row["mac"], row["owner"], row["dns_name"], row["ptr"],
+                           row["notes"], row["custom"], user, now, now))
+        self._hist(sid, ip, "new", user, {k: [None, row[k]] for k in _HIST_FIELDS if row[k]}, now)
+        return aid
 
-    def address_delete(self, aid):
+    def address_delete(self, aid, user="manual"):
+        row = self.db.one("SELECT * FROM ipam_addresses WHERE id=?", (int(aid),))
+        if not row:
+            return
         self.db.run("DELETE FROM ipam_addresses WHERE id=?", (int(aid),))
+        self._hist(row["subnet_id"], row["ip"], "removed", user,
+                   {k: [row[k], None] for k in ("status", "hostname", "mac", "owner") if row[k]})
+
+    # --- custom fields (Settings > Custom fields): extra columns on subnets / addresses ----------------------------
+    def fields(self, scope=None):
+        rows = self.db.q("SELECT * FROM ipam_fields" + (" WHERE scope=?" if scope else "") + " ORDER BY scope, pos, id",
+                         (scope,) if scope else ())
+        for r in rows:
+            try:
+                r["choices"] = json.loads(r["choices"]) if r["choices"] else []
+            except ValueError:
+                r["choices"] = []
+        return rows
+
+    def field_save(self, b, user):
+        scope = b.get("scope")
+        if scope not in ("subnet", "address"):
+            raise IpamError("A custom field is for subnets or for addresses.")
+        name = str(b.get("name") or "").strip()[:60]
+        if not name:
+            raise IpamError("Give the field a name.")
+        kind = b.get("kind") if b.get("kind") in FIELD_KINDS else "text"
+        choices = None
+        if kind == "list":
+            raw = b.get("choices")
+            items = raw if isinstance(raw, list) else str(raw or "").replace("\n", ",").split(",")
+            items = list(dict.fromkeys(str(x).strip()[:60] for x in items if str(x).strip()))[:50]
+            if not items:
+                raise IpamError("A list field needs its choices (separate them with commas).")
+            choices = json.dumps(items)
+        clash = self.db.one("SELECT id FROM ipam_fields WHERE scope=? AND lower(name)=lower(?) AND id!=?", (scope, name, int(b.get("id") or 0)))
+        if clash:
+            raise IpamError(f"There's already a field called {name} on {scope}es." if scope == "address" else
+                            f"There's already a field called {name} on subnets.")
+        if b.get("id"):
+            self.db.run("UPDATE ipam_fields SET name=?, kind=?, choices=?, pos=? WHERE id=? AND scope=?",
+                        (name, kind, choices, int(b.get("pos") or 0), int(b["id"]), scope))
+            return int(b["id"])
+        if len(self.fields(scope)) >= 30:
+            raise IpamError("That's the most custom fields there can be (30).")
+        return self.db.run("INSERT INTO ipam_fields (scope, name, kind, choices, pos, created_by, created_at) VALUES (?,?,?,?,?,?,?)",
+                           (scope, name, kind, choices, int(b.get("pos") or 0), user, self._now()))
+
+    def field_delete(self, fid):
+        """Values stay in each record's JSON (harmless - unknown ids are ignored), so deleting a field is instant."""
+        self.db.run("DELETE FROM ipam_fields WHERE id=?", (int(fid),))
+
+    def _custom(self, scope, given, old_json):
+        """Merge submitted custom values ({field id: value}) into a record's custom JSON, checked against each field's
+        type. Fields not submitted keep their value; a blank value removes it."""
+        try:
+            cur = json.loads(old_json or "{}") or {}
+        except ValueError:
+            cur = {}
+        if not isinstance(given, dict):
+            return json.dumps(cur)
+        for f in self.fields(scope):
+            k = str(f["id"])
+            if k not in given:
+                continue
+            v = str(given[k] if given[k] is not None else "").strip()[:500]
+            if not v:
+                cur.pop(k, None)
+                continue
+            if f["kind"] == "number":
+                try:
+                    float(v)
+                except ValueError:
+                    raise IpamError(f"{f['name']} has to be a number.") from None
+            elif f["kind"] == "date" and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+                raise IpamError(f"{f['name']} has to be a date (YYYY-MM-DD).")
+            elif f["kind"] == "list" and v not in f["choices"]:
+                raise IpamError(f"{f['name']} has to be one of: {', '.join(f['choices'])}.")
+            cur[k] = v
+        return json.dumps(cur)
+
+    # --- history: what happened to each IP ------------------------------------------------------------------------
+    def _hist(self, sid, ip, kind, by, changes=None, now=None, auto=False):
+        try:
+            self.db.run("INSERT INTO ipam_history (subnet_id, ip, at, by, kind, changes, auto) VALUES (?,?,?,?,?,?,?)",
+                        (sid, ip, now or self._now(), (by or "")[:120], kind, json.dumps(changes) if changes else None, 1 if auto else 0))
+        except Exception:  # noqa: BLE001 - history must never stop a save or a sync
+            pass
+
+    def _hist_live(self, sid, ip, row, by, now, mac=None, status=None, host=None):
+        """A discovery source (router, collector, UniFi) saw `ip`. Record 'new' the first time, and a different MAC
+        than the one on file (a replaced device - or two devices fighting over one address). Hostname / status
+        changes from discovery aren't recorded: two sources naming one host differently would fill the history."""
+        if row is None:
+            self._hist(sid, ip, "new", by, {k: [None, v] for k, v in (("status", status), ("mac", mac), ("hostname", host)) if v}, now, auto=True)
+            return
+        if not (mac and row["mac"]) or _mac(mac) == _mac(row["mac"]):
+            return
+        last = self.db.one("SELECT kind, changes FROM ipam_history WHERE subnet_id=? AND ip=? ORDER BY id DESC LIMIT 1", (sid, ip))
+        if last and last["kind"] == "mac":   # don't repeat the same difference every sync (a manual row keeps its MAC)
+            try:
+                if _mac((json.loads(last["changes"] or "{}").get("mac") or [None, None])[1]) == _mac(mac):
+                    return
+            except ValueError:
+                pass
+        self._hist(sid, ip, "mac", by, {"mac": [row["mac"], mac]}, now, auto=True)
+
+    def history(self, sid, ip, limit=200):
+        rows = self.db.q("SELECT at, by, kind, changes FROM ipam_history WHERE subnet_id=? AND ip=? ORDER BY at DESC, id DESC LIMIT ?",
+                         (int(sid), str(ip), int(limit)))
+        names = {str(f["id"]): f["name"] for f in self.fields()}
+        for r in rows:
+            try:
+                ch = json.loads(r["changes"] or "{}") or {}
+            except ValueError:
+                ch = {}
+            if "custom" in ch:   # custom values: show the field names, not their ids
+                b4, af = ch.pop("custom")
+                for k in set(b4 or {}) | set(af or {}):
+                    if (b4 or {}).get(k) != (af or {}).get(k):
+                        ch[names.get(k, "field " + k)] = [(b4 or {}).get(k), (af or {}).get(k)]
+            r["changes"] = ch
+        return rows
+
+    def prune_history(self):
+        self.db.run("DELETE FROM ipam_history WHERE at < ?", (self._now() - HISTORY_DAYS * 86400,))
 
     # --- search -------------------------------------------------------------------------------------------------
     def search(self, q, org=None):
@@ -536,12 +694,16 @@ class Ipam:
         like = f"%{q}%"
         og = " AND org_id=?" if org else ""
         oa = (int(org),) if org else ()
+        # custom field values too - but not for a bare number, which would match the field ids in every record's JSON
+        cust = not re.fullmatch(r"[\d.]+", q)
         subs = [self._subnet_public(s, with_counts=False) for s in
-                self.db.q(f"SELECT * FROM ipam_subnets WHERE (cidr LIKE ? OR name LIKE ?){og} ORDER BY cidr LIMIT 50", (like, like, *oa))]
+                self.db.q(f"SELECT * FROM ipam_subnets WHERE (cidr LIKE ? OR name LIKE ?{' OR custom LIKE ?' if cust else ''}){og} "
+                          "ORDER BY cidr LIMIT 50", (like, like, *((like,) if cust else ()), *oa))]
         og2 = " AND s.org_id=?" if org else ""
         addrs = self.db.q("SELECT a.*, s.cidr AS subnet_cidr FROM ipam_addresses a JOIN ipam_subnets s ON s.id=a.subnet_id "
-                          f"WHERE (a.ip LIKE ? OR a.hostname LIKE ? OR a.mac LIKE ? OR a.owner LIKE ?){og2} ORDER BY a.ip_sort LIMIT 100",
-                          (like, like, like, like, *oa))
+                          f"WHERE (a.ip LIKE ? OR a.hostname LIKE ? OR a.mac LIKE ? OR a.owner LIKE ? OR a.notes LIKE ?"
+                          f"{' OR a.custom LIKE ?' if cust else ''}){og2} ORDER BY a.ip_sort LIMIT 100",
+                          (like, like, like, like, like, *((like,) if cust else ()), *oa))
         return {"subnets": subs, "addresses": addrs}
 
     # --- VLANs & VRFs -------------------------------------------------------------------------------------------
@@ -1974,20 +2136,31 @@ class Ipam:
     def export_csv(self, kind="subnets", org_id=None):
         out = io.StringIO()
         w = csv.writer(out)
+        def extra(fields, raw):   # custom field values, in the fields' order
+            try:
+                c = json.loads(raw or "{}") or {}
+            except ValueError:
+                c = {}
+            return [c.get(str(f["id"]), "") for f in fields]
         if kind == "addresses":
-            w.writerow(["IP address", "Subnet", "State", "Hostname", "MAC", "Owner", "DNS name", "PTR", "Source", "Note"])
-            sql = ("SELECT a.ip, a.status, a.hostname, a.mac, a.owner, a.dns_name, a.ptr, a.source, a.notes, s.cidr "
+            fl = self.fields("address")
+            w.writerow(["IP address", "Subnet", "State", "Hostname", "MAC", "Owner", "DNS name", "PTR", "Source", "Note"]
+                       + [f["name"] for f in fl])
+            sql = ("SELECT a.ip, a.status, a.hostname, a.mac, a.owner, a.dns_name, a.ptr, a.source, a.notes, a.custom, s.cidr "
                    "FROM ipam_addresses a JOIN ipam_subnets s ON s.id=a.subnet_id")
             sql += (" WHERE COALESCE(s.org_id,0)=?" if org_id else "") + " ORDER BY s.cidr, a.ip_sort"
             for r in self.db.q(sql, (int(org_id),) if org_id else ()):
                 w.writerow([r["ip"], r["cidr"], r["status"], r["hostname"] or "", r["mac"] or "", r["owner"] or "",
-                            r["dns_name"] or "", r["ptr"] or "", r["source"], r["notes"] or ""])
+                            r["dns_name"] or "", r["ptr"] or "", r["source"], r["notes"] or ""] + extra(fl, r["custom"]))
         else:
-            w.writerow(["Subnet", "Description", "Client", "Section", "VLAN", "VRF", "Gateway", "Source", "Note"])
+            fl = self.fields("subnet")
+            w.writerow(["Subnet", "Description", "Client", "Section", "VLAN", "VRF", "Gateway", "Source", "Note"]
+                       + [f["name"] for f in fl])
             secname = {s["id"]: s["name"] for s in self.db.q("SELECT id, name FROM ipam_sections")}
             for s in self.subnets(org_id):
                 w.writerow([s["cidr"], s.get("name") or "", s.get("org") or "", secname.get(s.get("section_id")) or "",
-                            s.get("vlan") or "", s.get("vrf") or "", s.get("gateway") or "", s.get("source"), s.get("notes") or ""])
+                            s.get("vlan") or "", s.get("vrf") or "", s.get("gateway") or "", s.get("source"), s.get("notes") or ""]
+                           + extra(fl, s.get("custom")))
         return out.getvalue()
 
     def import_csv(self, kind, text, org_id=None, commit=False, user="import"):
@@ -1995,10 +2168,22 @@ class Ipam:
         header, body = self._rows(text)
         hmap = self._ADDR_HEADERS if kind == "addresses" else self._SUBNET_HEADERS
         cols = {hmap[h]: i for i, h in enumerate(header) if h in hmap}
+        # a column named like one of this kind's custom fields fills that field
+        fby = {f["name"].lower(): f for f in self.fields("address" if kind == "addresses" else "subnet")}
+        ccols = {i: fby[h] for i, h in enumerate(header) if h in fby and h not in hmap}
 
         def cell(r, k):
             i = cols.get(k)
             return r[i].strip() if (i is not None and i < len(r)) else ""
+
+        def custom_of(r, n):
+            """The row's custom values as JSON, or None (and an error noted) if one doesn't fit its field."""
+            given = {str(f["id"]): r[i].strip() for i, f in ccols.items() if i < len(r) and r[i].strip()}
+            try:
+                return self._custom("address" if kind == "addresses" else "subnet", given, None)
+            except IpamError as e:
+                errors.append(f"row {n}: {e}")
+                return None
         now = self._now()
         add, skip, errors, seen = [], 0, [], set()
         if kind == "addresses":
@@ -2028,16 +2213,22 @@ class Ipam:
                 ip = str(addr)
                 if (match[0], ip) in seen or self.db.one("SELECT 1 FROM ipam_addresses WHERE subnet_id=? AND ip=?", (match[0], ip)):
                     skip += 1; continue
+                cj = custom_of(r, n)
+                if cj is None:
+                    continue
                 seen.add((match[0], ip))
                 add.append(dict(subnet_id=match[0], ip=ip, status=self._STATE_MAP.get(cell(r, "status").lower(), "used"),
                                 hostname=cell(r, "hostname") or None, mac=cell(r, "mac") or None, owner=cell(r, "owner") or None,
-                                dns_name=cell(r, "dns_name") or None, ptr=cell(r, "ptr") or None, notes=cell(r, "notes") or None))
+                                dns_name=cell(r, "dns_name") or None, ptr=cell(r, "ptr") or None, notes=cell(r, "notes") or None,
+                                custom=cj))
             if commit:
                 for a in add:
                     self.db.run("INSERT OR IGNORE INTO ipam_addresses (subnet_id, ip, ip_sort, status, hostname, mac, owner, "
-                                "dns_name, ptr, notes, source, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'manual',?,?,?)",
+                                "dns_name, ptr, notes, custom, source, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'manual',?,?,?)",
                                 (a["subnet_id"], a["ip"], _ipint(a["ip"]), a["status"], a["hostname"], a["mac"], a["owner"],
-                                 a["dns_name"], a["ptr"], a["notes"], user, now, now))
+                                 a["dns_name"], a["ptr"], a["notes"], a["custom"], user, now, now))
+                    self._hist(a["subnet_id"], a["ip"], "new", f"{user} (CSV import)",
+                               {k: [None, a[k]] for k in _HIST_FIELDS if a.get(k)}, now)
             return {"kind": kind, "to_add": len(add), "skipped_existing": skip, "errors": errors[:50],
                     "committed": bool(commit), "sample": [a["ip"] for a in add[:12]]}
         # subnets
@@ -2059,14 +2250,17 @@ class Ipam:
                 errors.append(f"row {n}: {no} is in the reserved range"); continue
             if (str(no), oid or 0) in seen or self.db.one("SELECT 1 FROM ipam_subnets WHERE cidr=? AND COALESCE(org_id,0)=?", (str(no), oid or 0)):
                 skip += 1; continue
+            cj = custom_of(r, n)
+            if cj is None:
+                continue
             seen.add((str(no), oid or 0))
             add.append(dict(cidr=str(no), family=no.version, org_id=oid, name=cell(r, "name") or None,
-                            gateway=cell(r, "gateway") or None, notes=cell(r, "notes") or None))
+                            gateway=cell(r, "gateway") or None, notes=cell(r, "notes") or None, custom=cj))
         if commit:
             for a in add:
-                self.db.run("INSERT INTO ipam_subnets (cidr, family, org_id, name, gateway, notes, source, first_seen, "
-                            "created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,'manual',?,?,?,?)",
-                            (a["cidr"], a["family"], a["org_id"], a["name"], a["gateway"], a["notes"], now, user, now, now))
+                self.db.run("INSERT INTO ipam_subnets (cidr, family, org_id, name, gateway, notes, custom, source, first_seen, "
+                            "created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,'manual',?,?,?,?)",
+                            (a["cidr"], a["family"], a["org_id"], a["name"], a["gateway"], a["notes"], a["custom"], now, user, now, now))
         return {"kind": kind, "to_add": len(add), "skipped_existing": skip, "errors": errors[:50],
                 "committed": bool(commit), "sample": [a["cidr"] for a in add[:12]]}
 
@@ -2161,7 +2355,102 @@ class Ipam:
 
     def sync_status(self):
         st = self.sync_all_state
-        return {"running": bool(st.get("running")), "total": st.get("total", 0), "done": st.get("done", 0), "summary": st.get("summary", {})}
+        return {"running": bool(st.get("running")), "total": st.get("total", 0), "done": st.get("done", 0), "summary": st.get("summary", {}),
+                "auto_minutes": self.auto_minutes(), "last_auto": float(self.db.setting("ipam_auto_last", "0") or 0)}
+
+    # --- background sync: keeps usage, history and the IPAM alerts current without anyone pressing Sync ----------
+    def auto_minutes(self):
+        try:
+            return max(0, int(self.db.setting("ipam_auto_sync", str(AUTO_SYNC_DEFAULT)) or 0))
+        except ValueError:
+            return AUTO_SYNC_DEFAULT
+
+    def set_auto_minutes(self, minutes):
+        m = int(minutes or 0)
+        if m and not 15 <= m <= 1440:
+            raise IpamError("Sync every 15 to 1440 minutes, or 0 to turn it off.")
+        self.db.set_setting("ipam_auto_sync", str(m))
+        return m
+
+    def auto_loop(self):
+        time.sleep(300)   # let the poller see every router first
+        while True:
+            try:
+                m = self.auto_minutes()
+                last = float(self.db.setting("ipam_auto_last", "0") or 0)
+                if m and self._now() - last >= m * 60 and not self.sync_all_state.get("running") and self.syncable_orgs():
+                    self.db.set_setting("ipam_auto_last", str(self._now()))
+                    self.sync_all("auto-sync")
+                if time.strftime("%H") == "03":
+                    self.prune_history()
+            except Exception:  # noqa: BLE001 - one bad pass never stops the loop
+                import traceback
+                traceback.print_exc()
+            time.sleep(60)
+
+    def start(self):
+        threading.Thread(target=self.auto_loop, daemon=True, name="ipam-sync").start()
+
+    # --- alerts (alerts.py asks every minute): subnets / DHCP pools filling up, new devices on watched subnets ------
+    WATCH_HOURS = 1   # a "new device" alert clears this long after the last new device turned up
+
+    def conditions(self, kinds):
+        """{key: (kind, device_id, org_id, title, detail)} - the IPAM problems present now (see alerts.KINDS)."""
+        out, now = {}, self._now()
+        names = {r["id"]: r["name"] for r in self.db.q("SELECT id, name FROM orgs")}
+        where = lambda r: f"{r['cidr']}" + (f" ({r['name']})" if r["name"] else "") + (f" at {names[r['org_id']]}" if r["org_id"] in names else "")
+        if kinds.get("ipam_full", {}).get("on"):
+            pool_pct = kinds["ipam_full"].get("percent") or 90
+            for r in self.db.q("SELECT s.*, (SELECT COUNT(*) FROM ipam_addresses a WHERE a.subnet_id=s.id) AS used FROM ipam_subnets s"):
+                try:
+                    usable = self._usable(ipaddress.ip_network(r["cidr"], strict=False))
+                except ValueError:
+                    continue
+                # a /29 or smaller (links, small transit nets) is "full" by design - only when someone set a threshold
+                if r["mark_full"] or usable <= 0 or (usable < 14 and r["threshold"] is None):
+                    continue
+                thr = r["threshold"] if r["threshold"] is not None else 80
+                pct = round(100 * r["used"] / usable)
+                if pct >= thr:
+                    out[f"ipamfull:{r['id']}"] = ("ipam_full", r["device_id"], r["org_id"], f"Subnet {where(r)} is {pct}% full",
+                        f"{r['used']} of {usable} addresses are in use (alert at {thr}%, set on the subnet in IPAM). "
+                        "Free up addresses, shorten DHCP leases or plan a bigger subnet.")
+                if r["dhcp_size"]:
+                    dp = round(100 * (r["dhcp_used"] or 0) / r["dhcp_size"])
+                    if dp >= pool_pct:
+                        out[f"ipamdhcp:{r['id']}"] = ("ipam_full", r["device_id"], r["org_id"], f"DHCP pool in {where(r)} is {dp}% full",
+                            f"{r['dhcp_used'] or 0} of {r['dhcp_size']} addresses in the pool ({r['dhcp_pools'] or 'DHCP'}) are leased "
+                            f"(alert at {pool_pct}%). When it's full, new devices get no address.")
+        if kinds.get("ipam_new", {}).get("on"):
+            rows = self.db.q("""SELECT h.subnet_id, h.ip, h.kind, h.at, h.by, h.changes, s.cidr, s.name, s.org_id, s.device_id
+                FROM ipam_history h JOIN ipam_subnets s ON s.id=h.subnet_id
+                WHERE s.watch=1 AND h.auto=1 AND h.kind IN ('new','mac') AND h.at > ? ORDER BY h.at""", (now - self.WATCH_HOURS * 3600,))
+            per = {}
+            for r in rows:
+                per.setdefault(r["subnet_id"], []).append(r)
+            for sid, evs in per.items():
+                r0 = evs[0]
+                lines = []
+                for e in evs[:40]:
+                    try:
+                        ch = json.loads(e["changes"] or "{}") or {}
+                    except ValueError:
+                        ch = {}
+                    if e["kind"] == "mac":
+                        lines.append(f"- {e['ip']} now answers from MAC {(ch.get('mac') or [None, '?'])[1]} (was {(ch.get('mac') or ['?'])[0]}) - "
+                                     "a replaced device, or two devices using the same address")
+                    else:
+                        what = ", ".join(str(v[1]) for k, v in ch.items() if k in ("hostname", "mac") and v[1])
+                        lines.append(f"- {e['ip']} is new" + (f" ({what})" if what else "") + f", seen by {e['by']}")
+                more = f"\n...and {len(evs) - 40} more" if len(evs) > 40 else ""
+                n_new = sum(1 for e in evs if e["kind"] == "new")
+                n_mac = len(evs) - n_new
+                title = ", ".join(x for x in (f"{n_new} new device{'s' if n_new != 1 else ''}" if n_new else "",
+                                              f"{n_mac} address{'es' if n_mac != 1 else ''} with a different MAC" if n_mac else "") if x)
+                out[f"ipamnew:{sid}"] = ("ipam_new", r0["device_id"], r0["org_id"], f"{title} on {where(r0)}",
+                    "\n".join(lines) + more + f"\n\nThis subnet is set to Watch in IPAM. The alert clears {self.WATCH_HOURS} hour"
+                    f"{'s' if self.WATCH_HOURS != 1 else ''} after the last change.")
+        return out
 
     def _upsert_subnet(self, org_id, netobj, d, iface, gw, name, now, summary, out):
         """Create or refresh one discovered subnet; record it in `out` ({cidr: (id, netobj)}). Returns the subnet id."""
@@ -2279,6 +2568,8 @@ class Ipam:
                 continue
             sid = match[0]
             row = self.db.one("SELECT * FROM ipam_addresses WHERE subnet_id=? AND ip=?", (sid, ip))
+            if status != "gateway":   # the router's own addresses aren't news
+                self._hist_live(sid, ip, row, f"router {d.get('name') or d['id']}", now, mac, status, host)
             if not row:
                 self.db.run("INSERT INTO ipam_addresses (subnet_id, ip, ip_sort, status, hostname, mac, source, last_seen, created_at, updated_at) "
                             "VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -2422,6 +2713,7 @@ class Ipam:
             host = (h.get("hostname") or "").strip() or None
             summary["hosts"] += 1
             row = self.db.one("SELECT * FROM ipam_addresses WHERE subnet_id=? AND ip=?", (sid, ip))
+            self._hist_live(sid, ip, row, "collector", now, mac, "used", host)
             if not row:
                 self.db.run("INSERT INTO ipam_addresses (subnet_id, ip, ip_sort, status, hostname, mac, source, last_seen, created_at, updated_at) "
                             "VALUES (?,?,?,?,?,?,'collector',?,?,?)", (sid, ip, _ipint(ip), "used", host, mac, now, now, now))
@@ -2688,7 +2980,8 @@ class Ipam:
             summary["unifi_error"] = data["error"]
 
     def _put_unifi_address(self, sid, ip, name, mac, now, summary):
-        row = self.db.one("SELECT id, source FROM ipam_addresses WHERE subnet_id=? AND ip=?", (sid, ip))
+        row = self.db.one("SELECT id, source, mac FROM ipam_addresses WHERE subnet_id=? AND ip=?", (sid, ip))
+        self._hist_live(sid, ip, row, "UniFi", now, mac, "used", name)
         if not row:
             self.db.run("INSERT INTO ipam_addresses (subnet_id, ip, ip_sort, status, hostname, mac, source, last_seen, created_at, updated_at) "
                         "VALUES (?,?,?,?,?,?,'unifi',?,?,?)", (sid, ip, _ipint(ip), "used", name, mac, now, now, now))

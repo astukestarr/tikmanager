@@ -9619,6 +9619,7 @@ async function gwTunnelWizard() {
 
 const NAV = [
   { view: "dashboard", label: "Dashboard", icon: "dashboard" },
+  { link: "/ipam", label: "IPAM", icon: "subnets", who: "ipam" },   // its own workspace; near the top for people who mostly use it
   { view: "wizards", label: "Router Wizard", icon: "wizards", who: "tech" },
   { view: "diag", label: "Diagnostics", icon: "diag", who: "tech" },
   { group: "Devices", icon: "routers", count: "devices", items: [
@@ -9628,7 +9629,7 @@ const NAV = [
     { view: "gateways", label: "Gateways", who: "tech" }] },
   { group: "Network", icon: "network", items: [
     { view: "sites", label: "Site map" }, { view: "isps", label: "ISPs" }, { view: "discovered", label: "Discovered", who: "tech" },
-    { link: "/ipam", label: "Subnets (IPAM)", who: "ipam" }, { view: "vpns", label: "Site-to-site VPN", who: "vpn" }] },
+    { view: "vpns", label: "Site-to-site VPN", who: "vpn" }] },
   { group: "Monitoring", icon: "monitor", count: "alerts", items: [
     { view: "health", label: "Router health", who: "tech" }, { view: "tunnels", label: "Tunnels", who: "troubleshoot" }, { view: "checks", label: "Critical checks", who: "tech" },
     { view: "wifi", label: "WiFi", who: "tech" }, { view: "cellular", label: "Cellular", who: "tech" }, { view: "alerts", label: "Alerts", who: "tech", count: "alerts" },
@@ -9651,6 +9652,7 @@ function renderNav() {
   const icon = (k) => NAV_ICONS[k] || NAV_ICONS_EXTRA[k] || "";
   $("navItems").innerHTML = NAV.map((n) => {
     if (n.view) return navOk(n.who) ? `<button type="button" class="nav-top" data-view="${n.view}">${icon(n.icon)}<span class="nav-label">${esc(n.label)}</span></button>` : "";
+    if (n.link) return navOk(n.who) ? `<a class="nav-top" href="${esc(n.link)}">${icon(n.icon)}<span class="nav-label">${esc(n.label)}</span></a>` : "";
     const items = n.items.filter((i) => navOk(i.who));
     if (!items.length) return "";
     if (items.length === 1 && n.group !== "Devices") {   // a group with one visible page: show the page itself
@@ -9944,6 +9946,12 @@ async function init() {
   try { next = sessionStorage.getItem("tm.next") || ""; sessionStorage.removeItem("tm.next"); } catch { /* private window */ }
   if (!location.hash && /^#at\/[a-z]+\/\d+$/.test(next)) { location.replace("/ipam" + next); return; }
   if (!location.hash && /^#[a-z]+(\/[\w-]+)*$/.test(next)) history.replaceState(null, "", next);
+  // "Start in IPAM" (a checkbox on the IPAM dashboard): the first time TikManager opens in this tab, go to IPAM. Once per tab, so
+  // "Back to TikManager" from IPAM stays here.
+  let first = false;
+  try { first = !sessionStorage.getItem("tm.home"); sessionStorage.setItem("tm.home", "1"); } catch { /* private window */ }
+  const launched = !location.hash || (location.hash === "#dashboard/mine" && matchMedia("(display-mode: standalone)").matches);   // the installed app starts there
+  if (first && launched && !next && me.prefs?.home === "ipam" && navOk("ipam")) { location.replace("/ipam"); return; }
   startDecorateObserver();   // icon-chip metric tiles + card-header icons, app-wide, after every render
   route();
 }

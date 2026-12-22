@@ -204,6 +204,10 @@ async function showSubnet(id) {
   meta.appendChild(chip("Usable", String(d.usable)));
   meta.appendChild(chip("Used", (d.used_total || 0) + " (" + (d.usage || 0) + "%)"));
   meta.appendChild(chip("Source", d.source));
+  if (d.threshold != null) meta.appendChild(chip("Alert at", d.threshold + "%"));
+  if (d.watch) meta.appendChild(chip("Watching", "new devices"));
+  const sv = custOf(d);
+  scopeFields("subnet").forEach((f) => { if (sv[String(f.id)]) meta.appendChild(chip(f.name, sv[String(f.id)])); });
   m.appendChild(meta);
   const dhcpRow = dhcpPoolBar(d, false); if (dhcpRow) m.appendChild(dhcpRow);
 
@@ -213,7 +217,8 @@ async function showSubnet(id) {
   // address table
   if ((d.addresses || []).length) {
     const tbl = el("table", "ipam-table");
-    const acols = ["IP", "Status", "Hostname", "MAC", "Owner", "Source"]; if (!readonly) acols.push("");
+    const af = scopeFields("address");
+    const acols = ["IP", "Status", "Hostname", "MAC", "Owner", ...af.map((f) => f.name), "Source"]; if (!readonly) acols.push("");
     const tr = el("tr"); acols.forEach((x) => tr.appendChild(el("th", null, x)));
     const th = el("thead"); th.appendChild(tr); tbl.appendChild(th);
     const tb = el("tbody");
@@ -224,6 +229,7 @@ async function showSubnet(id) {
       r.appendChild(el("td", null, a.hostname || ""));
       r.appendChild(el("td", "mono muted", a.mac || ""));
       r.appendChild(el("td", null, a.owner || ""));
+      const av = custOf(a); af.forEach((f) => r.appendChild(el("td", null, av[String(f.id)] || "")));
       r.appendChild(el("td", "muted", a.source));
       if (!readonly) {
         const last = el("td"); const e = el("button", "btn tiny", "Edit"); e.dataset.editaddr = a.id; e.dataset.subnet = d.id; last.appendChild(e);
@@ -354,6 +360,108 @@ function lenField(id, label) {   // read a length input; throws a plain-English 
 }
 const lenHint = () => (lenUnits() === "imperial" ? `e.g. 16' 5"` : "e.g. 5 m");
 
+// ---- custom fields (Settings > Custom fields): extra inputs on the subnet / address dialogs ---------------------
+const scopeFields = (scope) => fieldsCache.filter((f) => f.scope === scope);
+function custOf(rec) { try { return (typeof rec?.custom === "string" ? JSON.parse(rec.custom) : rec?.custom) || {}; } catch { return {}; } }
+function customInputs(scope, rec) {
+  const box = el("div"), vals = custOf(rec);
+  scopeFields(scope).forEach((f) => {
+    const v = vals[String(f.id)] || "";
+    let input;
+    if (f.kind === "list") input = sel("cf_" + f.id, [{ value: "", label: "(none)" }, ...f.choices.map((c) => ({ value: c, label: c }))], v);
+    else { input = inp("cf_" + f.id, v); if (f.kind === "number") input.inputMode = "decimal"; if (f.kind === "date") input.type = "date"; }
+    box.appendChild(field(f.name, input));
+  });
+  return box;
+}
+function readCustom(scope) {
+  const out = {}; scopeFields(scope).forEach((f) => { const i = $("cf_" + f.id); if (i) out[f.id] = i.value; }); return out;
+}
+function checkbox(id, label, checked, hint) {
+  const l = el("label", "field check"); const c = el("input"); c.type = "checkbox"; c.id = id; c.checked = !!checked;
+  l.appendChild(c); l.appendChild(document.createTextNode(" " + label));
+  if (hint) l.appendChild(el("span", "muted small block", hint));
+  return l;
+}
+
+// ---- history of one IP (who added / changed / removed it, when discovery saw it, a different MAC) -------------------
+const HIST_KIND = { new: "Added", changed: "Changed", mac: "Different MAC", removed: "Removed" };
+async function historyBox(subnetId, ip) {
+  const box = el("details", "ip-history"); box.appendChild(el("summary", null, "History of " + ip));
+  const body = el("div", "muted small", "Loading…"); box.appendChild(body);
+  box.addEventListener("toggle", async () => {
+    if (!box.open || box.dataset.loaded) return;
+    box.dataset.loaded = "1";
+    let h; try { h = (await api(`/api/ipam/history?subnet=${subnetId}&ip=${encodeURIComponent(ip)}`)).history || []; } catch (e) { body.textContent = e.message; return; }
+    body.textContent = "";
+    if (!h.length) { body.textContent = "Nothing recorded for this address yet."; return; }
+    const ul = el("ul", "hist-list");
+    h.forEach((x) => {
+      const li = el("li");
+      li.appendChild(el("b", null, (HIST_KIND[x.kind] || x.kind) + " "));
+      li.appendChild(el("span", "muted", new Date(x.at * 1000).toLocaleString() + (x.by ? " · " + x.by : "")));
+      const ch = Object.entries(x.changes || {});
+      if (ch.length) li.appendChild(el("div", "hist-ch", ch.map(([k, [a, b]]) => (a == null || a === "" ? `${k}: ${b}` : b == null || b === "" ? `${k}: ${a} (cleared)` : `${k}: ${a} → ${b}`)).join(" · ")));
+      ul.appendChild(li);
+    });
+    body.appendChild(ul);
+  });
+  return box;
+}
+
+// ---- Settings: scheduled sync + custom fields -------------------------------------------------------------------
+async function settingsDialog() {
+  let st = {}; try { st = await api("/api/ipam/settings"); } catch (e) { return toast(e.message); }
+  await loadFields();
+  const box = el("div");
+  box.appendChild(el("h3", null, "Scheduled sync"));
+  box.appendChild(el("p", "muted small", "TikManager syncs every client's routers (and UniFi / UISP) in the background, so usage, each IP's history and " +
+    "the IPAM alerts (Alerts settings: subnet filling up, new device on a watched subnet) stay current. 0 turns it off." +
+    (st.last_auto ? " Last run: " + new Date(st.last_auto * 1000).toLocaleString() + "." : "")));
+  const mins = inp("f_auto", st.auto_minutes ?? 60); mins.type = "number"; mins.min = "0"; mins.max = "1440";
+  box.appendChild(field("Sync every (minutes)", mins));
+  box.appendChild(el("h3", null, "Custom fields"));
+  box.appendChild(el("p", "muted small", "Extra details to keep on each subnet or address - a circuit ID, a cost centre, a warranty date. They show in the " +
+    "edit dialogs and the address table, are searchable, and go in the CSV export (and are read back on import, by column name)."));
+  const list = el("div", "cf-list");
+  const draw = () => {
+    list.textContent = "";
+    if (!fieldsCache.length) list.appendChild(el("p", "muted", "No custom fields yet."));
+    fieldsCache.forEach((f) => {
+      const row = el("div", "cf-row");
+      row.appendChild(el("b", null, f.name));
+      row.appendChild(el("span", "muted small", ` ${f.scope === "subnet" ? "subnets" : "addresses"} · ${f.kind}${f.kind === "list" ? ": " + f.choices.join(", ") : ""}`));
+      const del = el("button", "btn tiny danger", "Remove"); del.type = "button";
+      del.addEventListener("click", async () => {
+        if (!confirm(`Remove the field ${f.name}? The values already entered stay stored but are no longer shown.`)) return;
+        try { await post(`/api/ipam/fields/${f.id}/delete`); await loadFields(); draw(); } catch (e) { toast(e.message); }
+      });
+      row.appendChild(del); list.appendChild(row);
+    });
+  };
+  draw(); box.appendChild(list);
+  const add = el("div", "cf-add");
+  add.appendChild(field("New field", inp("cf_name", "", "e.g. Circuit ID")));
+  add.appendChild(field("On", sel("cf_scope", [{ value: "address", label: "Addresses" }, { value: "subnet", label: "Subnets" }], "address")));
+  const kindSel = sel("cf_kind", [{ value: "text", label: "Text" }, { value: "number", label: "Number" }, { value: "date", label: "Date" }, { value: "list", label: "Pick from a list" }], "text");
+  add.appendChild(field("Type", kindSel));
+  const choices = field("Choices (comma-separated)", inp("cf_choices", "", "e.g. Fiber, Cable, LTE")); choices.hidden = true; add.appendChild(choices);
+  const addBtn = el("button", "btn", "Add field"); addBtn.type = "button"; add.appendChild(addBtn);
+  box.appendChild(add);
+  kindSel.addEventListener("change", () => { choices.hidden = kindSel.value !== "list"; });
+  addBtn.addEventListener("click", async () => {
+    $("dlgMsg").classList.add("hidden");
+    try {
+      await post("/api/ipam/fields", { name: $("cf_name").value, scope: $("cf_scope").value, kind: kindSel.value, choices: $("cf_choices").value });
+      $("cf_name").value = ""; $("cf_choices").value = ""; await loadFields(); draw();
+    } catch (e) { const m = $("dlgMsg"); m.textContent = e.message; m.classList.remove("hidden"); }
+  });
+  openDlg("IPAM settings", box, async () => {
+    await post("/api/ipam/settings", { auto_minutes: +$("f_auto").value || 0 });
+    toast("Saved.");
+  });
+}
+
 function sel(id, opts, val) { const s = el("select"); s.id = id; opts.forEach((o) => { const op = el("option", null, o.label); op.value = o.value; if (String(o.value) === String(val)) op.selected = true; s.appendChild(op); }); return s; }
 
 function sectionDialog(s) {
@@ -388,11 +496,18 @@ function subnetDialog(s) {
   box.appendChild(field("DHCP pool start", inp("f_dhcp_start", r0[0] || "", "e.g. 192.168.10.100")));
   box.appendChild(field("DHCP pool end", inp("f_dhcp_end", r0[1] || "", "e.g. 192.168.10.200")));
   box.appendChild(field("Notes", inp("f_notes", s?.notes || "")));
+  box.appendChild(customInputs("subnet", s));
+  const thr = inp("f_thr", s?.threshold ?? "", "80"); thr.type = "number"; thr.min = "1"; thr.max = "100";
+  box.appendChild(field("Alert when this full (%)", thr));
+  box.appendChild(checkbox("f_watch", "Watch: alert on a new device, or an address answering from a different MAC", s?.watch,
+    "Turn the IPAM alerts on and pick where they go in Alerts settings."));
   openDlg(s?.id ? "Edit subnet" : "New subnet", box, async () => {
     await post("/api/ipam/subnets", { id: s?.id, cidr: $("f_cidr").value, name: $("f_name").value, org_id: $("f_org").value || null,
       section_id: $("f_section").value || null, vlan_id: $("f_vlan").value || null, vrf_id: $("f_vrf").value || null, gateway: $("f_gw").value,
-      dhcp_start: $("f_dhcp_start").value, dhcp_end: $("f_dhcp_end").value, notes: $("f_notes").value });
+      dhcp_start: $("f_dhcp_start").value, dhcp_end: $("f_dhcp_end").value, notes: $("f_notes").value,
+      threshold: $("f_thr").value, watch: $("f_watch").checked, custom: readCustom("subnet") });
     await reload();
+    if (s?.id && current?.subnet === s.id) await showSubnet(s.id);
   });
 }
 function addrDialog(subnetId, a, ip) {
@@ -414,8 +529,10 @@ function addrDialog(subnetId, a, ip) {
   box.appendChild(field("DNS name", inp("f_dns", a?.dns_name || "")));
   box.appendChild(field("PTR (reverse DNS)", inp("f_ptr", a?.ptr || "")));
   box.appendChild(field("Notes", inp("f_notes", a?.notes || "")));
+  box.appendChild(customInputs("address", a));
   // promote this IP to a device: opens the device-create dialog pre-filled with what we already know
   const theIp = a?.ip || ip || "";
+  if (theIp && !theIp.endsWith(".")) historyBox(subnetId, theIp).then((h) => box.appendChild(h));   // also for a free IP: who had it before
   if (theIp && !readonly) {
     const row = el("div", "pad-t");
     const mk = el("button", "btn", "Make this IP a device →"); mk.type = "button";
@@ -428,7 +545,8 @@ function addrDialog(subnetId, a, ip) {
   }
   openDlg(a?.id ? "Edit " + a.ip : "New address", box, async () => {
     await post("/api/ipam/addresses", { id: a?.id, subnet_id: subnetId, ip: $("f_ip").value, status: $("f_status").value,
-      hostname: $("f_host").value, mac: $("f_mac").value, owner: $("f_owner").value, dns_name: $("f_dns").value, ptr: $("f_ptr").value, notes: $("f_notes").value });
+      hostname: $("f_host").value, mac: $("f_mac").value, owner: $("f_owner").value, dns_name: $("f_dns").value, ptr: $("f_ptr").value, notes: $("f_notes").value,
+      custom: readCustom("address") });
     await showSubnet(subnetId);
   });
 }
@@ -544,7 +662,7 @@ function toast(msg, ms) {
 
 // ---- tabs: VLANs / VRFs / Devices / Locations ---------------------------------------------------------------
 let tab = "dashboard";
-let allOrgs = [], vlansCache = [], vrfsCache = [], typesCache = [], locsCache = [];
+let allOrgs = [], vlansCache = [], vrfsCache = [], typesCache = [], locsCache = [], fieldsCache = [];
 function clientOpts(selId) { return [{ value: "", label: "(none)" }, ...allOrgs.map((o) => ({ value: o.id, label: o.name }))]; }
 async function loadLookups() {
   try { allOrgs = (await api("/api/ipam/orgs")).orgs || []; } catch (e) { allOrgs = tree.clients || []; }
@@ -552,7 +670,9 @@ async function loadLookups() {
   try { vrfsCache = (await api("/api/ipam/vrfs")).vrfs || []; } catch (e) { vrfsCache = []; }
   try { typesCache = (await api("/api/ipam/device-types")).types || []; } catch (e) { typesCache = []; }
   try { locsCache = (await api("/api/ipam/locations")).locations || []; } catch (e) { locsCache = []; }
+  await loadFields();
 }
+async function loadFields() { try { fieldsCache = (await api("/api/ipam/fields")).fields || []; } catch (e) { fieldsCache = []; } }
 function setTab(t) {
   tab = t; Loc3D.leave();
   document.querySelectorAll("#tabs .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
@@ -745,6 +865,17 @@ function fmtAgo(ts) {
   const d = h / 24; if (d < 45) return Math.round(d) + "d ago";
   return Math.round(d / 30) + "mo ago";
 }
+// "Start in IPAM": for people who use TikManager mostly for IPAM - they land here after signing in (app.js reads prefs.home)
+function homeToggle() {
+  const l = el("label", "home-toggle small"); l.title = "Open IPAM instead of the TikManager dashboard when you sign in";
+  const c = el("input"); c.type = "checkbox"; c.checked = me?.prefs?.home === "ipam";
+  c.addEventListener("change", async () => {
+    try { const r = await post("/api/me/prefs", { home: c.checked ? "ipam" : "app" }); me.prefs = r.prefs; toast(c.checked ? "IPAM opens when you sign in." : "The dashboard opens when you sign in."); }
+    catch (e) { c.checked = !c.checked; toast(e.message); }
+  });
+  l.appendChild(c); l.appendChild(document.createTextNode(" Start in IPAM when I sign in"));
+  return l;
+}
 async function showDashboard() {
   const m = $("main"); m.textContent = "Loading…";
   let r; try { r = await api("/api/ipam/dashboard"); } catch (e) { m.textContent = e.message; return; }
@@ -752,6 +883,7 @@ async function showDashboard() {
   const c = r.counts, cap = r.capacity, al = r.alerts;
   const head = el("div", "main-head"); head.appendChild(el("h1", null, "Dashboard"));
   head.appendChild(el("span", "muted small", r.scoped ? "This client" : fmtNum(c.clients) + " clients · " + fmtNum(c.subnets) + " subnets · " + fmtNum(cap.usable) + " addressable IPs"));
+  head.appendChild(homeToggle());
   m.appendChild(head);
 
   // ---- Hero KPI row ----
@@ -1790,7 +1922,7 @@ async function openAt() {
 async function init() {
   try { me = await api("/api/me"); } catch (e) { return; }
   readonly = me.kind !== "tech";   // a client user: read-only
-  if (readonly) { $("newSection").hidden = true; $("syncBtn").hidden = true; $("importBtn").hidden = true; }
+  if (readonly) { $("newSection").hidden = true; $("syncBtn").hidden = true; $("importBtn").hidden = true; $("settingsBtn").hidden = true; }
   if (window.BRAND && window.BRAND.company) document.title = "IPAM · " + window.BRAND.company;
   current = { kind: "all" };
   try { tree = await api("/api/ipam/tree"); } catch (e) { $("main").textContent = e.message; return; }
@@ -1814,6 +1946,7 @@ async function init() {
   $("calcBtn").addEventListener("click", calcDialog);
   $("exportBtn").addEventListener("click", exportDialog);
   $("importBtn").addEventListener("click", importDialog);
+  $("settingsBtn").addEventListener("click", settingsDialog);
   setupHelpMenu();
   $("search").addEventListener("input", (e) => { clearTimeout(searchTimer); const v = e.target.value; searchTimer = setTimeout(() => doSearch(v), 250); });
 

@@ -503,6 +503,7 @@ CREATE TABLE IF NOT EXISTS ipam_subnets (            -- the core CIDR records (n
   dhcp_ranges TEXT,   -- the pool's address range(s) for the block map: JSON [["start","end"],...] (synced, or set by hand)
   source_name TEXT,   -- where a non-MikroTik subnet came from (e.g. a UniFi site/console), when there's no device_id
   notes TEXT, custom TEXT NOT NULL DEFAULT '{}', first_seen REAL, last_seen REAL,
+  watch INTEGER NOT NULL DEFAULT 0,   -- alert when a new device, or a known address with a different MAC, turns up here
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL
 );
 CREATE INDEX IF NOT EXISTS ipam_subnets_org ON ipam_subnets(org_id);
@@ -611,6 +612,25 @@ CREATE TABLE IF NOT EXISTS ipam_addresses (           -- individual host records
 CREATE INDEX IF NOT EXISTS ipam_addresses_subnet ON ipam_addresses(subnet_id, ip_sort);
 CREATE INDEX IF NOT EXISTS ipam_addresses_device ON ipam_addresses(device_id);
 CREATE UNIQUE INDEX IF NOT EXISTS ipam_addresses_uq ON ipam_addresses(subnet_id, ip);
+-- Custom fields an IPAM user adds to subnets or addresses (e.g. "Circuit ID", "Cost centre"). Values live in the record's
+-- `custom` JSON, keyed by the field's id, so removing a field never touches the records.
+CREATE TABLE IF NOT EXISTS ipam_fields (
+  id INTEGER PRIMARY KEY, scope TEXT NOT NULL,        -- 'subnet' | 'address'
+  name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'text',   -- text | number | date | list
+  choices TEXT,                                       -- JSON list, for kind 'list'
+  pos INTEGER NOT NULL DEFAULT 0, created_by TEXT, created_at REAL NOT NULL
+);
+-- What happened to each IP over time: who added / changed / removed it by hand, when discovery first saw it, and when it
+-- turned up with a different MAC (a replaced device, or two devices fighting over one address). Kept 400 days.
+CREATE TABLE IF NOT EXISTS ipam_history (
+  id INTEGER PRIMARY KEY, subnet_id INTEGER NOT NULL REFERENCES ipam_subnets(id) ON DELETE CASCADE,
+  ip TEXT NOT NULL, at REAL NOT NULL, by TEXT,        -- a person's email, or the source: sync / collector / unifi / import
+  kind TEXT NOT NULL,                                 -- new | changed | mac | removed
+  changes TEXT,                                       -- JSON {field: [before, after]}
+  auto INTEGER NOT NULL DEFAULT 0                     -- 1 = discovery saw it (what Watch alerts on), 0 = a person / an import
+);
+CREATE INDEX IF NOT EXISTS ipam_history_ip ON ipam_history(subnet_id, ip, at);
+CREATE INDEX IF NOT EXISTS ipam_history_at ON ipam_history(at);
 CREATE TABLE IF NOT EXISTS ipam_stats_daily (          -- one utilization snapshot per day (org_id 0 = whole estate)
   day TEXT NOT NULL, org_id INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0,
   usable INTEGER NOT NULL DEFAULT 0, subnets INTEGER NOT NULL DEFAULT 0, addresses INTEGER NOT NULL DEFAULT 0,
@@ -646,7 +666,8 @@ class DB:
             c.execute("ALTER TABLE ipam_devices ADD COLUMN source_auto INTEGER NOT NULL DEFAULT 0")
         if "ipam_subnets" in tables:
             scols = {r[1] for r in c.execute("PRAGMA table_info(ipam_subnets)")}
-            for col, ddl in (("dhcp_size", "INTEGER"), ("dhcp_used", "INTEGER"), ("dhcp_pools", "TEXT"), ("source_name", "TEXT"), ("dhcp_ranges", "TEXT")):
+            for col, ddl in (("dhcp_size", "INTEGER"), ("dhcp_used", "INTEGER"), ("dhcp_pools", "TEXT"), ("source_name", "TEXT"), ("dhcp_ranges", "TEXT"),
+                             ("watch", "INTEGER NOT NULL DEFAULT 0")):
                 if col not in scols:
                     c.execute(f"ALTER TABLE ipam_subnets ADD COLUMN {col} {ddl}")
         if "ipam_devices" in tables:

@@ -56,6 +56,8 @@ KINDS = {   # kind -> (label, on by default, threshold name, default threshold)
     "isp_outage": ("Possible ISP outage (several routers on the same ISP lost that link or went offline together - Network > ISPs)", True, None, None),
     "critical": ("Critical check down (a router can't reach an address it must - Monitoring > Critical checks)", True, "minutes", 2),
     "remote_access": ("Remote access: someone connected from a new address, or their key was used from two places (clears after an hour)", True, None, None),
+    "ipam_full": ("IPAM: a subnet passes its alert threshold (set on the subnet, 80% by default), or a DHCP pool passes this", False, "percent", 90),
+    "ipam_new": ("IPAM: a new device, or a known address with a different MAC, on a subnet set to Watch (clears after an hour)", True, None, None),
 }
 DEFAULTS = {"kinds": {k: {"on": v[1], "cw": v[1], "email": v[1], "teams": v[1], **({v[2]: v[3]} if v[2] else {})} for k, v in KINDS.items()},
             "cw": {"on": False, "board_id": None, "status_id": None, "closed_status_id": None, "priority_id": None, "company_id": None},
@@ -372,6 +374,12 @@ class Alerts:
                 out.update(uni.conditions(k["unifi"].get("minutes") or 10))
             except Exception:  # noqa: BLE001 - UniFi trouble must not stop the other alerts
                 traceback.print_exc()
+        ipam = getattr(self, "ipam", None)
+        if ipam and (k.get("ipam_full", {}).get("on") or k.get("ipam_new", {}).get("on")):
+            try:
+                out.update(ipam.conditions(k))
+            except Exception:  # noqa: BLE001 - IPAM trouble must not stop the other alerts
+                traceback.print_exc()
         off = getattr(self, "offsite", None)
         if k["offsite"]["on"] and off:
             last = off.last()
@@ -387,6 +395,8 @@ class Alerts:
     # --- notifying ----------------------------------------------------------------------------------------------
     def _link(self, device_id, kind=None):
         base = (getattr(self.s, "public_url", "") or "").rstrip("/")
+        if kind in ("ipam_full", "ipam_new"):
+            return f"{base}/ipam"
         return f"{base}/#router/{device_id}" if device_id else f"{base}/#unifi" if kind == "unifi" else f"{base}/#security"
 
     MAX_PLACES = 10

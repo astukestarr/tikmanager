@@ -43,7 +43,7 @@ from traceroute import TraceError, Tracer, options as trace_options
 from dnscheck import POPULAR, DnsCheck, DnsError
 import diagbundle
 import osmshapes
-from ipam import Ipam, IpamError
+from ipam import Ipam, IpamError, FIELD_KINDS
 from ipsecbuild import IpsecBuilds, IpsecError
 from mplsbuild import MplsBuilds, MplsCores, MplsError
 from dualwan import DualWanBuilds, DualWanError
@@ -138,6 +138,8 @@ def user_prefs(user_id) -> dict:
         out["whatsnew"] = p["whatsnew"]
     if isinstance(p.get("dash"), dict):   # the person's "My dashboard" widget layout
         out["dash"] = p["dash"]
+    if p.get("home") == "ipam":   # "Start in IPAM when I sign in" (the IPAM dashboard's checkbox)
+        out["home"] = "ipam"
     if p.get("units") in ("metric", "imperial"):   # IPAM measurements: feet and inches or metres (unset = browser's locale)
         out["units"] = p["units"]
     return out
@@ -1307,6 +1309,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(ipam.first_free(int(m.group(1))))
             if path == "/api/ipam/search":
                 return self.json(ipam.search(q.get("q"), org))
+            if path == "/api/ipam/fields":   # custom fields on subnets / addresses
+                return self.json({"fields": ipam.fields(), "kinds": list(FIELD_KINDS)})
+            if path == "/api/ipam/history":   # what happened to one IP (?subnet=<id>&ip=<address>)
+                owned(q.get("subnet") or 0)
+                return self.json({"history": ipam.history(int(q.get("subnet") or 0), str(q.get("ip") or "")[:64])})
+            if path == "/api/ipam/settings":
+                if s["kind"] == "client":
+                    raise HttpError(403, "Only technicians can do that.")
+                return self.json({"auto_minutes": ipam.auto_minutes(), **ipam.sync_status()})
             if path == "/api/ipam/vlans":
                 return self.json({"vlans": ipam.vlans(org or q.get("org"))})
             if path == "/api/ipam/vrfs":
@@ -1371,7 +1382,20 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ipam/addresses":
                 return self.json({"id": ipam.address_save(b, who)})
             if m := re.fullmatch(r"/api/ipam/addresses/(\d+)/delete", path):
-                ipam.address_delete(int(m.group(1))); return self.json({"ok": True})
+                ipam.address_delete(int(m.group(1)), who); return self.json({"ok": True})
+            if path == "/api/ipam/fields":
+                fid = ipam.field_save(b, who)
+                db.audit(who, "ipam custom field " + ("changed" if b.get("id") else "added"), str(b.get("name") or "")[:60], self.client_ip())
+                return self.json({"id": fid})
+            if m := re.fullmatch(r"/api/ipam/fields/(\d+)/delete", path):
+                f = db.one("SELECT name FROM ipam_fields WHERE id=?", (int(m.group(1)),))
+                ipam.field_delete(int(m.group(1)))
+                db.audit(who, "ipam custom field removed", f["name"] if f else m.group(1), self.client_ip())
+                return self.json({"ok": True})
+            if path == "/api/ipam/settings":
+                mins = ipam.set_auto_minutes(b.get("auto_minutes"))
+                db.audit(who, "ipam scheduled sync changed", f"{mins} minutes" if mins else "off", self.client_ip())
+                return self.json({"auto_minutes": mins})
             if path == "/api/ipam/vlans":
                 return self.json({"id": ipam.vlan_save(b, who)})
             if m := re.fullmatch(r"/api/ipam/vlans/(\d+)/delete", path):
@@ -1510,7 +1534,10 @@ class Handler(BaseHTTPRequestHandler):
                     "scope": "/", "display": "standalone", "background_color": "#13233a", "theme_color": "#13233a",
                     "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
                               {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
-                              {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}
+                              {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+                    # right-click the taskbar / dock icon, or long-press it on a phone: straight to IPAM
+                    "shortcuts": [{"name": "IPAM", "short_name": "IPAM", "url": "/ipam", "icons": [{"src": "/icon-192.png", "sizes": "192x192"}]},
+                                  {"name": "Dashboard", "url": "/#dashboard/mine", "icons": [{"src": "/icon-192.png", "sizes": "192x192"}]}]}
             return self.send(200, json.dumps(body).encode(), "application/manifest+json", headers=[("Cache-Control", "no-cache")])
         if m := re.fullmatch(r"/whatsnew/([a-z0-9-]+)\.jpg", path):   # What's new screenshots (dev-mode data only)
             return self.static(f"whatsnew/{m.group(1)}.jpg")
@@ -3043,6 +3070,8 @@ class Handler(BaseHTTPRequestHandler):
                 prefs["mod"] = b["mod"]
             if b.get("units") in ("metric", "imperial"):   # how IPAM shows room / rack measurements (stored in cm either way)
                 prefs["units"] = b["units"]
+            if b.get("home") in ("ipam", "app"):   # where this person lands after signing in (IPAM for people who mostly use it)
+                prefs["home"] = b["home"]
             db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(prefs), s["user_id"]))
             return self.json({"ok": True, "prefs": prefs})
         if path == "/api/mods/import":   # admins add a mod to this install - from the library ({id}) or pasted ({meta, css})
@@ -5884,6 +5913,7 @@ def main():
     tunnels.start()
     wgport.start_loop()
     alerts.start()
+    ipam.start()   # scheduled IPAM sync (Settings in IPAM; hourly by default) + history clean-up
     unifi.start()
     region.start()
     flowlog.start()

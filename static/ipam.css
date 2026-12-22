@@ -706,3 +706,19 @@ html.ss-open body.ipam > *:not(#siteSheet) { display: none !important; }
   .ss-head + .ss-part { break-before: auto; }
   @page { margin: 13mm 14mm; }
 }
+
+/* custom fields, Watch, and the per-IP history (4.37) */
+label.field.check { display: block; color: var(--text); }
+label.field.check input { margin-right: 4px; }
+.block { display: block; margin-top: 2px; }
+.ip-history { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; }
+.ip-history summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.hist-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 240px; overflow: auto; }
+.hist-list li { padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.hist-ch { color: var(--text); margin-top: 2px; word-break: break-word; }
+.cf-list { display: grid; gap: 6px; margin: 6px 0 12px; }
+.cf-row { display: flex; align-items: center; gap: 8px; }
+.cf-row .btn { margin-left: auto; }
+.cf-add { display: grid; gap: 8px; border: 1px dashed var(--border); border-radius: 8px; padding: 10px; }
+.cf-add .btn { justify-self: start; }
+.home-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--muted); cursor: pointer; }

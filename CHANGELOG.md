@@ -3,6 +3,31 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.37.0-beta.1 - 2026-12-22
+
+IPAM: easier to get to, your own fields, a history for each address, and alerts. There's nothing you need to do after
+upgrading.
+
+- **IPAM is at the top of the sidebar**, just under Dashboard, instead of inside Network. People who use TikManager
+  mostly for IPAM can tick **Start in IPAM when I sign in** on the IPAM dashboard. It's a per-person setting, and
+  **Back to TikManager** still goes to the dashboard. An installed TikManager app also has an **IPAM** shortcut
+  (right-click the taskbar icon, or long-press it on a phone).
+- **Custom fields.** IPAM's new **Settings** button adds fields of your own to subnets or addresses: text, a number, a
+  date or a pick-list (a circuit ID, a cost centre, an asset tag, a warranty date). They show in the address table and on
+  the subnet page, in search, and in CSV export and import (a column named after the field).
+- **History for each address.** An address's edit window has a **History** list showing who added, changed, renumbered
+  or removed it and what changed, and when a router, the collector or UniFi first saw it or saw a different MAC. It's kept
+  for 400 days.
+- **IPAM alerts** (Admin > Alerts, both new):
+  - **IPAM: a subnet passes its alert threshold.** Set a threshold on a subnet (80% by default) and get an alert when it
+    passes. A DHCP pool that passes the percentage you set on the alert (90% by default) also raises one. Off until
+    you turn it on.
+  - **IPAM: a new device on a watched subnet.** Tick **Watch** on a subnet (a server or management network, say). You're
+    alerted when an unknown device, or a known address with a different MAC, turns up there. It clears an hour after the
+    last change.
+- **Scheduled sync.** IPAM syncs every client's routers (and UniFi / UISP) in the background, every 60 minutes by
+  default. Change the interval or turn it off in IPAM > Settings.
+- Editing an address can now change its IP (renumber it). TikManager refuses an IP that's already in use.
 ## 4.36.0-beta.1 - 2026-12-22
 
 Passkeys. There's nothing you need to do after upgrading.
