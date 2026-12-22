@@ -510,7 +510,8 @@ SLIDES_4_39 = [
     {"id": "locations-globe", "title": "A globe of your locations", "img": "locations-globe", "view": None, "who": "tech",
      "text": "My dashboard has a Locations globe with a pin for every IPAM location (red when a router there is offline). Pick a "
              "pin to fly down to it and see what's there, then Go inside to walk through its buildings in 3D. Give a location its "
-             "place with Find the address on the map when you edit it in IPAM > Locations."},
+             "place with Find the address on the map when you edit it in IPAM > Locations. Arranged your dashboard before? "
+             "Add it with Edit layout > + Add widget > Locations globe."},
 ]
 SLIDES_4_40 = [
     {"id": "ipam-scan", "title": "Scan subnets, and see each device's switch port", "img": "ipam-scan", "view": None, "who": "tech",

@@ -3,6 +3,14 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.40.2-beta.1 - 2026-12-22
+
+A small change. There's nothing you need to do after upgrading.
+
+- The What's new slide for the Locations globe now says how to add it if you've arranged My dashboard before:
+  **Edit layout > + Add widget > Locations globe**. (A dashboard you've arranged yourself never gets new widgets
+  added for you.)
+
 ## 4.40.1-beta.1 - 2026-12-22
 
 A small change. There's nothing you need to do after upgrading.
