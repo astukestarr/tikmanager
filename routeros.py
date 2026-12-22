@@ -414,6 +414,18 @@ class RouterOS:
                 times.append(ms)
         return {"sent": sent or count, "received": received, "avg": round(sum(times) / len(times), 1) if times else None}
 
+    def ip_scan(self, cidr, seconds=10):
+        """IPAM scan: /tool/ip-scan over a subnet from the router itself, for `seconds`. It finds hosts that answer
+        (ping, ARP) and looks up their reverse DNS through the router's resolver - so a client's own internal DNS names
+        show up. [{address, mac, dns}] (mac only for hosts on the router's own networks)."""
+        rows = self._req("POST", "/tool/ip-scan", {"address-range": cidr, "duration": f"{int(seconds)}s"}, timeout=int(seconds) + 20)
+        out = []
+        for r in rows if isinstance(rows, list) else []:
+            a = str(r.get("address") or "").strip()
+            if a:
+                out.append({"address": a, "mac": r.get("mac-address") or None, "dns": (r.get("dns") or "").strip() or None})
+        return out
+
     def ping(self, target="1.1.1.1", count=3):
         """WAN health from the router's own point of view: (average latency ms, packet loss %), like UniFi's latency line."""
         r = self.optional(lambda: self._req("POST", "/ping", {"address": target, "count": str(count), "interval": "0.2"}, timeout=10), []) or []
@@ -2471,6 +2483,23 @@ class SimRouter:
         base = self.SIM_DNS.get(server, (20 + sum(map(ord, server)) % 50, ""))[0]
         r = random.Random()
         return [None if base is None else round(base * (1 + r.random() * 0.25) + (r.random() * 30 if r.random() < 0.1 else 0), 1) for _ in names]
+
+    def ip_scan(self, cidr, seconds=10):
+        """Simulated /tool/ip-scan: the hosts in the router's ARP table that fall in the range, plus two quiet ones a
+        scan turns up (static devices that never took a DHCP lease), each with a reverse-DNS name."""
+        time.sleep(min(2, seconds / 10))
+        net = ipaddress.ip_network(cidr, strict=False)
+        topo = self.topology()
+        names = {l["address"]: l.get("host") for l in topo["leases"]}
+        out = [{"address": a["address"], "mac": a["mac-address"],
+                "dns": (names.get(a["address"]) or "host-" + a["address"].rsplit(".", 1)[1]).lower() + ".corp.lan"}
+               for a in topo["arp"] if ipaddress.ip_address(a["address"]) in net]
+        if out:   # only a network this router is on has the quiet extras
+            base = out[0]["address"].rsplit(".", 1)[0]
+            r = random.Random(self.id * 71)
+            out += [{"address": f"{base}.{200 + k}", "mac": "00:1B:A9:%02X:%02X:%02X" % (r.randint(0, 255), r.randint(0, 255), k),
+                     "dns": name} for k, name in enumerate(("printer-lobby.corp.lan", "badge-reader.corp.lan"))]
+        return out
 
     def ping_check(self, target, src=None, count=3):
         time.sleep(0.2)

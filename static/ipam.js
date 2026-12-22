@@ -184,6 +184,10 @@ async function showSubnet(id) {
   if (!readonly) {
     const edit = el("button", "btn", "Edit"); edit.dataset.editsubnet = d.id; acts.appendChild(edit);
     const split = el("button", "btn", "Split"); split.dataset.splitsubnet = d.id; acts.appendChild(split);
+    if (d.device_id && d.family !== 6) {
+      const sc = el("button", "btn", "Scan"); sc.dataset.scansubnet = d.id;
+      sc.title = "Sweep this subnet from " + (d.router || "its router") + " for quiet devices, and look up their DNS names"; acts.appendChild(sc);
+    }
     const addA = el("button", "btn primary", "+ Address"); addA.dataset.newaddr = d.id; acts.appendChild(addA);
   }
   head.appendChild(acts); m.appendChild(head);
@@ -206,6 +210,7 @@ async function showSubnet(id) {
   meta.appendChild(chip("Source", d.source));
   if (d.threshold != null) meta.appendChild(chip("Alert at", d.threshold + "%"));
   if (d.watch) meta.appendChild(chip("Watching", "new devices"));
+  if (d.scan || d.scan_at) meta.appendChild(chip("Scanned", (d.scan_at ? fmtAgo(d.scan_at) : "not yet") + (d.scan ? " · with each sync" : "")));
   const sv = custOf(d);
   scopeFields("subnet").forEach((f) => { if (sv[String(f.id)]) meta.appendChild(chip(f.name, sv[String(f.id)])); });
   m.appendChild(meta);
@@ -218,7 +223,9 @@ async function showSubnet(id) {
   if ((d.addresses || []).length) {
     const tbl = el("table", "ipam-table");
     const af = scopeFields("address");
-    const acols = ["IP", "Status", "Hostname", "MAC", "Owner", ...af.map((f) => f.name), "Source"]; if (!readonly) acols.push("");
+    const hasPort = d.addresses.some((a) => a.port);
+    const acols = ["IP", "Status", "Hostname", "MAC", ...(hasPort ? ["Switch port"] : []), "Owner", ...af.map((f) => f.name), "Source"];
+    if (!readonly) acols.push("");
     const tr = el("tr"); acols.forEach((x) => tr.appendChild(el("th", null, x)));
     const th = el("thead"); th.appendChild(tr); tbl.appendChild(th);
     const tb = el("tbody");
@@ -226,8 +233,24 @@ async function showSubnet(id) {
       const r = el("tr");
       r.appendChild(el("td", "mono", a.ip));
       const st = el("td"); st.appendChild(statusPill(a.status)); r.appendChild(st);
-      r.appendChild(el("td", null, a.hostname || ""));
+      const hn = el("td", null, a.hostname || "");   // the reverse-DNS name a scan found, when it says something the hostname doesn't
+      if (a.ptr) {
+        hn.title = "Reverse DNS: " + a.ptr;
+        if (a.ptr.split(".")[0].toLowerCase() !== (a.hostname || "").toLowerCase()) {   // only when it names it differently
+          const p = el("span", "muted small block mono nowrap", a.ptr); p.title = "Reverse DNS (PTR)"; hn.appendChild(p);
+        }
+      }
+      r.appendChild(hn);
       r.appendChild(el("td", "mono muted", a.mac || ""));
+      if (hasPort) {   // where its MAC was last seen in a router's bridge host table
+        const pc = el("td", "nowrap");
+        if (a.port) {
+          pc.appendChild(el("span", "mono", a.port));
+          pc.appendChild(el("span", "muted small block", (a.port_device || "router") + (a.port_vid ? " · VLAN " + a.port_vid : "")));
+          pc.title = "Last seen there " + fmtAgo(a.port_at);
+        }
+        r.appendChild(pc);
+      }
       r.appendChild(el("td", null, a.owner || ""));
       const av = custOf(a); af.forEach((f) => r.appendChild(el("td", null, av[String(f.id)] || "")));
       r.appendChild(el("td", "muted", a.source));
@@ -385,7 +408,7 @@ function checkbox(id, label, checked, hint) {
 }
 
 // ---- history of one IP (who added / changed / removed it, when discovery saw it, a different MAC) -------------------
-const HIST_KIND = { new: "Added", changed: "Changed", mac: "Different MAC", removed: "Removed" };
+const HIST_KIND = { new: "Added", changed: "Changed", mac: "Different MAC", moved: "Moved port", removed: "Removed" };
 async function historyBox(subnetId, ip) {
   const box = el("details", "ip-history"); box.appendChild(el("summary", null, "History of " + ip));
   const body = el("div", "muted small", "Loading…"); box.appendChild(body);
@@ -501,11 +524,14 @@ function subnetDialog(s) {
   box.appendChild(field("Alert when this full (%)", thr));
   box.appendChild(checkbox("f_watch", "Watch: alert on a new device, or an address answering from a different MAC", s?.watch,
     "Turn the IPAM alerts on and pick where they go in Alerts settings."));
+  if (s?.device_id) box.appendChild(checkbox("f_scan", "Scan: sweep it from its router with each scheduled sync", s?.scan,
+    "Finds devices that never show in the router's ARP or DHCP tables, and their names from the client's own DNS. Up to a /22."));
   openDlg(s?.id ? "Edit subnet" : "New subnet", box, async () => {
     await post("/api/ipam/subnets", { id: s?.id, cidr: $("f_cidr").value, name: $("f_name").value, org_id: $("f_org").value || null,
       section_id: $("f_section").value || null, vlan_id: $("f_vlan").value || null, vrf_id: $("f_vrf").value || null, gateway: $("f_gw").value,
       dhcp_start: $("f_dhcp_start").value, dhcp_end: $("f_dhcp_end").value, notes: $("f_notes").value,
-      threshold: $("f_thr").value, watch: $("f_watch").checked, custom: readCustom("subnet") });
+      threshold: $("f_thr").value, watch: $("f_watch").checked, ...($("f_scan") ? { scan: $("f_scan").checked } : {}),
+      custom: readCustom("subnet") });
     await reload();
     if (s?.id && current?.subnet === s.id) await showSubnet(s.id);
   });
@@ -602,6 +628,26 @@ function importDialog() {
     toast(`Imported ${r.to_add} ${r.kind}; skipped ${r.skipped_existing} already present${r.errors.length ? ", " + r.errors.length + " errors" : ""}.`);
     await loadLookups(); await reload();
   });
+}
+
+// ---- scan a subnet from its router ----------------------------------------------------------------------------
+async function scanSubnet(id, btn) {
+  btn.disabled = true; const was = btn.textContent; btn.textContent = "Scanning…";
+  toast("Scanning from the router - this takes up to half a minute…", 40000);
+  let r;
+  try { r = await post("/api/ipam/subnets/" + id + "/scan"); } catch (e) { btn.disabled = false; btn.textContent = was; return toast(e.message, 9000); }
+  toast(`${r.found} answered on ${r.router}: ${r.added} new, ${r.named} DNS name${r.named === 1 ? "" : "s"} found.`, 6000);
+  await showSubnet(id);
+  if ((r.dns_differs || []).length) {   // the DNS name typed in IPAM and what the client's DNS says don't agree
+    const box = el("div");
+    box.appendChild(el("p", "muted", "These addresses have a DNS name in IPAM that their reverse DNS doesn't match - one of the two is out of date."));
+    const tbl = el("table", "ipam-table"); const hr = el("tr");
+    ["IP", "DNS name in IPAM", "Reverse DNS says"].forEach((x) => hr.appendChild(el("th", null, x)));
+    const th = el("thead"); th.appendChild(hr); tbl.appendChild(th); const tb = el("tbody");
+    r.dns_differs.forEach((x) => { const tr = el("tr"); [x.ip, x.dns_name, x.ptr].forEach((v) => tr.appendChild(el("td", "mono", v))); tb.appendChild(tr); });
+    tbl.appendChild(tb); box.appendChild(tbl);
+    openDlg("DNS doesn't match", box, null);
+  }
 }
 
 // ---- sync + search ------------------------------------------------------------------------------------------
@@ -1999,7 +2045,7 @@ async function init() {
     const sub = t.closest("[data-subnet]");
     // read-only client: ignore every write/edit affordance (map cells open the address editor otherwise)
     if (readonly && (t.classList.contains("cell") || ["newvlan", "editvlan", "delvlan", "newvrf", "editvrf", "delvrf",
-      "newsubnet", "editsubnet", "splitsubnet", "newaddr", "syncorg", "delsubnet", "editaddr", "deladdr",
+      "newsubnet", "editsubnet", "splitsubnet", "scansubnet", "newaddr", "syncorg", "delsubnet", "editaddr", "deladdr",
       "newdevice", "editdevice", "deldevice", "newlocation", "editlocation", "dellocation",
       "newbuilding", "editbuilding", "delbuilding", "newroom", "editroom", "delroom", "newroomrack",
       "newrack", "editrack", "delrack", "placedev", "unplace", "newitem", "delitem", "edititem", "addgear", "newrackdev", "newlink", "editlink", "dellink", "hidelink", "rackface"].some((k) => t.dataset[k] != null))) return;
@@ -2099,6 +2145,7 @@ async function init() {
     if (t.dataset.newsubnet != null) return subnetDialog(null);
     if (t.dataset.editsubnet != null) return subnetDialog(tree.subnets.find((x) => x.id === +t.dataset.editsubnet));
     if (t.dataset.splitsubnet != null) return splitDialog(tree.subnets.find((x) => x.id === +t.dataset.splitsubnet) || { id: +t.dataset.splitsubnet, cidr: "" });
+    if (t.dataset.scansubnet != null) return scanSubnet(+t.dataset.scansubnet, t);
     if (t.dataset.newaddr != null) return addrDialog(+t.dataset.newaddr, null, null);
     if (t.dataset.syncorg != null) return syncOrg(+t.dataset.syncorg, tree.clients.find((c) => c.id === +t.dataset.syncorg)?.name);
     if (t.dataset.delsubnet != null) { if (confirm("Delete this subnet and its addresses?")) { await post("/api/ipam/subnets/" + t.dataset.delsubnet + "/delete"); current = { ...current, subnet: null }; await reload(); } return; }

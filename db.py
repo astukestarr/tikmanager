@@ -504,6 +504,7 @@ CREATE TABLE IF NOT EXISTS ipam_subnets (            -- the core CIDR records (n
   source_name TEXT,   -- where a non-MikroTik subnet came from (e.g. a UniFi site/console), when there's no device_id
   notes TEXT, custom TEXT NOT NULL DEFAULT '{}', first_seen REAL, last_seen REAL,
   watch INTEGER NOT NULL DEFAULT 0,   -- alert when a new device, or a known address with a different MAC, turns up here
+  scan INTEGER NOT NULL DEFAULT 0, scan_at REAL,   -- scan it from its router with each scheduled sync; when it was last scanned
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL
 );
 CREATE INDEX IF NOT EXISTS ipam_subnets_org ON ipam_subnets(org_id);
@@ -607,7 +608,8 @@ CREATE TABLE IF NOT EXISTS ipam_addresses (           -- individual host records
   ipam_device_id INTEGER REFERENCES ipam_devices(id) ON DELETE SET NULL, owner TEXT,
   source TEXT NOT NULL DEFAULT 'manual',               -- manual | arp | lease | neighbor | address
   dns_name TEXT, ptr TEXT, notes TEXT, custom TEXT NOT NULL DEFAULT '{}', last_seen REAL,
-  created_by TEXT, created_at REAL NOT NULL, updated_at REAL
+  created_by TEXT, created_at REAL NOT NULL, updated_at REAL,
+  port TEXT, port_device_id INTEGER, port_vid INTEGER, port_at REAL   -- the switch port its MAC was last seen on (bridge host tables)
 );
 CREATE INDEX IF NOT EXISTS ipam_addresses_subnet ON ipam_addresses(subnet_id, ip_sort);
 CREATE INDEX IF NOT EXISTS ipam_addresses_device ON ipam_addresses(device_id);
@@ -667,9 +669,14 @@ class DB:
         if "ipam_subnets" in tables:
             scols = {r[1] for r in c.execute("PRAGMA table_info(ipam_subnets)")}
             for col, ddl in (("dhcp_size", "INTEGER"), ("dhcp_used", "INTEGER"), ("dhcp_pools", "TEXT"), ("source_name", "TEXT"), ("dhcp_ranges", "TEXT"),
-                             ("watch", "INTEGER NOT NULL DEFAULT 0")):
+                             ("watch", "INTEGER NOT NULL DEFAULT 0"), ("scan", "INTEGER NOT NULL DEFAULT 0"), ("scan_at", "REAL")):
                 if col not in scols:
                     c.execute(f"ALTER TABLE ipam_subnets ADD COLUMN {col} {ddl}")
+        if "ipam_addresses" in tables:   # 4.40: the switch port an address's MAC is on
+            acols = {r[1] for r in c.execute("PRAGMA table_info(ipam_addresses)")}
+            for col, ddl in (("port", "TEXT"), ("port_device_id", "INTEGER"), ("port_vid", "INTEGER"), ("port_at", "REAL")):
+                if col not in acols:
+                    c.execute(f"ALTER TABLE ipam_addresses ADD COLUMN {col} {ddl}")
         if "ipam_devices" in tables:
             idcols = {r[1] for r in c.execute("PRAGMA table_info(ipam_devices)")}
             for col, ddl in (("rack_id", "INTEGER"), ("rack_u", "INTEGER"), ("rack_height", "INTEGER NOT NULL DEFAULT 1"),

@@ -413,7 +413,9 @@ class Ipam:
         if not s:
             raise IpamError("That subnet doesn't exist.")
         out = self._subnet_public(s)
-        out["addresses"] = self.db.q("SELECT * FROM ipam_addresses WHERE subnet_id=? ORDER BY ip_sort, ip", (int(sid),))
+        out["addresses"] = self.db.q("""SELECT a.*, d.name AS port_device FROM ipam_addresses a
+                                        LEFT JOIN devices d ON d.id=a.port_device_id
+                                        WHERE a.subnet_id=? ORDER BY a.ip_sort, a.ip""", (int(sid),))
         return out
 
     def subnet_save(self, b, user):
@@ -448,6 +450,14 @@ class Ipam:
             fields["threshold"] = int(t) if t else None
         if "watch" in b:
             fields["watch"] = 1 if b.get("watch") else 0
+        if "scan" in b:   # scan it from its router with each scheduled sync (only a router-discovered subnet has one)
+            fields["scan"] = 1 if b.get("scan") else 0
+            if fields["scan"]:
+                old = self.db.one("SELECT device_id, cidr FROM ipam_subnets WHERE id=?", (int(sid),)) if sid else None
+                if not (old and old["device_id"]):
+                    raise IpamError("Only a subnet found on a managed router can be scanned - there's no router to scan this one from.")
+                if net(old["cidr"]).prefixlen < self.SCAN_MIN_PREFIX:
+                    raise IpamError(f"Subnets up to a /{self.SCAN_MIN_PREFIX} can be scanned - this one is too big.")
         if "custom" in b:
             old = self.db.one("SELECT custom FROM ipam_subnets WHERE id=?", (int(sid),)) if sid else None
             fields["custom"] = self._custom("subnet", b.get("custom"), old["custom"] if old else None)
@@ -2316,7 +2326,119 @@ class Ipam:
                            (int(number), str(name or "")[:80], "default", org_id, "sync", now))
 
     # --- live sync from the managed routers ---------------------------------------------------------------------
-    def sync(self, org_id, user="sync"):
+    # --- scanning a subnet from its router ------------------------------------------------------------------------
+    SCAN_MIN_PREFIX = 22   # a /22 (1,022 hosts) at most: ip-scan sweeps at a few hundred addresses a second
+
+    def scan(self, sid, user):
+        """Sweep a subnet from the router it was discovered on (/tool/ip-scan): finds hosts that never show in the
+        router's ARP or DHCP tables (quiet static devices), and their reverse DNS through the router - so the client's
+        internal DNS names come in. New hosts are added as 'used' (source 'scan'); a known address only gets its
+        last-seen time, a MAC it lacked, and its PTR name. Returns what was found, and where DNS disagrees."""
+        s = self.db.one("SELECT * FROM ipam_subnets WHERE id=?", (int(sid),))
+        if not s:
+            raise IpamError("That subnet doesn't exist.")
+        netobj = ipaddress.ip_network(s["cidr"], strict=False)
+        if netobj.version != 4:
+            raise IpamError("Only IPv4 subnets can be scanned.")
+        if netobj.prefixlen < self.SCAN_MIN_PREFIX:
+            raise IpamError(f"Subnets up to a /{self.SCAN_MIN_PREFIX} can be scanned - this one is too big. Split it, or scan its parts.")
+        d = self.db.one("SELECT * FROM devices WHERE id=? AND state='adopted'", (s["device_id"],)) if s["device_id"] else None
+        if not d:
+            raise IpamError("This subnet wasn't found on a managed router, so there's no router to scan it from.")
+        if not d["online"]:
+            raise IpamError(f"{d['name']} is offline, so it can't scan right now.")
+        with self.lock:
+            busy = self.__dict__.setdefault("scanning", set())
+            if sid in busy:
+                raise IpamError("This subnet is being scanned already.")
+            busy.add(sid)
+        try:
+            hosts = netobj.num_addresses - (2 if netobj.prefixlen <= 30 else 0)
+            secs = max(8, min(30, hosts // 25))
+            try:
+                found = self.client_for(d).ip_scan(str(netobj), secs)
+            except Exception as e:   # RouterError and friends: say what the router said
+                raise IpamError(f"{d['name']} couldn't scan: {e}"[:300]) from None
+            now, by = self._now(), f"scan from {d['name']}"
+            out = {"found": 0, "added": 0, "named": 0, "seconds": secs, "router": d["name"], "dns_differs": []}
+            for h in found:
+                try:
+                    addr = ipaddress.ip_address(h["address"])
+                except ValueError:
+                    continue
+                if addr not in netobj or addr in (netobj.network_address, netobj.broadcast_address) or addr in self.reserved:
+                    continue
+                ip, mac, ptr = str(addr), h.get("mac") or None, (h.get("dns") or "").rstrip(".") or None
+                out["found"] += 1
+                row = self.db.one("SELECT * FROM ipam_addresses WHERE subnet_id=? AND ip=?", (sid, ip))
+                if not row:
+                    self._hist_live(sid, ip, None, by, now, mac, "used", None)
+                    self.db.run("INSERT INTO ipam_addresses (subnet_id, ip, ip_sort, status, mac, ptr, source, last_seen, created_at, updated_at) "
+                                "VALUES (?,?,?,?,?,?,?,?,?,?)", (sid, ip, _ipint(ip), "used", mac, ptr, "scan", now, now, now))
+                    out["added"] += 1
+                    out["named"] += 1 if ptr else 0
+                    continue
+                self._hist_live(sid, ip, row, by, now, mac, row["status"], None)
+                newptr = ptr if ptr and (row["source"] != "manual" or not row["ptr"]) else row["ptr"]
+                if newptr != row["ptr"]:
+                    out["named"] += 1
+                self.db.run("UPDATE ipam_addresses SET last_seen=?, mac=COALESCE(mac, ?), ptr=? WHERE id=?", (now, mac, newptr, row["id"]))
+                if row["dns_name"] and ptr and row["dns_name"].rstrip(".").lower() != ptr.lower():
+                    out["dns_differs"].append({"ip": ip, "dns_name": row["dns_name"], "ptr": ptr})
+            self.db.run("UPDATE ipam_subnets SET scan_at=? WHERE id=?", (now, sid))
+            return out
+        finally:
+            with self.lock:
+                self.scanning.discard(sid)
+
+    # --- which switch port each address is on --------------------------------------------------------------------
+    def _sync_ports(self, org_id, results, now):
+        """From every router's bridge host table (MAC -> port), pick the port each MAC is really plugged into: a MAC
+        is seen on every bridge between it and the router, so prefer a port with no switch / AP / router neighbour on
+        it (not an uplink), then the port with the fewest MACs (an access port, not a trunk). Records the port on every
+        address with that MAC, and a 'moved' history entry when it changes. Returns how many addresses have a port."""
+        seen, load, uplink, names = {}, {}, set(), {}
+        for did, topo in results:
+            if not topo:
+                continue
+            for nb in topo.get("neighbors") or []:   # something LLDP / MNDP / CDP-speaking on a port = an uplink
+                for p in str(nb.get("interface") or "").split(","):
+                    if p.strip():
+                        uplink.add((did, p.strip()))
+            for h in topo.get("hosts") or []:
+                if str(h.get("local")).lower() == "true":
+                    continue   # the bridge's own MACs
+                m, port = _mac(h.get("mac-address")), (h.get("on-interface") or h.get("interface") or "").strip()
+                if len(m) != 12 or not port or port == h.get("bridge"):
+                    continue
+                try:
+                    vid = int(h["vid"]) if h.get("vid") not in (None, "") else None
+                except (TypeError, ValueError):
+                    vid = None
+                seen.setdefault(m, []).append((did, port, vid))
+                load[(did, port)] = load.get((did, port), 0) + 1
+        if not seen:
+            return 0
+        best = {m: min(c, key=lambda x: ((x[0], x[1]) in uplink, load[(x[0], x[1])])) for m, c in seen.items()}
+        for d in self.db.q("SELECT id, name FROM devices WHERE org_id=?", (org_id,)):
+            names[d["id"]] = d["name"]
+        n = 0
+        rows = self.db.q("""SELECT a.id, a.subnet_id, a.ip, a.mac, a.port, a.port_device_id FROM ipam_addresses a
+                            JOIN ipam_subnets s ON s.id=a.subnet_id WHERE s.org_id=? AND a.mac IS NOT NULL AND a.mac!=''""", (org_id,))
+        for a in rows:
+            b = best.get(_mac(a["mac"]))
+            if not b:
+                continue
+            did, port, vid = b
+            if a["port"] and (a["port"], a["port_device_id"]) != (port, did):
+                where = lambda dv, p: f"{names.get(dv, 'router')} {p}"
+                self._hist(a["subnet_id"], a["ip"], "moved", "router bridge tables",
+                           {"port": [where(a["port_device_id"], a["port"]), where(did, port)]}, now, auto=True)
+            self.db.run("UPDATE ipam_addresses SET port=?, port_device_id=?, port_vid=?, port_at=? WHERE id=?", (port, did, vid, now, a["id"]))
+            n += 1
+        return n
+
+    def sync(self, org_id, user="sync", scan=False):
         org_id = int(org_id)
         with self.lock:
             if org_id in self.syncing:
@@ -2354,10 +2476,22 @@ class Ipam:
                 d, sub_by_net = per_device[did]
                 self._sync_addresses(d, topo, sub_by_net, now, summary)
                 self._sync_dhcp(d, topo, sub_by_net, now)
+            # 3b) which switch port each MAC is on, from every router's bridge host table at once
+            summary["ports"] = self._sync_ports(org_id, results, now)
             # 4) overlay the client's UniFi / UISP devices as addresses (and infer a /24 for a client with no MikroTik)
             self._sync_unifi(org_id, now, summary)
             # 5) auto-populate the infrastructure inventory (managed MikroTiks + UniFi APs/switches/gateways) and locations
             self._sync_devices(org_id, now, summary)
+            # 6) background syncs also scan the subnets set to Scan, from their own routers (it takes a while: never in a
+            #    sync someone is waiting on)
+            if scan:
+                summary["scanned"] = 0
+                for s in self.db.q("SELECT id FROM ipam_subnets WHERE org_id=? AND scan=1 AND device_id IS NOT NULL", (org_id,)):
+                    try:
+                        self.scan(s["id"], "scheduled scan")
+                        summary["scanned"] += 1
+                    except Exception:
+                        pass   # an offline router or a refused scan never stops the rest
             return summary
         finally:
             with self.lock:
@@ -2380,7 +2514,7 @@ class Ipam:
             agg = self.sync_all_state["summary"]
             for oid in orgs:
                 try:
-                    r = self.sync(oid, user)
+                    r = self.sync(oid, user, scan=True)
                     agg["clients"] += 1
                     for k in ("routers", "subnets_added", "addresses_added", "unifi"):
                         agg[k] = agg.get(k, 0) + (r.get(k) or 0)

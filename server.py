@@ -1381,11 +1381,15 @@ class Handler(BaseHTTPRequestHandler):
                 ipam.subnet_delete(int(m.group(1))); return self.json({"ok": True})
             if m := re.fullmatch(r"/api/ipam/subnets/(\d+)/split", path):
                 return self.json(ipam.subnet_split(int(m.group(1)), b.get("prefix"), who))
-            if m := re.fullmatch(r"/api/ipam/subnets/(\d+)/scan", path):
-                sub = ipam.subnet(int(m.group(1)))
-                if not sub.get("org_id"):
-                    raise IpamError("This subnet isn't tied to a client, so there's no router to scan it from.")
-                return self.json(ipam.sync(sub["org_id"], who))
+            if m := re.fullmatch(r"/api/ipam/subnets/(\d+)/scan", path):   # sweep it from its router (ip-scan + reverse DNS)
+                sid = int(m.group(1))
+                sub = db.one("SELECT cidr, org_id FROM ipam_subnets WHERE id=?", (sid,))
+                if not sub:
+                    raise IpamError("That subnet doesn't exist.")
+                r = ipam.scan(sid, who)
+                db.audit(who, "ipam subnet scanned", sub["cidr"], self.client_ip(), detail=f"{r['found']} answered, {r['added']} new",
+                         org_id=sub["org_id"])
+                return self.json(r)
             if path == "/api/ipam/addresses":
                 return self.json({"id": ipam.address_save(b, who)})
             if m := re.fullmatch(r"/api/ipam/addresses/(\d+)/delete", path):

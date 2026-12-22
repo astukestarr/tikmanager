@@ -3,6 +3,23 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.40.0-beta.1 - 2026-12-22
+
+Scanning subnets from their routers, and the switch port each device is on. There's nothing you need to do after
+upgrading.
+
+- **Scan a subnet from its router.** Open a subnet in IPAM and press **Scan**. The router it was found on sweeps it (up to
+  a /22, in about 10-30 seconds) and finds devices that never show in its ARP or DHCP tables - printers, badge readers
+  and other quiet devices with a fixed address. It also looks up each address's reverse DNS through the router, so the
+  names from the client's own DNS server come in. New devices are added as **used** with the source **scan**; nothing you
+  typed in by hand is changed. If an address's DNS name in IPAM doesn't match what its reverse DNS says, you're shown
+  the list.
+- **Scan with every scheduled sync.** Tick **Scan** when you edit a subnet, and it's swept each time the scheduled sync
+  runs. The subnet shows when it was last scanned.
+- **Switch port per IP.** Each address now shows the switch port its device is plugged into and the router or switch it's
+  on (with the VLAN), read from the routers' bridge host tables on every sync. When a device is seen on several ports,
+  TikManager picks the one that isn't a link to another switch or access point. The address's history notes when a
+  device moves to another port.
 ## 4.39.2-beta.1 - 2026-12-22
 
 A fix. There's nothing you need to do after upgrading.
