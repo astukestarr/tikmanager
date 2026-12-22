@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.40.1-beta.1 - 2026-12-22
+
+A small change. There's nothing you need to do after upgrading.
+
+- The made-up clients in dev mode's demo data were tidied: one is renamed. This affects only test installations running in dev
+  mode - nothing on a real server changes.
+
 ## 4.40.0-beta.1 - 2026-12-22
 
 Scanning subnets from their routers, and the switch port each device is on. There's nothing you need to do after

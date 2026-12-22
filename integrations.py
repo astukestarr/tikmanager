@@ -257,7 +257,7 @@ class Integrations:
             self._cache.pop("cw_companies", None)
         if self._demo("cw"):
             return [{"id": 100 + i, "identifier": n.replace(" ", "")[:12], "name": n, "status": "Active", "types": t}
-                    for i, (n, t) in enumerate([("Example MSP (internal)", "Internal"), ("Rebein Brothers", "Client"), ("Acme Dental", "Client"),
+                    for i, (n, t) in enumerate([("Example MSP (internal)", "Internal"), ("Bluebird Farms", "Client"), ("Acme Dental", "Client"),
                                                 ("Hillside Clinic", "Client"), ("Old Customer LLC", "Former Client"),
                                                 ("Depot Theater Company", ""), ("Ingram Micro", "Vendor")])]
 
@@ -436,7 +436,7 @@ class Integrations:
         if refresh:
             self._cache.pop("itg_lookups", None)
         if self._demo("itg"):
-            return {"orgs": [{"id": str(9000 + i), "name": n} for i, n in enumerate(["Example MSP (internal)", "Rebein Brothers Inc.", "Acme Dental", "Hillside Clinic"])],
+            return {"orgs": [{"id": str(9000 + i), "name": n} for i, n in enumerate(["Example MSP (internal)", "Bluebird Farms Inc.", "Acme Dental", "Hillside Clinic"])],
                     "types": [{"id": "1", "name": "Firewall"}, {"id": "2", "name": "Router"}, {"id": "3", "name": "Switch"}],
                     "statuses": [{"id": "10", "name": "Active"}, {"id": "11", "name": "Inactive"}]}
 
