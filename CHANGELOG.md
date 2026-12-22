@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.39.1-beta.1 - 2026-12-22
+
+IPAM dashboard tidy-up. There's nothing you need to do after upgrading.
+
+- The IPAM dashboard's cards no longer leave empty gaps on wide screens. **Alerts** now runs the full width, with the
+  DHCP pools filling up and the subnets over their threshold side by side (the worst 8 of each). The numbers beside the
+  bars no longer wrap one character per line.
+- DHCP pools with fewer than 6 addresses (point-to-point links, a pool for a single device) are no longer listed as
+  filling up or alerted on - they're always `full` by design.
+- **Recently seen subnets** and **Hosts offline** get two columns of room on wide screens, so their tables don't wrap.
+
 ## 4.39.0-beta.1 - 2026-12-22
 
 A globe of your locations. There's nothing you need to do after upgrading.

@@ -80,6 +80,7 @@ FIELD_KINDS = ("text", "number", "date", "list")   # custom field types (ipam_fi
 HISTORY_DAYS = 400   # how long the per-IP history is kept
 _HIST_FIELDS = ("status", "hostname", "mac", "owner", "dns_name", "ptr", "notes")   # what a hand edit records
 AUTO_SYNC_DEFAULT = 60   # minutes between background syncs of every client's routers (setting ipam_auto_sync; 0 = off)
+DHCP_MIN_POOL = 6   # a smaller pool (a point-to-point link, one device) is always "full" - never worth a warning
 
 
 def _mac(m):
@@ -303,7 +304,7 @@ class Ipam:
             util.append(row)
             if not full and pct >= thr:
                 over_threshold.append({**row, "threshold": thr})
-            if r["dhcp_size"]:   # a DHCP pool filling up - tracked separately from overall subnet usage
+            if (r["dhcp_size"] or 0) >= DHCP_MIN_POOL:   # a DHCP pool filling up - tracked separately from overall subnet usage
                 du, dpct = r["dhcp_used"] or 0, min(100, round(100 * (r["dhcp_used"] or 0) / r["dhcp_size"]))
                 if dpct >= 85:
                     dhcp_pools.append({"id": r["id"], "cidr": r["cidr"], "name": r["name"], "org": org_names.get(r["org_id"]),
@@ -2453,7 +2454,7 @@ class Ipam:
                     out[f"ipamfull:{r['id']}"] = ("ipam_full", r["device_id"], r["org_id"], f"Subnet {where(r)} is {pct}% full",
                         f"{r['used']} of {usable} addresses are in use (alert at {thr}%, set on the subnet in IPAM). "
                         "Free up addresses, shorten DHCP leases or plan a bigger subnet.")
-                if r["dhcp_size"]:
+                if (r["dhcp_size"] or 0) >= DHCP_MIN_POOL:
                     dp = round(100 * (r["dhcp_used"] or 0) / r["dhcp_size"])
                     if dp >= pool_pct:
                         out[f"ipamdhcp:{r['id']}"] = ("ipam_full", r["device_id"], r["org_id"], f"DHCP pool in {where(r)} is {dp}% full",

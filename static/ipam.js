@@ -963,29 +963,31 @@ async function showDashboard() {
   aRow.appendChild(aTile(al.offline, "Offline hosts", "warn"));
   aRow.appendChild(aTile(al.stale, "Stale subnets", "warn"));
   aBody.appendChild(aRow);
-  // DHCP pools filling up (separate from subnet usage) - which pool to expand before clients can't get an address
-  if ((al.dhcp_pools || []).length) {
-    const sh = el("div"); sh.style.cssText = "font-weight:600;font-size:13px;margin:12px 0 4px"; sh.textContent = "DHCP pools filling up"; aBody.appendChild(sh);
-    const dt = el("table", "ipam-table dash-table"); const dtb = el("tbody");
-    al.dhcp_pools.forEach((s) => {
-      const row = el("tr");
-      const c0 = el("td"); c0.appendChild(cidrLink(s.id, s.cidr)); if (!r.scoped && s.org) c0.appendChild(el("span", "muted small", " " + s.org)); row.appendChild(c0);
-      const bc = el("td", "nowrap"); const bar = el("div", "dash-bar mini"); const f = el("div", "dash-bar-fill " + utilTone(s.usage)); f.style.width = Math.min(100, s.usage) + "%"; bar.appendChild(f); bc.appendChild(bar); row.appendChild(bc);
-      row.appendChild(el("td", "mono small right", `${s.used}/${s.size} · ${s.usage}%`)); dtb.appendChild(row);
-    });
-    dt.appendChild(dtb); aBody.appendChild(dt);
-  }
-  if (al.over_threshold.length) {
+  // two short lists side by side: DHCP pools filling up (which pool to expand before devices get no address), and
+  // subnets over their threshold. Each shows the worst first, at most LIST_N.
+  const LIST_N = 8;
+  const lists = el("div", "alert-lists");
+  const usageList = (title, rows, figure, empty) => {
+    const box = el("div", "alert-list"); box.appendChild(el("div", "alert-list-h", title));
+    if (!rows.length) { box.appendChild(el("p", "muted small", empty)); return box; }
     const t = el("table", "ipam-table dash-table"); const tb = el("tbody");
-    al.over_threshold.forEach((s) => {
+    rows.slice(0, LIST_N).forEach((s) => {
       const row = el("tr");
-      const c0 = el("td"); c0.appendChild(cidrLink(s.id, s.cidr)); if (!r.scoped && s.org) c0.appendChild(el("span", "muted small", " " + s.org)); row.appendChild(c0);
-      const bc = el("td", "nowrap"); const bar = el("div", "dash-bar mini"); const f = el("div", "dash-bar-fill " + utilTone(s.usage)); f.style.width = Math.min(100, s.usage) + "%"; bar.appendChild(f); bc.appendChild(bar); row.appendChild(bc);
-      row.appendChild(el("td", "mono small right", s.usage + "%")); tb.appendChild(row);
+      const c0 = el("td", "al-net"); c0.appendChild(cidrLink(s.id, s.cidr)); if (!r.scoped && s.org) c0.appendChild(el("div", "muted small", s.org)); row.appendChild(c0);
+      const bc = el("td", "al-bar"); const bar = el("div", "dash-bar mini"); const f = el("div", "dash-bar-fill " + utilTone(s.usage)); f.style.width = Math.min(100, s.usage) + "%"; bar.appendChild(f); bc.appendChild(bar); row.appendChild(bc);
+      row.appendChild(el("td", "mono small right nowrap", figure(s))); tb.appendChild(row);
     });
-    t.appendChild(tb); aBody.appendChild(t);
-  } else aBody.appendChild(el("p", "muted small", "Nothing over threshold. 🎉"));
-  grid.appendChild(dashCard("Alerts", aBody));
+    t.appendChild(tb); box.appendChild(t);
+    if (rows.length > LIST_N) box.appendChild(el("p", "muted small", `and ${rows.length - LIST_N} more`));
+    return box;
+  };
+  const pools = al.dhcp_pools || [], poolsN = al.dhcp_pools_n || pools.length;
+  const pl = usageList("DHCP pools filling up", pools, (s) => `${s.used} of ${s.size} · ${s.usage}%`, "No DHCP pool is over 85%.");
+  if (poolsN > pools.length) pl.appendChild(el("p", "muted small", `${poolsN} pools in all are over 85%.`));
+  lists.appendChild(pl);
+  lists.appendChild(usageList("Subnets over their threshold", al.over_threshold, (s) => `${s.usage}%`, "Nothing over threshold."));
+  aBody.appendChild(lists);
+  grid.appendChild(dashCard("Alerts", aBody, true));
 
   // ---- Top clients rollup (wide) ----
   if (!r.scoped && r.clients.length) {
@@ -1069,7 +1071,7 @@ async function showDashboard() {
     });
     t.appendChild(tb); recentBody.appendChild(t);
   } else recentBody.appendChild(el("p", "muted small", "No subnets yet."));
-  grid.appendChild(dashCard("Recently seen subnets", recentBody));
+  const rc = dashCard("Recently seen subnets", recentBody); rc.classList.add("half"); grid.appendChild(rc);
 
   // ---- Hosts offline ----
   const offBody = el("div");
@@ -1086,7 +1088,7 @@ async function showDashboard() {
     });
     t.appendChild(tb); offBody.appendChild(t);
   } else offBody.appendChild(el("p", "muted small", "No hosts are marked offline. 🎉"));
-  grid.appendChild(dashCard("Hosts offline", offBody));
+  const oc = dashCard("Hosts offline", offBody); if (r.offline.length) oc.classList.add("half"); grid.appendChild(oc);
 
   m.appendChild(grid);
 }
