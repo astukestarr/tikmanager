@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.34.1-beta.1 - 2026-12-22
+
+A fix for adopting routers behind a DNS filter. There's nothing you need to do after upgrading.
+
+- **Fixed: adoption behind a DNS filter, proxy or captive portal.** When something on the router's network (DNSFilter,
+  for example) blocked TikManager's address, the router downloaded the filter's "Website Filtered" page instead of the
+  adoption script and failed with the confusing "Script Error: expected command name (line 1 column 1)". The adoption
+  command now checks it got TikManager's script before running it, and otherwise says that a filter answered instead
+  and which address to allow. Copy the adoption command again to get the new one.
+
 ## 4.34.0 - 2026-12-18
 
 Floor plans can be drawn from a picture, and buildings show in 3D with real walls. There's nothing you need to do after

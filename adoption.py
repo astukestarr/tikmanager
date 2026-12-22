@@ -9,6 +9,7 @@ can't come up and nothing is polled.
 """
 import re
 from datetime import datetime
+from urllib.parse import urlparse
 
 
 def _q(s: str) -> str:
@@ -29,15 +30,32 @@ def _log_rules(s) -> str:
     return "\n".join(f"/system logging add topics={t} action=$tm" for t in log_topics(s))
 
 
+MARK = "# TikManager"   # every script TikManager serves starts with this line
+
+
+def _import_checked(s, f: str) -> str:
+    """Import a downloaded script only if it's really ours. RouterOS fetch doesn't check HTTPS certificates by default,
+    so a DNS filter, proxy or captive portal that answers for our name gets its block page saved and run - which fails
+    with a baffling "expected command name (line 1 column 1)". Check the first line and say what happened instead."""
+    host = urlparse(s.public_url).hostname or s.public_url
+    msg = (f"TikManager: this isn't the adoption script - something on this network (a DNS filter, proxy or captive portal) "
+           f"answered instead of {host}. Allow {host} in the filter, or check :resolve {host}")
+    # Older RouterOS can't read a file over 4 KB (stage 2 is bigger) - it gives "" or an error. Block pages are small,
+    # so only a first line we could read and isn't ours stops the import.
+    return (f':local tmc ""; :do {{ :set tmc [:pick [/file get {f} contents] 0 {len(MARK)}] }} on-error={{}}; '
+            f':if ($tmc = "" || $tmc = {_q(MARK)}) do={{ /import {f}; /file remove {f} }} '
+            f'else={{ /file remove {f}; :error {_q(msg)} }}')
+
+
 def command(s, token: str) -> str:
     url = f"{s.public_url}/adopt/{token}"
-    return f'/tool fetch url="{url}" dst-path=tikmanager.rsc; /import tikmanager.rsc; /file remove tikmanager.rsc'
+    return f'/tool fetch url="{url}" dst-path=tikmanager.rsc; {_import_checked(s, "tikmanager.rsc")}'
 
 
 def command_direct(s, token: str) -> str:
     """Overlay (no-WireGuard) adoption command - the router registers over your own network (e.g. Netbird)."""
     url = f"{s.public_url}/adopt/{token}?mode=direct"
-    return f'/tool fetch url="{url}" dst-path=tikmanager.rsc; /import tikmanager.rsc; /file remove tikmanager.rsc'
+    return f'/tool fetch url="{url}" dst-path=tikmanager.rsc; {_import_checked(s, "tikmanager.rsc")}'
 
 
 def stage1(s, token: str) -> str:
@@ -60,8 +78,7 @@ def stage1(s, token: str) -> str:
 :local ident [/system identity get name]
 /tool fetch url={_q(reg)} http-method=post http-header-field="Content-Type: application/x-www-form-urlencoded" http-data=("pubkey=" . $pk . "&serial=" . $serial . "&model=" . $model . "&version=" . [/system resource get version] . "&identity=" . $ident . "&www=" . $www) dst-path=tikmanager2.rsc
 :delay 1s
-/import tikmanager2.rsc
-/file remove tikmanager2.rsc
+{_import_checked(s, "tikmanager2.rsc")}
 }}
 """
 
@@ -149,8 +166,7 @@ def stage1_direct(s, token: str) -> str:
 :local ident [/system identity get name]
 /tool fetch url={_q(reg)} http-method=post http-header-field="Content-Type: application/x-www-form-urlencoded" http-data=("serial=" . $serial . "&model=" . $model . "&version=" . [/system resource get version] . "&identity=" . $ident . "&www=" . $www) dst-path=tikmanager2.rsc
 :delay 1s
-/import tikmanager2.rsc
-/file remove tikmanager2.rsc
+{_import_checked(s, "tikmanager2.rsc")}
 }}
 """
 
