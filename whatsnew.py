@@ -12,7 +12,7 @@ from pathlib import Path
 
 from version import __version__
 
-RELEASE = "4.37.0"   # the release these slides describe
+RELEASE = "4.38.0"   # the release these slides describe
 SINCE = "4.34.0"     # the full release before it
 
 # id, title, text, screenshot (static/whatsnew/<img>.jpg) or None, where "Show me" goes (a page) or None, who: tech / all
@@ -500,12 +500,18 @@ SLIDES_4_37 = [
              "schedule. Each address keeps a history of who changed what. Give a subnet its own alert threshold, or set it to Watch "
              "to be alerted when a new device or a different MAC turns up there."},
 ]
-SLIDES = SLIDES_4_35 + SLIDES_4_36 + SLIDES_4_37   # the current release line's slides (what's new since the last full release, 4.34.0)
+SLIDES_4_38 = [
+    {"id": "prometheus", "title": "Prometheus and Zabbix", "img": "prometheus", "view": "admin", "who": "techadmin",
+     "text": "Graph and alert on your routers in the monitoring you already run. Admin > API access has a Prometheus endpoint "
+             "(status, CPU, memory, uptime, sensors, interface traffic, WiFi clients, open alerts and IPAM subnet usage) and a Zabbix "
+             "template that finds every router, interface and subnet by itself. Make an API key with the metrics scope for it."},
+]
+SLIDES = SLIDES_4_35 + SLIDES_4_36 + SLIDES_4_37 + SLIDES_4_38   # the current release line's slides (what's new since the last full release, 4.34.0)
 IDS = {s["id"] for s in SLIDES}
 
 # Every release's tour stays here, so Admin > Settings > Version & updates can show past ones. When a new release line
 # starts, add its tour as a new entry (keep its screenshots under their own names) and point RELEASE / SINCE / SLIDES at it.
-TOURS = {"4.37.0": {"since": "4.34.0", "slides": SLIDES_4_35 + SLIDES_4_36 + SLIDES_4_37}, "4.36.0": {"since": "4.34.0", "slides": SLIDES_4_35 + SLIDES_4_36}, "4.35.0": {"since": "4.34.0", "slides": SLIDES_4_35}, "4.34.0": {"since": "4.33.0", "slides": SLIDES_4_34}, "4.33.0": {"since": "4.32.0", "slides": SLIDES_4_33}, "4.32.0": {"since": "4.31.0", "slides": SLIDES_4_32}, "4.31.0": {"since": "4.30.0", "slides": SLIDES_4_31}, "4.30.0": {"since": "4.29.0", "slides": SLIDES_4_30}, "4.29.0": {"since": "4.28.0", "slides": SLIDES_4_29}, "4.28.0": {"since": "4.27.0", "slides": SLIDES_4_28}, "4.27.0": {"since": "4.26.0", "slides": SLIDES_4_27}, "4.26.0": {"since": "4.25.0", "slides": SLIDES_4_26}, "4.25.0": {"since": "4.24.0", "slides": SLIDES_4_25}, "4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
+TOURS = {"4.38.0": {"since": "4.34.0", "slides": SLIDES_4_35 + SLIDES_4_36 + SLIDES_4_37 + SLIDES_4_38}, "4.37.0": {"since": "4.34.0", "slides": SLIDES_4_35 + SLIDES_4_36 + SLIDES_4_37}, "4.36.0": {"since": "4.34.0", "slides": SLIDES_4_35 + SLIDES_4_36}, "4.35.0": {"since": "4.34.0", "slides": SLIDES_4_35}, "4.34.0": {"since": "4.33.0", "slides": SLIDES_4_34}, "4.33.0": {"since": "4.32.0", "slides": SLIDES_4_33}, "4.32.0": {"since": "4.31.0", "slides": SLIDES_4_32}, "4.31.0": {"since": "4.30.0", "slides": SLIDES_4_31}, "4.30.0": {"since": "4.29.0", "slides": SLIDES_4_30}, "4.29.0": {"since": "4.28.0", "slides": SLIDES_4_29}, "4.28.0": {"since": "4.27.0", "slides": SLIDES_4_28}, "4.27.0": {"since": "4.26.0", "slides": SLIDES_4_27}, "4.26.0": {"since": "4.25.0", "slides": SLIDES_4_26}, "4.25.0": {"since": "4.24.0", "slides": SLIDES_4_25}, "4.12.0": {"since": "4.10.0", "slides": SLIDES_4_12}, "4.5.0": {"since": "4.4.0", "slides": SLIDES_4_5}, "4.4.0": {"since": "4.3.0", "slides": SLIDES_4_4}, "4.3.0": {"since": "4.2.0", "slides": SLIDES_4_3}, "4.2.0": {"since": "4.1.0", "slides": SLIDES_4_2}, "4.1.0": {"since": "4.0.0", "slides": SLIDES_4_1}, "4.0.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.7.0": {"since": "3.6.0", "slides": SLIDES_3_7}, "3.6.0": {"since": "3.5.0", "slides": SLIDES_3_6}, "3.5.0": {"since": "3.4.0", "slides": SLIDES_3_5}, "3.4.0": {"since": "3.2.0", "slides": SLIDES_3_3 + SLIDES_3_4}, "3.3.0": {"since": "3.2.0", "slides": SLIDES_3_3}, "3.2.0": {"since": "3.1.0", "slides": SLIDES_3_2}, "3.1.0": {"since": "3.0.0", "slides": SLIDES_3_1},
          "2.0.0": {"since": "1.46.1", "slides": SLIDES_2_0}, "1.46.0": {"since": "1.45.1", "slides": SLIDES_1_46}}
 CHANGELOG = Path(__file__).resolve().parent / "CHANGELOG.md"
 STABLE = re.compile(r"^## (\d+)\.(\d+)\.(\d+)(?: - (\S+))?\s*$")

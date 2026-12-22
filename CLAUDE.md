@@ -97,6 +97,7 @@ on a server: `deploy/push.ps1 -VM user@host` (Windows) or copy the folder and `s
 | HTTPS management connection | `RouterOS(tls_port=...)` + `_req` fallback (`NoConnection` only), `https_setup/test/revert` (+ `SimRouter`), `Poller.client/_tls_fallback`, `switch_https()` + `/api/devices/<id>/mgmt-https` in `server.py`, `devices.api_tls_port/api_tls_fp` |
 | One-click security fixes | `healthdash.FIXES` / `fix_request` / `fix_retry`, `/api/health-dash/fix` (background job, `FIX_JOBS`), `fixJobBox()` in `app.js` |
 | Remote access (WireGuard for Windows into a router) | `remoteaccess.py` (`RemoteAccess.setup/add_user/download/revoke/remove`, `keypair`), `RouterOS.ra_*`, `raTab()` in `app.js` |
+| Prometheus metrics / Zabbix template | `metrics.py` (`render` - add new series there, labels keyed by `device_id`; `zabbix_template`), scope `metrics` in `apikeys.SCOPES`, `/api/v1/metrics` + `/api/admin/zabbix-template` in `server.py` (imported as `prom`), the Prometheus & Zabbix card in `adminApi()` in `app.js` |
 | Send email | `mailer.Mailer.send()` (`server.mailer`, `alerts.mailer`); settings in `integrations.py` FIELDS "mail" |
 | UniFi / UISP connections, sites, devices | `ubnt.py` (`UnifiClient`, `UispClient`, `Ubnt.sync_account/sites/conditions`), `/api/net/*` and `/api/unifi*` in `server.py`, `unifiPage()` / `wireNetAccounts()` in `app.js` |
 | Alerts (kinds, thresholds, tickets, Teams, email) | `alerts.py` (`KINDS`, `conditions()`, `notify_open/resolved()`), `Integrations.cw_ticket/cw_close/teams_post`, `alertsPage()` in `app.js` |

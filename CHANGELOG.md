@@ -3,6 +3,24 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.38.0-beta.1 - 2026-12-22
+
+Prometheus and Zabbix. There's nothing you need to do after upgrading.
+
+- **Prometheus metrics.** TikManager's read-only API has a new endpoint, `/api/v1/metrics`, in the format Prometheus,
+  Grafana Agent and VictoriaMetrics read. It covers:
+  - every router: online, CPU, memory, storage, uptime, last backup, whether a RouterOS update is out, and its CVE count
+  - hardware sensors (temperatures, voltage, fans)
+  - traffic and status for each interface, and WiFi clients for each radio
+  - open alerts, and IPAM subnet and DHCP pool usage
+
+  These are the readings TikManager already took, so routers aren't polled a second time. Make an API key with the new
+  **metrics** scope (Admin > API access); that page shows the lines to add to `prometheus.yml`. Existing keys don't
+  get the new scope until you tick it.
+- **Zabbix template.** Admin > API access > **Download the Zabbix template** (Zabbix 6.0 or later), with this server's
+  address already filled in. Import it, link it to a host and put the API key in the host's `{$TIKMANAGER.TOKEN}`
+  macro. It finds routers, interfaces and IPAM subnets by itself. Its triggers cover a router offline for 3 minutes,
+  CPU over 90% for 10 minutes, a router that restarted, and a subnet over 90% full.
 ## 4.37.0-beta.1 - 2026-12-22
 
 IPAM: easier to get to, your own fields, a history for each address, and alerts. There's nothing you need to do after

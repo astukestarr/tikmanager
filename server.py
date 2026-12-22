@@ -96,6 +96,7 @@ from f2b import F2b
 from remoteaccess import RemoteAccess, RaError
 from tasks import PLACEHOLDERS, Tasks, next_run
 from apikeys import ApiKeys, SCOPES as API_SCOPES
+import metrics as prom   # Prometheus /api/v1/metrics + the Zabbix template
 from collectors import Collectors
 from gateways import Gateways
 from mods import Mods
@@ -1077,7 +1078,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"service": "TikManager", "version": __version__, "key": key["name"], "scopes": scopes,
                               "endpoints": ["/api/v1/health", "/api/v1/clients", "/api/v1/devices",
                                             "/api/v1/devices/{id}", "/api/v1/devices/{id}/neighbors", "/api/v1/alerts",
-                                            "/api/v1/locations", "/api/v1/racks", "/api/v1/racks/{id}"]}, headers=self.CORS)
+                                            "/api/v1/locations", "/api/v1/racks", "/api/v1/racks/{id}", "/api/v1/metrics"]}, headers=self.CORS)
+        if path == "/api/v1/metrics":   # Prometheus text format (metrics.py) - what the poller already read, no router calls
+            need("metrics")
+            body = prom.render(db, __version__)
+            return self.send(200, body.encode(), "text/plain; version=0.0.4; charset=utf-8", headers=[("Cache-Control", "no-store")])
         if path == "/api/v1/health":
             need("health")
             row = db.one("""SELECT COUNT(*) AS routers, COALESCE(SUM(online),0) AS online,
@@ -1603,6 +1608,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/admin/api-keys":   # outbound read API tokens (administrators)
             self.require(tech=True, admin=True)
             return self.json({"keys": apikeys.list(), "scopes": API_SCOPES, "public_url": settings.public_url})
+        if path == "/api/admin/zabbix-template":   # the Zabbix template for /api/v1/metrics, with this server's address filled in
+            self.require(tech=True, admin=True)
+            body = json.dumps(prom.zabbix_template(settings.public_url or f"https://{self.headers.get('Host', 'tikmanager')}"), indent=2)
+            return self.send(200, body.encode(), "application/json",
+                             headers=[("Content-Disposition", 'attachment; filename="tikmanager_zabbix_template.json"'),
+                                      ("Cache-Control", "no-store")])
         if path == "/api/admin/collectors":   # on-site network collectors, one per client (administrators)
             self.require(tech=True, admin=True)
             orgs = db.q("SELECT id, name FROM orgs WHERE active=1 ORDER BY name")

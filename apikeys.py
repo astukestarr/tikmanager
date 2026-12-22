@@ -21,6 +21,7 @@ SCOPES = {
     "alerts": "Open alerts",
     "health": "Fleet summary counts",
     "ipam": "IPAM locations, racks and their device layout",
+    "metrics": "Prometheus metrics at /api/v1/metrics (for Prometheus, Grafana Agent or Zabbix)",
 }
 
 

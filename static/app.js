@@ -3469,8 +3469,25 @@ async function adminApi() {
       <p class="muted">Let other systems pull data from TikManager - inventory, status, alerts - over a read-only API. Each key is a
         bearer token with its own scopes; it's shown once when you create it and can be revoked any time. Nothing here can change a router.</p>
       <p class="small">Base URL <code class="mono">${esc(base)}</code> · send header <code class="mono">Authorization: Bearer &lt;token&gt;</code> · read-only (GET) · 300 requests/minute per key.</p>
-      <p class="small muted">Endpoints: <code class="mono">/health</code> · <code class="mono">/clients</code> · <code class="mono">/devices</code> · <code class="mono">/devices/{id}</code> · <code class="mono">/devices/{id}/neighbors</code> · <code class="mono">/alerts</code> · <code class="mono">/locations</code> · <code class="mono">/racks</code> · <code class="mono">/racks/{id}</code>. <code class="mono">GET ${esc(base)}</code> lists what a key can call.</p>
+      <p class="small muted">Endpoints: <code class="mono">/health</code> · <code class="mono">/clients</code> · <code class="mono">/devices</code> · <code class="mono">/devices/{id}</code> · <code class="mono">/devices/{id}/neighbors</code> · <code class="mono">/alerts</code> · <code class="mono">/locations</code> · <code class="mono">/racks</code> · <code class="mono">/racks/{id}</code> · <code class="mono">/metrics</code>. <code class="mono">GET ${esc(base)}</code> lists what a key can call.</p>
       <span class="status" id="akStatus"></span></div>
+    <div class="card"><h2>Prometheus &amp; Zabbix</h2>
+      <p class="muted">Graph and alert on your routers in the monitoring you already run. <code class="mono">${esc(base)}/metrics</code> gives every
+        router's status, CPU, memory, uptime, sensors, interface traffic and WiFi clients, open alerts and IPAM subnet usage, in Prometheus format.
+        It shows what TikManager last read, so routers aren't polled twice. Create a key with the <b>metrics</b> scope for it.</p>
+      <p class="small"><b>Prometheus</b> - add to <code class="mono">prometheus.yml</code>:</p>
+      <pre class="cfg small">scrape_configs:
+  - job_name: tikmanager
+    scheme: ${esc(base.split(":")[0])}
+    metrics_path: /api/v1/metrics
+    authorization:
+      credentials: &lt;the key&gt;
+    static_configs:
+      - targets: ["${esc(base.replace(/^https?:\/\//, "").replace(/\/api\/v1$/, ""))}"]</pre>
+      <p class="small"><b>Zabbix 6.0 or later</b> - import the template (Data collection &gt; Templates &gt; Import), link it to a host, and set the
+        host's <code class="mono">{$TIKMANAGER.TOKEN}</code> macro to the key. It finds routers, interfaces and IPAM subnets by itself, with triggers for
+        a router offline, high CPU, a restart and a subnet over 90% full.</p>
+      <a class="btn" href="/api/admin/zabbix-template" download>Download the Zabbix template</a></div>
     <div class="card">${d.keys.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Token</th><th>Scopes</th><th>Status</th><th>Last used</th><th>Calls</th><th></th></tr></thead><tbody>
       ${d.keys.map((k) => `<tr>
         <td><b>${esc(k.name)}</b></td>
