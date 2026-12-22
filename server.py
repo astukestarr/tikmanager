@@ -49,6 +49,7 @@ from mplsbuild import MplsBuilds, MplsCores, MplsError
 from dualwan import DualWanBuilds, DualWanError
 from firewall import Firewall, FirewallError
 from ports import Ports, PortsError
+from restore import Restore, RestoreError
 from secevents import SecurityEvents
 from observatory import Observatory
 from reachability import Reachability
@@ -176,6 +177,7 @@ remote.start()   # automatic revoke at each person's expiry date
 vpninv.SHOW_TM_VPN = not settings.managed_vpn   # while managed VPNs are off, their tunnels show read-only under Existing VPNs
 firewall = Firewall(db, poller.client, backups)
 ports = Ports(db, poller.client, backups)   # port diagram, VLAN grids, VLAN changes with automatic undo
+restore = Restore(db, poller.client, backups)   # put sections of a backup back on its router, with automatic undo
 observatory = Observatory(db, settings)   # Mozilla Observatory grade of the public URL
 reach = Reachability(db, settings, observatory)   # connectivity test from the internet (on request)
 secev = SecurityEvents(db, settings)   # sign-in attempts: TikManager, its Ubuntu server, routers
@@ -2862,8 +2864,10 @@ class Handler(BaseHTTPRequestHandler):
             s = self.require()
             d = self.device_for(s, m.group(1))
             rows = db.q("SELECT id, ts, checked_at, size, lines, added, removed, trigger, by_user FROM backups WHERE device_id=? ORDER BY ts DESC LIMIT 200", (d["id"],))
+            can_restore = self.can(s, "config") and self.can(s, "backups") and d["state"] == "adopted"
             return self.json({"versions": rows, "last_backup_at": d["last_backup_at"], "last_backup_error": d["last_backup_error"],
-                              "can_view": s["kind"] == "tech"})
+                              "can_view": s["kind"] == "tech", "can_restore": can_restore, "online": bool(d["online"]),
+                              "restore": restore.state(d) if can_restore else None})
         if m := re.fullmatch(r"/api/backups/(\d+)(/download|/diff)?", path):
             s = self.require(tech=True, perm="backups")   # configurations hold secrets: technicians whose role has backups
             b = db.one("SELECT b.*, d.name AS device, d.identity FROM backups b JOIN devices d ON d.id = b.device_id WHERE b.id=?", (int(m.group(1)),))
@@ -3194,6 +3198,27 @@ class Handler(BaseHTTPRequestHandler):
                 changes = ports.keep(d, s["email"]) if m.group(2) == "keep" else ports.undo(d, s["email"])
                 return self.json({"ok": True, "changes": changes})
             except PortsError as e:
+                raise HttpError(400, str(e)) from None
+            except RouterError as e:
+                raise HttpError(502, str(e)) from None
+        if m := re.fullmatch(r"/api/devices/(\d+)/restore/(review|commands|apply|keep|undo)", path):   # sections of a backup, tested like Safe Mode
+            s = self.require(tech=True, write=True)   # "config" (roles.RULES) - and it reads the backup, so "backups" too
+            if not self.can(s, "backups"):
+                raise HttpError(403, "Your role doesn't allow this - it needs both router configuration and backups.")
+            d = self.device_for(s, m.group(1))
+            if d["state"] != "adopted" or not d["online"]:
+                raise HttpError(400, "The router is offline.")
+            b = self.body()
+            try:
+                if m.group(2) == "review":
+                    return self.json(restore.review(d, b))
+                if m.group(2) == "commands":
+                    return self.json({"script": restore.commands(d, b)})
+                if m.group(2) == "apply":
+                    return self.json(restore.apply(d, s["email"], b))
+                what = restore.keep(d, s["email"]) if m.group(2) == "keep" else restore.undo(d, s["email"])
+                return self.json({"ok": True, "what": what})
+            except RestoreError as e:
                 raise HttpError(400, str(e)) from None
             except RouterError as e:
                 raise HttpError(502, str(e)) from None

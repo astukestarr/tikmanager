@@ -85,6 +85,7 @@ renamed `available-from` in 7.2x) is built at run time with `:parse` instead of 
 | `routeros.py` | REST client for routers (and `SimRouter`, the dev-mode simulator) |
 | `poller.py` | polls every adopted router each minute; metrics, events, VPN inventory |
 | `backups.py` + `vault.py` | nightly `/export show-sensitive`, deduplicated, gzip + AES-256-GCM |
+| `restore.py` | puts sections of a backup back on its router (firewall, NAT, address lists, DHCP, DNS static): removes what's there and re-adds the backup's entries, never TikManager's own or dynamic ones; undo script + scheduler armed first, Keep within 5 min |
 | `upgrades.py` | RouterOS / RouterBOARD upgrade jobs (backup first, wait for reboot) |
 | `tasks.py` | script library, groups, scheduled script runs and firmware updates |
 | `firewall.py` | filter / NAT rule and address-list changes, tested like Safe Mode: undo script + scheduler on the router, Keep / Undo, locked rules |

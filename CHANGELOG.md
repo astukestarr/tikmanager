@@ -3,6 +3,26 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.35.0-beta.1 - 2026-12-22
+
+Restore a backup to its router. There's nothing you need to do after upgrading.
+
+- **Restore from a backup, section by section.** On a router's Backups tab, **Restore…** next to a saved version shows
+  which parts of it differ from the router now: firewall rules, NAT, mangle, raw, address lists, IPv6 firewall rules,
+  DHCP reservations, DHCP networks and DNS static entries. Pick the ones to put back. What's in those sections now is
+  removed and the backup's entries are added back in the same order - no reboot, and **Show the commands** shows the
+  exact script first.
+- **It undoes itself unless you keep it,** like the firewall and port editors: TikManager backs up today's
+  configuration, then sets the router to put the sections back by itself after 5 minutes unless you press **Keep the
+  restore**. A restore that cuts something off fixes itself.
+- **What it never touches:** TikManager's own entries (its tunnel rule, managed blocklists) and dynamic entries (leases
+  handed out, temporary list entries) stay exactly as they are, so a restore can't cut TikManager off from the router.
+  Interfaces, bridges, wireless and other settings aren't restored - use the backup's `.rsc` for those.
+- Sections with more than 1,500 entries (very large address lists) aren't offered: restore them in Winbox. If the
+  router refuses an entry (for example one that names an interface that's gone), the rest still go in and TikManager
+  tells you how many were refused.
+- Needs a technician role with both **router configuration** and **backups**.
+
 ## 4.34.1-beta.1 - 2026-12-22
 
 A fix for adopting routers behind a DNS filter. There's nothing you need to do after upgrading.

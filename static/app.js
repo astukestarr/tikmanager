@@ -2143,15 +2143,17 @@ async function loadBackups(d) {
       RouterOS 7 router, including a different model. A new version is kept only when the configuration changes.
       Last checked: ${b.last_backup_at ? ago(b.last_backup_at) : "never"}.</p>
     ${b.last_backup_error ? `<p class="status err">Last attempt failed: ${esc(b.last_backup_error)}</p>` : ""}
+    ${rsPendingBox(b)}
     <span class="status" id="bkStatus"></span>
     ${v.length ? `<div class="table-wrap"><table><thead><tr><th>Saved</th><th>Changes</th><th>Size</th><th>By</th><th></th></tr></thead><tbody>
       ${v.map((x, i) => `<tr><td>${when(x.ts)}${i === 0 ? ` <span class="pill">latest</span>` : ""}</td>
         <td>${i === v.length - 1 ? `first backup (${x.lines} lines)` : `<span class="add">+${x.added}</span> / <span class="del">-${x.removed}</span>`}</td>
         <td>${bytes(x.size)}</td><td class="small muted">${esc(x.trigger === "manual" ? x.by_user : x.trigger === "nightly" || !x.trigger ? "nightly"
-          : `${x.trigger === "pre-firewall" ? "before a firewall change" : x.trigger}${x.by_user && x.by_user !== "schedule" ? ` · ${x.by_user}` : ""}`)}</td>
+          : `${BK_TRIGGER[x.trigger] || x.trigger}${x.by_user && x.by_user !== "schedule" ? ` · ${x.by_user}` : ""}`)}</td>
         <td class="row">${b.can_view ? `<button class="btn" type="button" data-bk-view="${x.id}">View</button>
           ${i < v.length - 1 ? `<button class="btn" type="button" data-bk-diff="${x.id}">What changed</button>` : ""}
-          <a class="btn" href="/api/backups/${x.id}/download">Download .rsc</a>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+          <a class="btn" href="/api/backups/${x.id}/download">Download .rsc</a>` : ""}
+          ${b.can_restore && b.online ? `<button class="btn" type="button" data-bk-restore="${x.id}">Restore…</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
       : `<p class="muted">No backups yet - the first one runs tonight${canWrite() ? ", or click Back up now" : ""}.</p>`}`;
   $("bkNow")?.addEventListener("click", async (e) => {
     e.target.disabled = true; e.target.textContent = "Backing up…";
@@ -2160,6 +2162,97 @@ async function loadBackups(d) {
   });
   card.querySelectorAll("[data-bk-view]").forEach((btn) => btn.addEventListener("click", () => bkShowVersion(btn.dataset.bkView)));
   card.querySelectorAll("[data-bk-diff]").forEach((btn) => btn.addEventListener("click", () => bkShowDiff(btn.dataset.bkDiff)));
+  card.querySelectorAll("[data-bk-restore]").forEach((btn) => btn.addEventListener("click", () => rsDialog(d, +btn.dataset.bkRestore)));
+  rsBindPending(d, b);
+}
+const BK_TRIGGER = { "pre-firewall": "before a firewall change", "pre-vlan": "before a port / VLAN change", "pre-restore": "before a restore" };
+
+// --- restoring sections of a backup (restore.py): firewall, NAT, DHCP, DNS ... with the automatic undo -----------------
+function rsPendingBox(b) {
+  const p = b.restore && b.restore.pending;
+  if (!p) return "";
+  return `<div class="fw-pending"><div><b>Testing a restore</b> - ${esc(p.what)}.
+      <span id="rsLeft">The router puts it back in <b>${fwClock(p.seconds)}</b></span> unless you keep it.</div>
+    <div class="fw-pending-acts"><button class="btn primary" type="button" id="rsKeep">Keep the restore</button>
+      <button class="btn" type="button" id="rsUndo">Undo now</button></div></div>`;
+}
+let rsTimer = null;
+function rsBindPending(d, b) {
+  clearInterval(rsTimer);
+  const p = b.restore && b.restore.pending;
+  if (!p) return;
+  let left = p.seconds;
+  rsTimer = setInterval(() => {
+    const el = $("rsLeft");
+    if (!el) { clearInterval(rsTimer); return; }
+    left = Math.max(0, left - 1);
+    el.innerHTML = left ? `The router puts it back in <b>${fwClock(left)}</b>` : "The router is putting it back now";
+    if (!left) { clearInterval(rsTimer); setTimeout(() => loadBackups(d), 35000); }
+  }, 1000);
+  const act = async (what, btn) => {
+    btn.disabled = true;
+    try {
+      const r = await post(`/api/devices/${d.id}/restore/${what}`);
+      await loadBackups(d);
+      $("bkStatus").textContent = what === "keep" ? `Kept: ${r.what}.` : `Undone - the sections are back as they were before the restore.`;
+      $("bkStatus").className = "status ok";
+    } catch (e) { $("bkStatus").textContent = e.message; $("bkStatus").className = "status err"; btn.disabled = false; }
+  };
+  $("rsKeep")?.addEventListener("click", (e) => act("keep", e.target));
+  $("rsUndo")?.addEventListener("click", (e) => act("undo", e.target));
+}
+async function rsDialog(d, backupId) {
+  dialog(`<h2>Restore from a backup</h2><p class="muted">Reading the router's current settings…</p>`);
+  let r;
+  try { r = await post(`/api/devices/${d.id}/restore/review`, { backup_id: backupId }); }
+  catch (e) { dialog(`<h2>Restore from a backup</h2><p class="status err">${esc(e.message)}</p><div class="actions"><button class="btn" type="button" data-close>Close</button></div>`); return; }
+  const usable = (x) => x.now != null && !x.too_big;
+  const rows = r.sections.map((x) => `<tr class="${usable(x) ? "" : "muted"}">
+      <td><label class="rs-pick"><input type="checkbox" data-rs="${esc(x.id)}" ${usable(x) && !x.same && x.backup ? "checked" : ""} ${usable(x) && !r.pending ? "" : "disabled"}> ${esc(x.label)}</label></td>
+      <td>${x.backup}</td><td>${x.now == null ? "—" : x.now}</td>
+      <td class="small">${x.error ? `<span class="status err">${esc(x.error)}</span>` : x.too_big ? "Too many entries to swap safely - restore it in Winbox."
+        : x.same ? "Same as now" : !x.backup ? `<span class="del">The backup has none - restoring removes all ${x.now}</span>`
+        : `<span class="add">+${x.added}</span> / <span class="del">-${x.removed}</span>`}</td></tr>`).join("");
+  dialog(`<h2>Restore from a backup</h2>
+    <p class="small">Puts the chosen sections back the way they were in this backup: what's there now is removed and the backup's entries are
+      added back in their order. No reboot. TikManager's own entries (its tunnel rule, managed blocklists) and dynamic ones stay as they are.</p>
+    <p class="small">The router keeps today's settings and puts them back by itself after <b>${r.test_minutes} minutes</b> unless you press
+      <b>Keep the restore</b> - so a restore that cuts something off undoes itself. A backup of today's configuration is saved first.</p>
+    ${r.pending ? `<p class="status err">Another change on this router is still being tested - keep it or undo it first.</p>` : ""}
+    ${r.sections.length ? `<div class="table-wrap"><table><thead><tr><th>Section</th><th>In the backup</th><th>Now</th><th>Difference</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>` : `<p class="muted">Nothing in this backup that TikManager can restore (firewall, NAT, address lists, DHCP, DNS static).</p>`}
+    <details id="rsCmdBox"><summary>Show the commands</summary><pre class="code cfg" id="rsCmds">Pick sections to see the script.</pre></details>
+    <p class="status" id="rsStatus"></p>
+    <div class="actions"><button class="btn primary" type="button" id="rsGo" disabled>Restore with ${r.test_minutes}-minute undo</button>
+      <button class="btn" type="button" data-close>Cancel</button></div>`);
+  $("dlg").classList.add("wide");
+  const picked = () => [...document.querySelectorAll("[data-rs]:checked")].map((c) => c.dataset.rs);
+  const refresh = async () => {
+    $("rsGo").disabled = !picked().length || r.pending;
+    if (!$("rsCmdBox").open) return;
+    if (!picked().length) { $("rsCmds").textContent = "Pick sections to see the script."; return; }
+    $("rsCmds").textContent = "Building…";
+    try { $("rsCmds").textContent = (await post(`/api/devices/${d.id}/restore/commands`, { backup_id: backupId, sections: picked() })).script; }
+    catch (e) { $("rsCmds").textContent = e.message; }
+  };
+  document.querySelectorAll("[data-rs]").forEach((c) => c.addEventListener("change", refresh));
+  $("rsCmdBox").addEventListener("toggle", refresh);
+  refresh();
+  $("rsGo").addEventListener("click", async (e) => {
+    e.target.disabled = true; e.target.textContent = "Restoring…";
+    $("rsStatus").textContent = "Backing up today's configuration, then restoring…"; $("rsStatus").className = "status";
+    try {
+      const res = await post(`/api/devices/${d.id}/restore/apply`, { backup_id: backupId, sections: picked() });
+      $("dlg").close();
+      await loadBackups(d);
+      $("bkStatus").textContent = `Restored${res.refused ? ` - the router refused ${res.refused} ${res.refused === 1 ? "entry" : "entries"} (e.g. one that names an interface that's gone)` : ""}. `
+        + (res.reachable ? "Check that everything still works, then press Keep the restore." : "TikManager can't reach the router right now - it will put the sections back by itself.");
+      $("bkStatus").className = res.refused || !res.reachable ? "status err" : "status ok";
+    } catch (err) {
+      $("rsStatus").textContent = err.message; $("rsStatus").className = "status err";
+      e.target.disabled = false; e.target.textContent = `Restore with ${r.test_minutes}-minute undo`;
+    }
+  });
 }
 
 // Shared config-backup dialogs (used by the router Backups tab and the fleet Recent changes feed).

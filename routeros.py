@@ -2175,6 +2175,21 @@ class RouterOS:
             raise RouterError("Unexpected port name.")
         self.post("/interface/ethernet/poe/power-cycle", {"numbers": port, "duration": duration})
 
+    def section_export(self, menu) -> str:
+        """One menu's entries as a terse export ('/ip firewall filter add ...' per line) - restore.py's "now" and undo."""
+        if not re.fullmatch(r"(/[a-z0-9-]+)( [a-z0-9-]+)*", str(menu or "")):
+            raise RouterError("Unexpected menu.")
+        r = self._req("POST", "/execute", {"script": f"{menu} export terse", "as-string": ""}, timeout=90)
+        return (r or {}).get("ret", "") if isinstance(r, dict) else str(r or "")
+
+    def section_count(self, menu, mine="TikManager") -> int:
+        """How many entries of a menu an export should hold (not dynamic, not TikManager's) - read over REST to check
+        section_export() came back whole before restore.py relies on it."""
+        if not re.fullmatch(r"(/[a-z0-9-]+)( [a-z0-9-]+)*", str(menu or "")):
+            raise RouterError("Unexpected menu.")
+        rows = self.get(menu.replace(" ", "/") + "?.proplist=.id,dynamic,comment") or []
+        return sum(1 for x in rows if x.get("dynamic") != "true" and mine not in str(x.get("comment") or ""))
+
     def export(self, sensitive=False) -> str:
         """The router's configuration as text (/export). Secrets are left out unless sensitive=True.
         Tries the REST 'execute' call that returns the output directly; falls back to writing a file and reading it back."""
@@ -2660,6 +2675,49 @@ class SimRouter:
         for x in self._fw()["fw"]["address-list"]:
             counts[x["list"]] = counts.get(x["list"], 0) + 1
         return counts
+
+    SIM_SECTIONS = {"/ip firewall filter": "filter", "/ip firewall nat": "nat", "/ip firewall raw": "raw", "/ip firewall address-list": "address-list"}
+    _SIM_SKIP = {".id", "dynamic", "invalid", "bytes", "packets", "creation-time", "timeout"}
+
+    def _sim_section(self, menu):
+        """(entries as dicts, from the simulated firewall) or None for menus only in the fake export."""
+        sec = self.SIM_SECTIONS.get(menu)
+        return self._fw()["fw"].setdefault(sec, []) if sec else None
+
+    def section_export(self, menu):
+        from restore import parse
+        rows = self._sim_section(menu)
+        if rows is None:
+            return "\n".join(f"{menu} add {a}" for a in parse(self.export()).get(menu, []))
+        q = lambda v: v if re.fullmatch(r"[\w./:,!*-]+", v) else '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        return "\n".join(f"{menu} add " + " ".join(f"{k}={q(str(v))}" for k, v in x.items() if k not in self._SIM_SKIP and v not in ("", None))
+                         for x in rows if x.get("dynamic") != "true")
+
+    def section_count(self, menu, mine="TikManager"):
+        from restore import parse
+        rows = self._sim_section(menu)
+        if rows is None:
+            return sum(1 for a in parse(self.export()).get(menu, []) if mine not in a)
+        return sum(1 for x in rows if x.get("dynamic") != "true" and mine not in str(x.get("comment") or ""))
+
+    def _sim_restore(self, body):
+        """A restore.py script: swap the simulated sections the way the router would (dev mode shows the change)."""
+        from restore import parse
+        refused = 0
+        for menu, adds in parse("\n".join(l.split("{ ", 1)[1].rsplit(" }", 2)[0] if l.startswith(":do { /") else l
+                                          for l in body.splitlines())).items():
+            rows = self._sim_section(menu)
+            if rows is None:
+                continue
+            rows[:] = [x for x in rows if x.get("dynamic") == "true" or "TikManager" in str(x.get("comment") or "")]
+            for a in adds:
+                props = {k: (v[1:-1].replace('\\"', '"').replace("\\\\", "\\") if v.startswith('"') else v)
+                         for k, v in re.findall(r'([\w-]+)=("(?:[^"\\]|\\.)*"|\S+)', a)}
+                try:
+                    self.fw_add(self.SIM_SECTIONS[menu], props)
+                except RouterError:
+                    refused += 1
+        return f"refused={refused}"
 
     def _fw_find(self, section, rid):
         rules = self._fw()["fw"][section]
@@ -3257,6 +3315,8 @@ class SimRouter:
         time.sleep(0.3)
         if self._sim_geo(body):
             return ""
+        if '"refused=" . $tmfail' in body:   # restore.py's section swap
+            return self._sim_restore(body)
         if ":error" in body:
             raise RouterError("HTTP 400: failure: " + body.split(":error", 1)[1].strip().strip('"')[:80])
         return "\n".join(f"(simulated) {line.strip()}" for line in body.splitlines() if line.strip() and not line.strip().startswith("#"))[:2000]
