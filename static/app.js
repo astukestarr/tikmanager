@@ -4679,6 +4679,37 @@ function dialog(html) {
   if (!$("dlg").open) $("dlg").showModal();
 }
 
+// --- passkeys (webauthn.py): sign in with Windows Hello, Touch ID, a phone or a security key instead of password + code ---
+async function passkeysDialog(msg) {
+  let r;
+  try { r = await api("/api/me/passkeys"); } catch (e) { dialog(`<h2>Passkeys</h2><p class="status err">${esc(e.message)}</p><div class="actions"><button class="btn" type="button" data-close>Close</button></div>`); return; }
+  dialog(`<h2>Passkeys</h2>
+    <p class="small">A passkey signs you in with your device's PIN, fingerprint or face - Windows Hello, Touch ID, your phone or a security
+      key - instead of your password and authenticator code. It only works on this TikManager's own address, so it can't be phished.
+      Your password and authenticator app keep working too.</p>
+    ${r.passkeys.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Added</th><th>Last used</th><th></th></tr></thead><tbody>
+      ${r.passkeys.map((p) => `<tr><td>${esc(p.name)}</td><td>${when(p.created_at)}</td><td>${p.last_used ? ago(p.last_used) : "never"}</td>
+        <td><button class="btn" type="button" data-pk-remove="${p.id}">Remove</button></td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="muted">You haven't added a passkey yet.</p>`}
+    <label class="field">Name for a new passkey <input id="pkName" maxlength="60" placeholder="e.g. Work laptop, iPhone, YubiKey"></label>
+    <p class="status ${msg ? msg[1] : ""}" id="pkStatus">${msg ? esc(msg[0]) : ""}</p>
+    <div class="actions"><button class="btn primary" type="button" id="pkAdd">Add a passkey</button><button class="btn" type="button" data-close>Close</button></div>`);
+  $("pkAdd").addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    $("pkStatus").textContent = "Follow your browser's prompt…"; $("pkStatus").className = "status";
+    try {
+      const cred = await TMPasskey.create(await post("/api/me/passkeys/options"));
+      const res = await post("/api/me/passkeys/add", { ...cred, name: $("pkName").value });
+      passkeysDialog([`Added "${res.name}" - next time, pick Sign in with a passkey.`, "ok"]);
+    } catch (err) { $("pkStatus").textContent = err.message; $("pkStatus").className = "status err"; e.target.disabled = false; }
+  });
+  document.querySelectorAll("[data-pk-remove]").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm("Remove this passkey? You can still sign in with your password and authenticator code.")) return;
+    try { await post(`/api/me/passkeys/${b.dataset.pkRemove}/remove`); passkeysDialog(["Removed.", "ok"]); }
+    catch (err) { $("pkStatus").textContent = err.message; $("pkStatus").className = "status err"; }
+  }));
+}
+
 // --- appearance: each person's colour theme and light / dark mode (theme.js applies it; saved on the server) -----------
 const THEME_INFO = {   // name and swatch colours (sidebar, accent) shown in the chooser
   company: ["Company colours", "#0c2d5a", ""], navy: ["Navy", "#0c2d5a", "#2f7cf6"], slate: ["Slate", "#1f2937", "#4f6bed"],
@@ -9830,7 +9861,9 @@ async function init() {
   $("acctPop").innerHTML = `<div class="acct-head"><span class="avatar acct-av-lg">${avHtml}</span>
       <div class="acct-id"><b>${esc(who)}</b>${me.email ? `<span class="small muted">${esc(me.email)}</span>` : ""}
       <span class="small muted">${me.kind === "tech" ? esc(me.role_name || me.role) : esc((me.org || "Client") + " · " + (me.role_name || me.role))}</span></div></div>
+    ${me.passkeys && window.TMPasskey?.supported() ? `<button class="btn" type="button" id="acctPasskeys">Passkeys</button>` : ""}
     <button class="btn" type="button" id="logout">Sign out</button>`;
+  $("acctPasskeys")?.addEventListener("click", () => { $("acctPop").classList.add("hidden"); passkeysDialog(); });
   $("acctBtn").addEventListener("click", (e) => { e.stopPropagation(); const open = $("acctPop").classList.toggle("hidden") === false; $("acctBtn").setAttribute("aria-expanded", String(open)); closeBell(); closeHelp(); });
   $("logout").addEventListener("click", async () => { const r = await post("/api/logout"); location.href = r.entra_logout || "/login"; });
   $("navAvatar").innerHTML = avHtml;

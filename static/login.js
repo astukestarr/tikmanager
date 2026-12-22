@@ -65,6 +65,17 @@ if (inviteToken) {
     if ($("oidc")) { $("oidc").classList.toggle("hidden", !o.oidc); if (o.oidc && o.oidc_label) $("oidc").textContent = `Sign in with ${o.oidc_label}`; }
     $("dev").classList.toggle("hidden", !o.dev);
     $("or").textContent = o.entra || o.oidc || o.dev ? "Clients: sign in with your email" : "Sign in with your email";
+    $("passkey").classList.toggle("hidden", !(o.passkeys && window.TMPasskey && TMPasskey.supported()));
+  });
+  // a passkey (added under Account > Passkeys) replaces the password and the authenticator code
+  $("passkey").addEventListener("click", async (ev) => {
+    status("");
+    ev.target.disabled = true;
+    try {
+      const cred = await TMPasskey.get(await post("/api/login/passkey/options", {}));
+      await post("/api/login/passkey", cred);
+      location.href = "/";
+    } catch (e) { status(e.message, "err"); } finally { ev.target.disabled = false; }
   });
   $("ms").addEventListener("click", () => { location.href = "/auth/login?provider=microsoft"; });
   $("oidc")?.addEventListener("click", () => { location.href = "/auth/login?provider=oidc"; });

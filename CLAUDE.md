@@ -75,6 +75,7 @@ on a server: `deploy/push.ps1 -VM user@host` (Windows) or copy the folder and `s
 | Sidebar / navigation | `NAV`, `renderNav`, `navActive`, `refreshNavCounts` in `app.js`; device kinds in `devkind.py` |
 | Ports and VLANs | `ports.py` (`build`, `plan`, `undo_script`, `apply/keep/undo`), `RouterOS.port_data/br_*`, `portsTab/portEditor/ptChange` in `app.js` |
 | Restoring a backup to its router (sections, automatic undo) | `restore.py` (`SECTIONS`, `parse` = export text -> per-menu add lines, `build_script`, `Restore.review/apply/keep/undo`), `RouterOS.section_export` / `section_count` (+ `SimRouter`), `/api/devices/<id>/restore/*`, `rsDialog` / `rsPendingBox` in `app.js` |
+| Passkeys (sign-in without password + code) | `webauthn.py` (`Passkeys.register_options/register/login_options/login`, `cbor_decode`, `cose_to_key`), table `passkeys`, `passkey_user()` / `login_passkey()` + `/api/me/passkeys*` / `/api/login/passkey*` in `server.py`, `static/passkey.js` (browser side), `passkeysDialog()` in `app.js`, the button in `login.html` / `login.js` |
 | Router logs and log alert rules | `routerlogs.py` (`parse`, `query`, `conditions`), `logsPage/logViewer/logRulesCard` in `app.js` |
 | Webhooks (alert destinations) | `webhooks.py` (`build`, `send_all`, `check_url`), `alerts._hooks`, `webhooksCard/webhookDialog` in `app.js` |
 | ISPs & outages | `isp.py` (`detect`, `summary`, `hint`, `refresh_radar`), `wg.endpoints()`, `geoip.lookup3`, `isp_outage` in `alerts.py`, `ispsPage()` in `app.js` |

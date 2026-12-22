@@ -3,6 +3,23 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.36.0-beta.1 - 2026-12-22
+
+Passkeys. There's nothing you need to do after upgrading.
+
+- **Sign in with a passkey.** Anyone who signs in with a password (client users, and technicians who aren't on Microsoft
+  or single sign-on) can add passkeys from the account menu (top right) > **Passkeys**: Windows Hello, Touch ID, a phone,
+  a password manager or a security key such as a YubiKey. The sign-in page then has **Sign in with a passkey**, which
+  replaces both the password and the authenticator code - the device checks a PIN, fingerprint or face first, and a
+  passkey only works on this TikManager's own address, so a look-alike phishing site can't use it. The password and
+  authenticator app keep working too.
+- TikManager keeps only each passkey's public key. Passkeys need the server's public address (the `TM_PUBLIC_URL`
+  setting) to be the one people use, over HTTPS - they're tied to that host name.
+- **Reset MFA** on a person (Clients & users, Admin > Technicians) also removes their passkeys, for a lost phone or
+  laptop; switching someone to Microsoft or single sign-on removes them too. Adding, removing and signing in with a
+  passkey are in the audit log, and failed passkey sign-ins are on the Security page and count towards the sign-in
+  rate limit.
+
 ## 4.35.0-beta.1 - 2026-12-22
 
 Restore a backup to its router. There's nothing you need to do after upgrading.

@@ -50,6 +50,7 @@ from dualwan import DualWanBuilds, DualWanError
 from firewall import Firewall, FirewallError
 from ports import Ports, PortsError
 from restore import Restore, RestoreError
+import webauthn
 from secevents import SecurityEvents
 from observatory import Observatory
 from reachability import Reachability
@@ -178,6 +179,7 @@ vpninv.SHOW_TM_VPN = not settings.managed_vpn   # while managed VPNs are off, th
 firewall = Firewall(db, poller.client, backups)
 ports = Ports(db, poller.client, backups)   # port diagram, VLAN grids, VLAN changes with automatic undo
 restore = Restore(db, poller.client, backups)   # put sections of a backup back on its router, with automatic undo
+passkeys = webauthn.Passkeys(db, settings.public_url)   # sign in with a passkey instead of password + authenticator code
 observatory = Observatory(db, settings)   # Mozilla Observatory grade of the public URL
 reach = Reachability(db, settings, observatory)   # connectivity test from the internet (on request)
 secev = SecurityEvents(db, settings)   # sign-in attempts: TikManager, its Ubuntu server, routers
@@ -1002,11 +1004,12 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(404, "Device not found.")
         return d
 
-    def start_session(self, user, ret="/"):
+    def start_session(self, user, ret="/", method=None):
         sid, _ = sessions.create(user["id"], self.client_ip())
         db.run("UPDATE users SET last_login=?, failed=0, locked_until=0 WHERE id=?", (now(), user["id"]))
-        db.audit(user["email"], "sign-in", ip=self.client_ip(), org_id=user.get("org_id"))
-        secev.record("tikmanager", "login_ok", user["email"], self.client_ip(), "microsoft" if user["kind"] == "tech" else "password + MFA")
+        db.audit(user["email"], "sign-in" + (f" ({method})" if method else ""), ip=self.client_ip(), org_id=user.get("org_id"))
+        secev.record("tikmanager", "login_ok", user["email"], self.client_ip(),
+                     method or ("microsoft" if user["kind"] == "tech" else "password + MFA"))
         return cookie(SESSION_COOKIE, sid, SESSION_SECONDS, settings.secure_cookies)
 
     # --- routing ------------------------------------------------------------------------------------------
@@ -1616,7 +1619,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({**updates.info(), "observatory": observatory.info(), "reachability": reach.info()})
         if path == "/api/login/options":
             return self.json({"entra": settings.entra_configured, "oidc": settings.oidc_configured,
-                              "oidc_label": settings.oidc_label or "Single sign-on", "dev": self.dev_login_allowed()})
+                              "oidc_label": settings.oidc_label or "Single sign-on", "dev": self.dev_login_allowed(),
+                              "passkeys": webauthn.available()})
+        if path == "/api/me/passkeys":   # the signed-in person's own passkeys (password users only)
+            s = self.require()
+            return self.json({"available": webauthn.available(), "allowed": bool(self.passkey_user(s)),
+                              "passkeys": passkeys.list(s["user_id"])})
         if path == "/api/mods":   # installed look-and-feel packages (mods.py) + which one this person has active
             s = self.require()
             active = user_prefs(s["user_id"]).get("mod") or "classic"
@@ -1652,6 +1660,7 @@ class Handler(BaseHTTPRequestHandler):
                               # admins see when a newer release is out (the banner with "Upgrade now")
                               "update": updates.info() if self.can(s, "settings") else None,
                               "prefs": user_prefs(s["user_id"]),
+                              "passkeys": webauthn.available() and bool(self.passkey_user(s)),   # may add passkeys (Account menu)
                               "client_winbox": self.client_access(s)[0], "client_vpn": self.client_access(s)[1], "managed_vpn": settings.managed_vpn,
                               "client_ipam": bool(cids and db.one(f"SELECT 1 FROM orgs WHERE client_ipam=1 AND id IN ({','.join('?' * len(cids))})", cids)),
                               "viewing_as": {"by": s["real_email"]} if s.get("viewing_as") else None,
@@ -2963,6 +2972,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.login_password()
         if path == "/api/login/mfa":
             return self.login_mfa()
+        if path == "/api/login/passkey/options":   # sign in with a passkey: a one-time challenge (no account named yet)
+            if not login_limit.allow(self.client_ip()):
+                raise HttpError(429, "Too many sign-in attempts - wait a few minutes.")
+            if not webauthn.available():
+                raise HttpError(404, "Passkeys aren't available on this server.")
+            return self.json(passkeys.login_options())
+        if path == "/api/login/passkey":
+            return self.login_passkey()
         if path == "/api/login/dev":
             return self.login_dev()
         if path == "/api/invite":
@@ -2998,6 +3015,23 @@ class Handler(BaseHTTPRequestHandler):
             prefs["whatsnew"] = whatsnew.mark_seen(prefs.get("whatsnew"), [str(x) for x in (self.body().get("ids") or [])][:100])
             db.run("UPDATE users SET prefs=? WHERE id=?", (json.dumps(prefs), s["user_id"]))
             return self.json({"ok": True})
+        if path in ("/api/me/passkeys/options", "/api/me/passkeys/add") or re.fullmatch(r"/api/me/passkeys/\d+/remove", path):
+            u = self.passkey_user(s)
+            if not u:
+                raise HttpError(400, "Passkeys are for people who sign in with a password - your sign-in already uses "
+                                     "Microsoft or your identity provider, which handles MFA.")
+            try:
+                if path.endswith("/options"):
+                    return self.json(passkeys.register_options(u))
+                if path.endswith("/add"):
+                    r = passkeys.register(u, self.body())
+                    db.audit(u["email"], "passkey added", r["name"], self.client_ip(), org_id=u["org_id"])
+                    return self.json({"ok": True, **r})
+                r = passkeys.remove(u["id"], path.split("/")[4])
+                db.audit(u["email"], "passkey removed", r["name"], self.client_ip(), org_id=u["org_id"])
+                return self.json({"ok": True})
+            except webauthn.PasskeyError as e:
+                raise HttpError(400, str(e)) from None
         if path == "/api/me/prefs":   # the signed-in person's own appearance (theme + light/dark mode)
             b = self.body()
             prefs = user_prefs(s["user_id"])
@@ -5479,6 +5513,33 @@ class Handler(BaseHTTPRequestHandler):
             db.audit(u["email"], "MFA set up", ip=ip, org_id=u["org_id"])
         return self.json({"ok": True}, headers=[("Set-Cookie", self.start_session(u))])
 
+    def passkey_user(self, s):
+        """The signed-in person's user row if they may have passkeys: password users (never SSO ones - their identity
+        provider does MFA), and never while an administrator is only viewing as them."""
+        if not s or s.get("viewing_as"):
+            return None
+        u = db.one("SELECT * FROM users WHERE id=?", (s["user_id"],))
+        return u if u and u["password_hash"] and not u["ms_login"] and not u["disabled"] else None
+
+    def login_passkey(self):
+        """Sign in with a passkey: it proves the device and the person (PIN / biometric), so no password or code."""
+        ip = self.client_ip()
+        if not login_limit.allow(ip):
+            secev.record("tikmanager", "rate_limited", "", ip, "sign-in", "too many sign-in attempts from this address", throttle=True)
+            raise HttpError(429, "Too many sign-in attempts - wait a few minutes.")
+        try:
+            pk = passkeys.login(self.body())
+        except webauthn.PasskeyError as e:
+            secev.record("tikmanager", "login_failed", "", ip, "passkey", str(e)[:200])
+            raise HttpError(401, str(e)) from None
+        u = db.one("SELECT * FROM users WHERE id=?", (pk["user_id"],))
+        if not u or u["disabled"] or not u["password_hash"] or u["ms_login"]:
+            secev.record("tikmanager", "login_failed", u["email"] if u else "", ip, "passkey", "account disabled or no longer a password account")
+            raise HttpError(401, "This account can't sign in with a passkey - ask your administrator.")
+        if u["locked_until"] > now():
+            raise HttpError(429, "This account is locked for a few minutes after too many failed attempts.")
+        return self.json({"ok": True}, headers=[("Set-Cookie", self.start_session(u, method="passkey"))])
+
     def setup_open(self, token):
         """The first-run link works only with the installer's token, and only until a technician admin exists."""
         return bool(settings.setup_token) and secrets.compare_digest(token, settings.setup_token) and not db.one(
@@ -5574,6 +5635,7 @@ class Handler(BaseHTTPRequestHandler):
             dom = str(b.get("ms_domain") or u["email"].split("@")[-1]).strip().lower()[:253]
             db.run("UPDATE users SET ms_login=1, ms_domain=?, sso_provider=?, password_hash=NULL, totp_secret=NULL, totp_enabled=0, "
                    "entra_oid=NULL, invite_hash=NULL, invite_expires=NULL WHERE id=?", (dom, want, u["id"]))
+            passkeys.remove_all(u["id"])   # the identity provider signs them in now
             sessions.end_all_for(u["id"])
             db.audit(s["email"], f"user set to {want} sign-in", u["email"], self.client_ip(), org_id=primary)
             enabled = settings.client_ms_mode in ("guest", "multi") if want == "microsoft" else settings.client_oidc_mode == "on"
@@ -5666,6 +5728,7 @@ class Handler(BaseHTTPRequestHandler):
                 sessions.end_all_for(uid)
         elif action == "reset-mfa":   # technicians: also unlinks the Microsoft account (renamed / replaced account)
             db.run("UPDATE users SET totp_enabled=0, totp_secret=NULL, entra_oid=NULL WHERE id=?", (uid,))
+            passkeys.remove_all(uid)   # a lost phone or laptop: its passkeys go too, they set up MFA afresh
             sessions.end_all_for(uid)
         elif action == "resend":
             if u["kind"] != "client" or u["password_hash"]:

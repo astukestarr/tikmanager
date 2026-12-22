@@ -79,6 +79,7 @@ renamed `available-from` in 7.2x) is built at run time with `:parse` instead of 
 | `config.py` | settings-file values (`/etc/tikmanager/tikmanager.env`) |
 | `appsettings.py` | Admin > Settings values stored in the DB (override the settings file; secret encrypted) |
 | `security.py` | scrypt passwords, TOTP, sessions, rate limiting, key derivation |
+| `webauthn.py` | passkeys (WebAuthn): minimal CBOR decoder, COSE keys (ES256 / EdDSA / RS256) via python3-cryptography, one-time 5-minute challenges, checks origin = public URL, RP ID hash, user present + verified, signature and sign counter; table `passkeys` keeps only public keys |
 | `entra.py` | Microsoft Entra OIDC sign-in (PKCE) for technicians |
 | `adoption.py` | the RouterOS scripts routers run to join |
 | `wg.py` | adds / removes WireGuard peers on wg0 |
@@ -126,6 +127,9 @@ renamed `available-from` in 7.2x) is built at run time with `:parse` instead of 
   ID at first sign-in, so a renamed or reused email address doesn't inherit someone else's account (Admin >
   Technicians > Reset sign-in unlinks it). Roles: admin / tech / read-only. A password + authenticator account (the first
   administrator, created by the one-time setup link) works without Microsoft.
+- **Passkeys** (`webauthn.py`): any password account may add passkeys (account menu > Passkeys) and then sign in with one
+  instead of password + TOTP - user verification (PIN / biometric) is required and the passkey is bound to the public
+  URL's host, so it is phishing-resistant MFA by itself. Reset MFA and a switch to SSO delete the person's passkeys.
 - **Client users** are invited by email link; password (14+ characters, scrypt) and **mandatory TOTP**. Roles: client
   admin / viewer. Clients see their routers, backups' existence and events, but never configurations or secrets, and
   can't change routers - except where a TikManager administrator turns on, per client (Clients page), **Winbox**

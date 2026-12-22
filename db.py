@@ -39,6 +39,16 @@ CREATE TABLE IF NOT EXISTS user_orgs (
   org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
   PRIMARY KEY (user_id, org_id)
 );
+-- Passkeys (WebAuthn / FIDO2) of password users: sign in with one instead of password + authenticator code (webauthn.py).
+-- Only the public key is kept; the private key never leaves the person's device or password manager.
+CREATE TABLE IF NOT EXISTS passkeys (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cred_id TEXT NOT NULL UNIQUE,             -- the credential id (base64url), as the browser sends it back
+  public_key TEXT NOT NULL, alg INTEGER NOT NULL,   -- SubjectPublicKeyInfo (base64) + COSE algorithm (-7 ES256, -8 EdDSA, -257 RS256)
+  sign_count INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '', aaguid TEXT,
+  created_at REAL NOT NULL, last_used REAL
+);
+CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys(user_id);
 CREATE TABLE IF NOT EXISTS sessions (
   id_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   csrf TEXT NOT NULL, created_at REAL NOT NULL, expires REAL NOT NULL, last_seen REAL NOT NULL, ip TEXT,
