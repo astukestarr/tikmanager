@@ -45,6 +45,7 @@ import diagbundle
 import osmshapes
 from maptiles import MapTiles, TileError
 from ipam import Ipam, IpamError, FIELD_KINDS
+from ipamreq import IpRequests
 from ipsecbuild import IpsecBuilds, IpsecError
 from mplsbuild import MplsBuilds, MplsCores, MplsError
 from dualwan import DualWanBuilds, DualWanError
@@ -204,12 +205,14 @@ offsite = OffsiteBackup(db, settings, integ)   # backups to your own FTPS / FTP 
 alerts.offsite = offsite
 unifi = Ubnt(db, backups.vault, settings)   # UniFi + UISP connections: sites and devices, each site assigned to a client
 alerts.unifi = unifi
+ipreqs = IpRequests(db, ipam, None, settings.public_url)   # IP address requests (mailer set once it exists, below)
 ipam.unifi = unifi   # IPAM sync also places a client's UniFi / UISP devices by their LAN IP
 winbox = WinboxRelay(db, settings, secev, poller.client, backups)   # Winbox to routers through TikManager (on-demand, address-locked)
 secev.winbox_who = winbox.who   # label router log lines from the relay with the session's technician
 wgport = WgPort(db, settings, poller.client, sysconf)   # moving the WireGuard port without stranding routers
 reach.wgport = wgport
 mailer = Mailer(integ, settings)   # email: alerts, invitations, tests
+ipreqs.mailer = mailer
 alerts.mailer = mailer
 alerts.ipam = ipam   # where a router stands (rack, room, floor), for the alert text and its 3D link
 alerts.webhooks = Webhooks(db, backups.vault)   # alerts to Slack, Discord, ntfy, JSON or custom endpoints
@@ -1390,6 +1393,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/ipam/dashboard":
                 return self.json(ipam.dashboard(org))
+            if path == "/api/ipam/requests":   # IP address requests: approvers see all (or ?org=), clients their organization's, others their own
+                decide = self.can(s, "ipam")
+                mine = None if (decide or s["kind"] == "client") else s["email"]
+                rows = ipreqs.list(org, q.get("status"), mine)
+                return self.json({"requests": rows, "can_decide": decide, "pending": sum(r["status"] == "pending" for r in rows),
+                                  "notify": ", ".join(ipreqs.notify_list()) if decide else None,
+                                  "email": bool(mailer.configured()) if decide else None})
             if path == "/api/ipam/tree":
                 return self.json(ipam.tree(org))
             if path == "/api/ipam/sync-status":   # progress of a "sync all clients" run (fleet-wide: technicians only)
@@ -1453,7 +1463,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ipam/buildings":   # every building (the Buildings tab)
                 return self.json({"buildings": ipam.all_buildings(org or q.get("org"))})
             if path == "/api/ipam/counts":   # the count bubbles on the IPAM tabs
-                return self.json(ipam.counts(org or q.get("org")))
+                o = org or q.get("org")
+                return self.json({**ipam.counts(o), "requests": ipreqs.pending_count(o)})
             if path == "/api/ipam/devices":
                 return self.json({"devices": ipam.devices_list(org or q.get("org"))})
             if path == "/api/ipam/racks":
@@ -1471,6 +1482,45 @@ class Handler(BaseHTTPRequestHandler):
         except IpamError as e:
             raise HttpError(400, str(e)) from None
         raise HttpError(404, "Not found.")
+
+    def ipam_req_post(self, path):
+        """IP address requests. Asking needs only IPAM view access (a client user whose organization has IPAM, or any
+        technician); approving / turning down needs the technician IPAM permission."""
+        s = self.require_ipam()
+        who, b, ip = s["email"], self.body(), self.client_ip()
+        org = (self.active_org(s) or (s.get("org_ids") or [s["org_id"]])[0]) if s["kind"] == "client" else None
+        try:
+            if path == "/api/ipam/requests":
+                rid = ipreqs.create(b, who, org)
+                r = ipreqs.get(rid)
+                db.audit(who, "ip address requested", f"{r['ip'] or 'any address'} in {r['cidr']}", ip, detail=r["purpose"][:200], org_id=r["org_id"])
+                return self.json({"id": rid})
+            if path == "/api/ipam/requests/notify":
+                self.require(tech=True, write=True, perm="ipam")
+                emails = ipreqs.set_notify_list(b.get("emails"))
+                db.audit(who, "ip request emails changed", f"{len(emails)} address(es)", ip)
+                return self.json({"notify": ", ".join(emails)})
+            m = re.fullmatch(r"/api/ipam/requests/(\d+)/(approve|reject|cancel)", path)
+            if not m:
+                raise HttpError(404, "Not found.")
+            rid, act = int(m.group(1)), m.group(2)
+            r = ipreqs.get(rid)
+            if org is not None and r["org_id"] != org:
+                raise HttpError(404, "Not found.")
+            if act == "cancel":
+                r = ipreqs.cancel(rid, who, own_only=not self.can(s, "ipam"))
+                db.audit(who, "ip address request withdrawn", f"{r['ip'] or 'any address'} in {r['cidr']}", ip, org_id=r["org_id"])
+                return self.json({"ok": True})
+            self.require(tech=True, write=True, perm="ipam")
+            if act == "approve":
+                r = ipreqs.approve(rid, b, who)
+                db.audit(who, "ip address request approved", f"{r['ip']} in {r['cidr']} for {r['requested_by']}", ip, org_id=r["org_id"])
+            else:
+                r = ipreqs.reject(rid, b, who)
+                db.audit(who, "ip address request turned down", f"{r['cidr']} for {r['requested_by']}", ip, detail=r["note"][:200], org_id=r["org_id"])
+            return self.json(r)
+        except IpamError as e:
+            raise HttpError(400, str(e)) from None
 
     def ipam_post(self, path, q):
         s = self.require(tech=True, write=True)   # RULES maps /api/ipam -> the 'ipam' permission
@@ -3192,6 +3242,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"ok": True})
         if s.get("viewing_as") and path != "/api/logout":   # "View as" is look-only: nothing can be changed in the user's name
             raise HttpError(403, f"You're viewing as {s['email']} - read-only. Stop viewing to make changes.")
+        if path.startswith("/api/ipam/requests"):
+            return self.ipam_req_post(path)
         if path.startswith("/api/ipam/"):
             return self.ipam_post(path, q)
         if m := re.fullmatch(r"/api/users/(\d+)/view-as", path):   # administrators: see TikManager exactly as this client user does

@@ -190,6 +190,7 @@ async function showSubnet(id) {
     }
     const addA = el("button", "btn primary", "+ Address"); addA.dataset.newaddr = d.id; acts.appendChild(addA);
   }
+  if (!canIpam()) { const rq = el("button", "btn primary", "Request an address"); rq.dataset.reqnew = d.id; acts.appendChild(rq); }
   head.appendChild(acts); m.appendChild(head);
 
   const meta = el("div", "meta-row");
@@ -747,15 +748,17 @@ function setTab(t) {
   else if (t === "locations") showLocations();
   else if (t === "buildings") showBuildingsList();
   else if (t === "rooms") showRoomsList();
+  else if (t === "requests") showRequests();
   refreshTabCounts();
 }
 // The count bubbles on Locations / Buildings / Rooms / Racks / Devices (for the selected customer)
 async function refreshTabCounts() {
   let c; try { c = await api("/api/ipam/counts"); } catch { return; }
-  for (const k of ["locations", "buildings", "rooms", "racks", "devices"]) {
+  for (const k of ["locations", "buildings", "rooms", "racks", "devices", "requests"]) {
     const b = document.querySelector(`#tabs [data-tab="${k}"]`); if (!b) continue;
     let n = b.querySelector(".tab-count"); if (!n) { n = el("span", "tab-count"); b.appendChild(n); }
     n.textContent = String(c[k] ?? 0);
+    if (k === "requests") { n.classList.toggle("hidden", !c[k]); n.title = c[k] ? c[k] + " waiting for an answer" : ""; }
   }
 }
 let countsTimer = null;   // after any IPAM change, refresh the bubbles (once, even if several saves land together)
@@ -1176,6 +1179,93 @@ async function showDashboard() {
 
   m.appendChild(grid);
 }
+// ---- IP address requests: people who can't edit IPAM ask; technicians with the IPAM permission approve ----------
+let reqCache = [], reqShow = "pending";
+function canIpam() { return me?.kind === "tech" && (me.perms || []).includes("ipam"); }
+async function showRequests() {
+  const m = $("main"); m.textContent = "Loading…";
+  let r; try { r = await api("/api/ipam/requests" + (reqShow === "pending" ? "?status=pending" : "")); } catch (e) { m.textContent = e.message; return; }
+  reqCache = r.requests; m.textContent = "";
+  const head = el("div", "main-head"); head.appendChild(el("h1", null, "IP address requests"));
+  const acts = el("div", "main-head-actions");
+  for (const [k, label] of [["pending", "Waiting"], ["all", "All"]]) { const b = el("button", "btn" + (reqShow === k ? " active" : ""), label); b.dataset.reqshow = k; acts.appendChild(b); }
+  const add = el("button", "btn primary", "Request an address"); add.dataset.reqnew = ""; acts.appendChild(add);
+  head.appendChild(acts); m.appendChild(head);
+  m.appendChild(el("p", "muted pad", r.can_decide
+    ? "People who can't change IPAM themselves - your clients' users, and technicians without the IPAM permission - ask for an address here. " +
+      "Approving reserves it in IPAM with them as its owner (nothing is changed on a router); turning one down needs a reason, which they're told."
+    : "Ask for an address and a technician reserves it for you in IPAM, so nobody else is given it. You're emailed when it's answered."));
+  if (r.can_decide) {
+    const row = el("div", "req-notify");
+    const f = field("Email new requests to", inp("reqNotify", r.notify || "", "e.g. noc@yourmsp.com, separate several with commas"));
+    row.appendChild(f); const sv = el("button", "btn", "Save"); sv.type = "button"; sv.dataset.reqnotify = "1"; row.appendChild(sv);
+    if (!r.email) row.appendChild(el("span", "muted small", "Email isn't set up (Admin > Integrations > Email) - nobody is emailed until it is."));
+    m.appendChild(row);
+  }
+  if (!r.requests.length) { m.appendChild(el("p", "muted pad", reqShow === "pending" ? "Nothing waiting for an answer." : "No requests yet.")); return; }
+  const status = (q) => { const s = el("span", "pill req-" + q.status, { pending: "waiting", approved: "approved", rejected: "turned down", cancelled: "withdrawn" }[q.status] || q.status);
+    if (q.decided_by) s.title = (q.status === "cancelled" ? "Withdrawn" : "Answered") + " by " + q.decided_by + " " + fmtAgo(q.decided_at) + (q.note ? ": " + q.note : ""); return s; };
+  const cols = [
+    { label: "Asked", cls: "muted", cell: (q) => fmtAgo(q.requested_at), sort: (q) => -q.requested_at },
+    { label: "Client", cell: (q) => q.org || "", sort: (q) => (q.org || "").toLowerCase() },
+    { label: "Subnet", cls: "mono", cell: (q) => q.cidr + (q.subnet_name ? " · " + q.subnet_name : ""), sort: (q) => q.cidr },
+    { label: "Address", cls: "mono", cell: (q) => q.ip || (q.status === "pending" ? "next free" : ""), sort: (q) => q.ip || "" },
+    { label: "Device", cell: (q) => [q.hostname, q.mac].filter(Boolean).join(" · "), sort: (q) => q.hostname || "" },
+    { label: "For", cell: (q) => { const d = el("span", null, q.purpose); if (q.note) d.appendChild(el("div", "muted small", "Answer: " + q.note)); return d; } },
+    { label: "Asked by", cell: (q) => q.requested_by, sort: (q) => q.requested_by },
+    { label: "Status", cell: status, sort: (q) => q.status },
+    { label: "", cell: (q) => {
+      const span = el("span", "row-actions"); if (q.status !== "pending") return span;
+      if (r.can_decide) {
+        const a = el("button", "btn tiny primary", "Approve"); a.dataset.reqapprove = q.id; span.appendChild(a);
+        const x = el("button", "btn tiny danger", "Turn down"); x.dataset.reqreject = q.id; span.appendChild(x);
+      } else if ((q.requested_by || "").toLowerCase() === (me.email || "").toLowerCase()) {
+        const c = el("button", "btn tiny", "Withdraw"); c.dataset.reqcancel = q.id; span.appendChild(c);
+      }
+      return span; } },
+  ];
+  m.appendChild(sortableTable("requests", cols, r.requests));
+}
+function requestDialog(subnetId) {
+  const leaf = tree.subnets.filter((s) => !tree.subnets.some((c) => c.parent_id === s.id));
+  if (!leaf.length) return toast("There are no subnets to ask for an address in yet.");
+  const box = el("div");
+  box.appendChild(field("Subnet", sel("rq_subnet", leaf.map((s) => ({ value: s.id, label: s.cidr + (s.name ? " · " + s.name : "") + (s.org && !tree.scoped ? " (" + s.org + ")" : "") })), subnetId || leaf[0].id)));
+  box.appendChild(field("Address (optional)", inp("rq_ip", "", "leave empty for the next free one")));
+  box.appendChild(field("What it's for", inp("rq_purpose", "", "e.g. Reception printer")));
+  box.appendChild(field("Device name (optional)", inp("rq_host", "", "e.g. PRN-FRONTDESK")));
+  box.appendChild(field("MAC address (optional)", inp("rq_mac", "", "e.g. 00:11:22:33:44:55 - lets IPAM match the device when it turns up")));
+  openDlg("Request an IP address", box, async () => {
+    await post("/api/ipam/requests", { subnet_id: +$("rq_subnet").value, ip: $("rq_ip").value.trim(), purpose: $("rq_purpose").value,
+      hostname: $("rq_host").value, mac: $("rq_mac").value.trim() });
+    toast("Request sent - you'll be emailed when it's answered."); countsSoon();
+    if (tab === "requests") await showRequests();
+  });
+}
+async function approveDialog(q) {
+  if (!q) return;
+  let free = ""; if (!q.ip) { try { free = (await api("/api/ipam/subnets/" + q.subnet_id + "/first-free")).ip || ""; } catch { /* the server picks one */ } }
+  const box = el("div");
+  box.appendChild(el("p", "muted", q.requested_by + " asked for " + (q.ip || "an address") + " in " + q.cidr + " - " + q.purpose));
+  box.appendChild(field("Address to give", inp("ra_ip", q.ip || free, "the next free one")));
+  box.appendChild(field("Note to them (optional)", inp("ra_note", "", "e.g. Set the gateway to " + (tree.subnets.find((s) => s.id === q.subnet_id)?.gateway || "the router"))));
+  box.appendChild(el("p", "muted small", "The address is reserved in IPAM with " + q.requested_by + " as its owner. Nothing is changed on a router."));
+  openDlg("Approve request", box, async () => {
+    await post("/api/ipam/requests/" + q.id + "/approve", { ip: $("ra_ip").value.trim(), note: $("ra_note").value });
+    toast("Approved."); countsSoon(); await showRequests();
+  });
+}
+function rejectDialog(q) {
+  if (!q) return;
+  const box = el("div");
+  box.appendChild(el("p", "muted", q.requested_by + " asked for " + (q.ip || "an address") + " in " + q.cidr + " - " + q.purpose));
+  box.appendChild(field("Why (they're told)", inp("rr_note", "", "e.g. Laptops use DHCP - no fixed address needed")));
+  openDlg("Turn down request", box, async () => {
+    await post("/api/ipam/requests/" + q.id + "/reject", { note: $("rr_note").value });
+    toast("Turned down."); countsSoon(); await showRequests();
+  });
+}
+
 async function showVlans() {
   const m = $("main"); m.textContent = "Loading…";
   let r; try { r = await api("/api/ipam/vlans"); } catch (e) { m.textContent = e.message; return; }
@@ -2035,7 +2125,7 @@ async function init() {
   if (window.BRAND && window.BRAND.company) document.title = "IPAM · " + window.BRAND.company;
   current = { kind: "all" };
   try { tree = await api("/api/ipam/tree"); } catch (e) { $("main").textContent = e.message; return; }
-  renderTree(); if (!AT.test(location.hash)) setTab("dashboard");
+  renderTree(); if (!AT.test(location.hash)) setTab(location.hash === "#requests" ? "requests" : "dashboard");
   loadLookups();
   setupCustomerPicker();
   openAt();
@@ -2087,6 +2177,16 @@ async function init() {
       "newdevice", "editdevice", "deldevice", "newlocation", "editlocation", "dellocation",
       "newbuilding", "editbuilding", "delbuilding", "newroom", "editroom", "delroom", "newroomrack",
       "newrack", "editrack", "delrack", "placedev", "unplace", "newitem", "delitem", "edititem", "addgear", "newrackdev", "newlink", "editlink", "dellink", "hidelink", "rackface"].some((k) => t.dataset[k] != null))) return;
+    // IP address requests
+    if (t.dataset.reqnew != null) return requestDialog(t.dataset.reqnew ? +t.dataset.reqnew : null);
+    if (t.dataset.reqapprove != null) return approveDialog(reqCache.find((r) => r.id === +t.dataset.reqapprove));
+    if (t.dataset.reqreject != null) return rejectDialog(reqCache.find((r) => r.id === +t.dataset.reqreject));
+    if (t.dataset.reqcancel != null) { if (confirm("Withdraw this request?")) { try { await post("/api/ipam/requests/" + t.dataset.reqcancel + "/cancel"); } catch (err) { toast(err.message); } await showRequests(); } return; }
+    if (t.dataset.reqshow != null) { reqShow = t.dataset.reqshow; return showRequests(); }
+    if (t.dataset.reqnotify != null) {
+      try { const r = await post("/api/ipam/requests/notify", { emails: $("reqNotify").value }); $("reqNotify").value = r.notify; toast("Saved."); } catch (err) { toast(err.message); }
+      return;
+    }
     // Racks
     if (t.dataset.openrack != null) { rackReturn = null; return showRack(+t.dataset.openrack); }
     if (t.dataset.roomrack != null) { rackReturn = { ...locNav }; return showRack(+t.dataset.roomrack); }

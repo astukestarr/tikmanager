@@ -659,6 +659,18 @@ CREATE TABLE IF NOT EXISTS ipam_history (
   auto INTEGER NOT NULL DEFAULT 0                     -- 1 = discovery saw it (what Watch alerts on), 0 = a person / an import
 );
 CREATE INDEX IF NOT EXISTS ipam_history_ip ON ipam_history(subnet_id, ip, at);
+-- IP address requests (ipamreq.py): a client user or a technician without the IPAM permission asks for an address; a
+-- technician with it approves (the address is reserved in IPAM, address_id) or turns it down with a reason (note).
+CREATE TABLE IF NOT EXISTS ipam_requests (
+  id INTEGER PRIMARY KEY, org_id INTEGER REFERENCES orgs(id) ON DELETE SET NULL,
+  subnet_id INTEGER REFERENCES ipam_subnets(id) ON DELETE CASCADE,
+  ip TEXT,                                            -- the address asked for (NULL = any free one), then the one given
+  hostname TEXT, mac TEXT, purpose TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',             -- pending | approved | rejected | cancelled
+  requested_by TEXT NOT NULL, requested_at REAL NOT NULL,
+  decided_by TEXT, decided_at REAL, note TEXT, address_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS ipam_requests_status ON ipam_requests(status, org_id);
 CREATE INDEX IF NOT EXISTS ipam_history_at ON ipam_history(at);
 CREATE TABLE IF NOT EXISTS ipam_stats_daily (          -- one utilization snapshot per day (org_id 0 = whole estate)
   day TEXT NOT NULL, org_id INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0,

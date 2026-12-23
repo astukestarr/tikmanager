@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.7 - 2026-12-22
+
+- **IP address requests (IPAM > Requests).** People who can't change IPAM themselves - your clients' users (where
+  IPAM is on for them) and technicians without the IPAM permission - can ask for an address: pick the subnet, say what
+  it's for, and optionally the address, device name and MAC. Each subnet has a "Request an address" button for them.
+  A technician with the IPAM permission approves it (the address is reserved in IPAM with the requester as its owner,
+  and they can give a different address or add a note) or turns it down with a reason. An address asked for in an open
+  request isn't offered to anyone else. Nothing is changed on a router.
+- The requester is emailed the answer, and the addresses in "Email new requests to" (on the Requests tab) hear about
+  each new request - both once email is set up on Admin > Integrations. The Requests tab shows how many are waiting.
+
 ## 4.42.0-beta.6 - 2026-12-22
 
 Security follow-ups from the Connections review. Nothing to do after upgrading.

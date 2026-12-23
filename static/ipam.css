@@ -83,6 +83,13 @@ body.ipam { margin: 0; background: var(--bg); color: var(--text); display: flex;
 .pill.reserved { background: color-mix(in srgb, var(--warn) 18%, var(--panel)); color: var(--warn); border-color: transparent; margin-left: 6px; }
 .pill.st-used { background: var(--st-used); color: #fff; border: none; } .pill.st-reserved { background: var(--st-reserved); color: #fff; border: none; }
 .pill.st-dhcp { background: var(--st-dhcp); color: #fff; border: none; } .pill.st-offline { background: var(--st-offline); color: #fff; border: none; }
+/* IP address requests */
+.pill.req-pending { background: color-mix(in srgb, var(--warn) 18%, var(--panel)); color: var(--warn); border-color: transparent; }
+.pill.req-approved { background: color-mix(in srgb, var(--good) 18%, var(--panel)); color: var(--good); border-color: transparent; }
+.pill.req-rejected { background: color-mix(in srgb, var(--bad) 15%, var(--panel)); color: var(--bad); border-color: transparent; }
+.pill.req-cancelled { color: var(--muted); }
+.req-notify { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 0 0 12px; }
+.req-notify .field { flex: 1 1 320px; margin: 0; }
 .pill.st-gateway { background: var(--st-gateway); color: #fff; border: none; } .pill.st-free { background: var(--st-free); }
 
 .map-wrap { margin-bottom: 18px; }
