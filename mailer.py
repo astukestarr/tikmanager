@@ -9,6 +9,7 @@
 - Credentials are stored encrypted (integrations.py, "mail"); never sent back to the browser. Addresses and subjects are
   validated so nothing can be injected into the message headers. At most MAX_PER_HOUR messages an hour.
 """
+import base64
 import json
 import re
 import smtplib
@@ -25,6 +26,7 @@ from version import __version__
 
 ADDRESS = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
 MAX_PER_HOUR = 200
+MAX_ATTACH = {"smtp": 10 * 1024 * 1024, "graph": 3 * 1024 * 1024}   # Microsoft 365's sendMail takes about 3-4 MB of attachments
 
 
 class MailError(Exception):
@@ -82,7 +84,12 @@ class Mailer:
                 raise ValueError("Unencrypted SMTP is only allowed to a mail relay on this server (localhost).")
 
     # --- sending --------------------------------------------------------------------------------------------------
-    def send(self, to, subject, text, html=None):
+    def attach_limit(self):
+        """The most attachment bytes one email may carry with the configured provider."""
+        return MAX_ATTACH["graph" if (self.config() or {}).get("provider") == "graph" else "smtp"]
+
+    def send(self, to, subject, text, html=None, attachments=None):
+        """attachments: [(filename, bytes, "type/subtype"), ...]"""
         if not self.configured():
             raise MailError("Email isn't set up (Admin > Integrations > Email).")
         rcpt = addresses(to) if isinstance(to, str) else addresses(",".join(to))
@@ -96,10 +103,13 @@ class Mailer:
                 raise MailError(f"Not sent: more than {MAX_PER_HOUR} emails in the last hour.")
             self._sent.append(now)
         c = self.config()
-        (self._graph if c["provider"] == "graph" else self._smtp)(c, rcpt, subject, text, html)
+        files = [(re.sub(r'[\r\n"\\/]+', "-", str(n))[:120], bytes(b), t) for n, b, t in (attachments or [])]
+        if sum(len(b) for _, b, _ in files) > self.attach_limit():
+            raise MailError(f"The attachments are too big to email ({(sum(len(b) for _, b, _ in files) + 1048575) // 1048576} MB).")
+        (self._graph if c["provider"] == "graph" else self._smtp)(c, rcpt, subject, text, html, files)
         return len(rcpt)
 
-    def _smtp(self, c, rcpt, subject, text, html):
+    def _smtp(self, c, rcpt, subject, text, html, files=()):
         sender = c.get("from_address") or c.get("username")
         if not sender:
             raise MailError("Set the From address.")
@@ -112,6 +122,9 @@ class Mailer:
         m.set_content(text)
         if html:
             m.add_alternative(html, subtype="html")
+        for name, data, ctype in files:
+            main, _, sub = (ctype.split(";")[0].strip() or "application/octet-stream").partition("/")
+            m.add_attachment(data, maintype=main, subtype=sub or "octet-stream", filename=name)
         port = int(c.get("port") or (465 if c.get("security") == "tls" else 587))
         ctx = ssl.create_default_context()
         try:
@@ -145,12 +158,15 @@ class Mailer:
         self._token = (d["access_token"], time.time() + int(d.get("expires_in") or 3600))
         return d["access_token"]
 
-    def _graph(self, c, rcpt, subject, text, html):
+    def _graph(self, c, rcpt, subject, text, html, files=()):
         sender = c.get("from_address")
         if not sender:
             raise MailError("Set the mailbox to send from.")
         msg = {"message": {"subject": subject, "body": {"contentType": "HTML" if html else "Text", "content": html or text},
                            "toRecipients": [{"emailAddress": {"address": a}} for a in rcpt]}, "saveToSentItems": False}
+        if files:
+            msg["message"]["attachments"] = [{"@odata.type": "#microsoft.graph.fileAttachment", "name": n, "contentType": t.split(";")[0],
+                                              "contentBytes": base64.b64encode(b).decode()} for n, b, t in files]
         req = urllib.request.Request(f"https://graph.microsoft.com/v1.0/users/{urllib.parse.quote(sender)}/sendMail",
                                      data=json.dumps(msg).encode(), method="POST",
                                      headers={"Authorization": f"Bearer {self._graph_token(c)}", "Content-Type": "application/json"})

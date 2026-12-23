@@ -47,6 +47,7 @@ from maptiles import MapTiles, TileError
 from ipam import Ipam, IpamError, FIELD_KINDS
 from ipamreq import IpRequests
 import reports as reportlib
+from reportsched import ReportSchedules, ScheduleError
 from ipsecbuild import IpsecBuilds, IpsecError
 from mplsbuild import MplsBuilds, MplsCores, MplsError
 from dualwan import DualWanBuilds, DualWanError
@@ -217,6 +218,7 @@ wgport = WgPort(db, settings, poller.client, sysconf)   # moving the WireGuard p
 reach.wgport = wgport
 mailer = Mailer(integ, settings)   # email: alerts, invitations, tests
 ipreqs.mailer = mailer
+schedules = ReportSchedules(db, reportgen, mailer, brand, settings.public_url)   # Reports > Scheduled emails
 alerts.mailer = mailer
 alerts.ipam = ipam   # where a router stands (rack, room, floor), for the alert text and its 3D link
 alerts.webhooks = Webhooks(db, backups.vault)   # alerts to Slack, Discord, ntfy, JSON or custom endpoints
@@ -1486,6 +1488,36 @@ class Handler(BaseHTTPRequestHandler):
         except IpamError as e:
             raise HttpError(400, str(e)) from None
         raise HttpError(404, "Not found.")
+
+    def schedule_post(self, path):
+        """Scheduled report emails: add / change / delete / send now. They send client data to email addresses, so they
+        need the 'clients' permission (the Changes report: administrators)."""
+        s = self.require(tech=True, write=True, perm="clients")
+        who, b, ip = s["email"], self.body(), self.client_ip()
+        try:
+            if path == "/api/reports/schedules":
+                sid = schedules.save(b, who, admin=self.can(s, "settings"))
+                r = schedules.get(sid)
+                db.audit(who, "report schedule " + ("changed" if b.get("id") else "added"), r["name"], ip,
+                         detail=f"{r['when']}; to {r['recipients']}"[:300], org_id=r["org_id"])
+                return self.json(r)
+            m = re.fullmatch(r"/api/reports/schedules/(\d+)/(delete|send)", path)
+            if not m:
+                raise HttpError(404, "Not found.")
+            r = schedules.get(int(m.group(1)))
+            if reportlib.BY_ID.get(r["report"], (0, 0, 0, 0, False))[4]:
+                self.require(tech=True, admin=True)
+            if m.group(2) == "delete":
+                schedules.delete(r["id"])
+                db.audit(who, "report schedule deleted", r["name"], ip, org_id=r["org_id"])
+                return self.json({"ok": True})
+            if r["sending"]:
+                raise HttpError(409, "It's being sent right now.")
+            db.audit(who, "report emailed now", r["name"], ip, detail=f"to {r['recipients']}"[:300], org_id=r["org_id"])
+            threading.Thread(target=schedules.send, args=(r["id"], who), daemon=True, name="report-send").start()
+            return self.json({"ok": True})
+        except ScheduleError as e:
+            raise HttpError(400, str(e)) from None
 
     def ipam_req_post(self, path):
         """IP address requests. Asking needs only IPAM view access (a client user whose organization has IPAM, or any
@@ -3208,6 +3240,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"reports": [{"id": r[0], "title": r[1], "about": r[2], "period": r[3]} for r in reportlib.REPORTS
                                           if not r[4] or admin],
                               "periods": reportlib.PERIODS, "client": s["kind"] == "client"})
+        if path == "/api/reports/schedules":   # scheduled report emails (technicians; changing them needs the 'clients' permission)
+            s = self.require(tech=True)
+            org = int(q["org"]) if str(q.get("org") or "").isdigit() else None
+            return self.json({"schedules": schedules.list(org), "can_edit": self.can(s, "clients"), "email": bool(mailer.configured()),
+                              "attach_mb": mailer.attach_limit() // 1048576 if mailer.configured() else None})
         if m := re.fullmatch(r"/api/reports/([a-z]+)", path):   # ?org=&period=&from=&to=&format=json|pdf|xlsx|csv&paper=letter|a4
             s = self.require()
             rid = m.group(1)
@@ -3284,6 +3321,8 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(403, f"You're viewing as {s['email']} - read-only. Stop viewing to make changes.")
         if path.startswith("/api/ipam/requests"):
             return self.ipam_req_post(path)
+        if path.startswith("/api/reports/schedules"):
+            return self.schedule_post(path)
         if path.startswith("/api/ipam/"):
             return self.ipam_post(path, q)
         if m := re.fullmatch(r"/api/users/(\d+)/view-as", path):   # administrators: see TikManager exactly as this client user does
@@ -6299,6 +6338,7 @@ def main():
     mplscores.start()   # MPLS Core wizard (experimental)
     dualwanbuilds.start()   # Dual-WAN failover wizard (experimental)
     logfwd.start()
+    schedules.start()
     threading.Thread(target=direct_https_loop, daemon=True, name="direct-https").start()
     routingbuilds.start()   # BGP / OSPF / Route Filter wizards (experimental)
     secev.start()

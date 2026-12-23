@@ -671,6 +671,15 @@ CREATE TABLE IF NOT EXISTS ipam_requests (
   decided_by TEXT, decided_at REAL, note TEXT, address_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS ipam_requests_status ON ipam_requests(status, org_id);
+-- Scheduled report emails (reportsched.py): a report (reports.REPORTS id) for one client (org_id) or all (NULL), monthly
+-- on day 1-28 or weekly on weekday 0-6 (Monday = 0), at hour 0-23 server time; formats = "pdf,xlsx".
+CREATE TABLE IF NOT EXISTS report_schedules (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, report TEXT NOT NULL, org_id INTEGER REFERENCES orgs(id) ON DELETE CASCADE,
+  freq TEXT NOT NULL DEFAULT 'monthly', day INTEGER NOT NULL DEFAULT 1, hour INTEGER NOT NULL DEFAULT 7,
+  period TEXT NOT NULL DEFAULT 'last-month', formats TEXT NOT NULL DEFAULT 'pdf', recipients TEXT NOT NULL,
+  paper TEXT NOT NULL DEFAULT 'letter', note TEXT, enabled INTEGER NOT NULL DEFAULT 1, next_run REAL,
+  last_run REAL, last_status TEXT, last_error TEXT, last_by TEXT, created_by TEXT, created_at REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS ipam_history_at ON ipam_history(at);
 CREATE TABLE IF NOT EXISTS ipam_stats_daily (          -- one utilization snapshot per day (org_id 0 = whole estate)
   day TEXT NOT NULL, org_id INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0,

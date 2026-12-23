@@ -3909,7 +3909,7 @@ async function reportsPage() {
     <div class="actions"><button class="btn" type="button" id="rpShow">Preview</button>
       <a class="btn" id="rpOpen" target="_blank" rel="noopener">Open PDF</a><a class="btn primary" id="rpPdf" download>Download PDF</a><a class="btn" id="rpXlsx" download>Download Excel</a><a class="btn" id="rpCsv" download>Download CSV</a>
       <span class="status" id="rpStatus"></span></div></div>
-    <div id="rpOut"></div>`;
+    <div id="rpOut"></div><div id="rpSched"></div>`;
   $("rpPer").value = sessionStorage.getItem("tm.reportPeriod") || "last-month";
   const params = (fmt) => {
     const p = new URLSearchParams({ period: $("rpPer").value, format: fmt, paper: $("rpPaper").value });
@@ -3929,6 +3929,7 @@ async function reportsPage() {
   document.querySelectorAll("[name=rpPick]").forEach((x) => x.addEventListener("change", () => { sync(); $("rpOut").innerHTML = ""; }));
   ["rpPer", "rpFrom", "rpTo", "rpPaper"].forEach((id) => $(id).addEventListener("change", sync));
   sync();
+  if (!r.client) schedCard(r.reports, () => ({ report: pick, period: $("rpPer").value, paper: $("rpPaper").value }));
   $("rpShow").addEventListener("click", async () => {
     $("rpStatus").textContent = "Making the report…"; $("rpStatus").className = "status";
     let rep; try { rep = await api(`/api/reports/${pick}?${params("json")}`.replace(/&org=[^&]*/, "")); } catch (e) { $("rpStatus").textContent = e.message; $("rpStatus").className = "status err"; return; }
@@ -3939,6 +3940,80 @@ async function reportsPage() {
         ${s.columns ? (s.rows.length ? `<div class="table-wrap"><table><thead><tr>${s.columns.map((c) => `<th${c.align === "right" ? ' class="num"' : ""}>${esc(c.label)}</th>`).join("")}</tr></thead><tbody>
           ${s.rows.map((row) => `<tr>${row.map((c, i) => `<td class="${s.columns[i]?.align === "right" ? "num " : ""}${c.level ? "rp-" + esc(c.level) : ""}">${esc(c.v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
           ${s.more ? `<p class="small muted">… and ${s.more} more rows in the downloads.</p>` : ""}` : `<p class="muted">${esc(s.empty || "Nothing to show.")}</p>`) : ""}`).join("")}</div>`;
+  });
+}
+
+// Scheduled report emails (reportsched.py): a report emailed as PDF / Excel every month or week
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+async function schedCard(reports, current) {
+  const box = $("rpSched"); if (!box) return;
+  let r; try { r = await api("/api/reports/schedules"); } catch (e) { box.innerHTML = `<div class="card"><p class="status err">${esc(e.message)}</p></div>`; return; }
+  const st = (s) => !s.enabled ? `<span class="pill">paused</span>` : s.sending ? `<span class="pill up-run">sending…</span>`
+    : s.last_status === "failed" ? `<span class="pill up-failed" title="${esc(s.last_error || "")}">failed</span>`
+    : s.last_status ? `<span class="pill up-done" title="${esc(s.last_error || "")}">${esc(s.last_status)}</span>` : `<span class="pill">not sent yet</span>`;
+  box.innerHTML = `<div class="card"><div class="row card-head"><h2>Scheduled emails</h2><span class="spacer"></span><span class="status" id="scMsg"></span>${r.can_edit ? `<button class="btn primary small" type="button" id="scNew">Schedule this report</button>` : ""}</div>
+    <p class="small muted">Email a report to a client (or to yourselves) every month or week - PDF, Excel or both, from your own email
+      (Admin > Integrations > Email). Times are this server's time.${r.attach_mb ? ` Attachments up to ${r.attach_mb} MB; a bigger file is left out and the email says so.` : ""}</p>
+    ${r.email ? "" : `<p class="status warn">Email isn't set up yet (Admin > Integrations > Email) - nothing is sent until it is.</p>`}
+    ${r.schedules.length ? `<div class="table-wrap"><table><thead><tr><th>Report</th><th>Customer</th><th>When</th><th>To</th><th>Last sent</th><th>Next</th><th></th></tr></thead><tbody>
+      ${r.schedules.map((s) => `<tr><td><b>${esc(s.name)}</b><div class="small muted">${esc(s.report_title)} · ${esc(s.formats.map((f) => f === "xlsx" ? "Excel" : "PDF").join(" + "))}</div></td>
+        <td>${esc(s.org || "All customers")}</td><td>${esc(s.when)}<div class="small muted">covers: ${esc(REPORT_PERIODS[s.period] || s.period)}</div></td>
+        <td class="small">${esc(s.recipients)}</td>
+        <td>${s.last_run ? when(s.last_run) : ""} ${st(s)}${s.last_status === "failed" ? `<div class="small status err">${esc(s.last_error || "")}</div>` : ""}</td>
+        <td>${s.enabled && s.next_run ? when(s.next_run) : ""}</td>
+        <td class="nowrap">${r.can_edit ? `<button class="btn small" type="button" data-scsend="${s.id}" ${s.sending || !r.email ? "disabled" : ""}>Send now</button>
+          <button class="btn small" type="button" data-scedit="${s.id}">Edit</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="muted">No scheduled emails yet.${r.can_edit ? " Pick a report above, then Schedule this report." : ""}</p>`}</div>`;
+  const reload = () => schedCard(reports, current);
+  $("scNew")?.addEventListener("click", () => schedDialog(null, reports, { ...current(), org_id: appOrg || "" }, reload));
+  box.querySelectorAll("[data-scedit]").forEach((b) => b.addEventListener("click", () => schedDialog(r.schedules.find((s) => s.id === +b.dataset.scedit), reports, null, reload)));
+  box.querySelectorAll("[data-scsend]").forEach((b) => b.addEventListener("click", async () => {
+    const s = r.schedules.find((x) => x.id === +b.dataset.scsend);
+    if (!confirm(`Email "${s.name}" to ${s.recipients} now?`)) return;
+    try { await post(`/api/reports/schedules/${s.id}/send`, {}); } catch (e) { $("scMsg").textContent = e.message; $("scMsg").className = "status err"; return; }
+    await reload(); $("scMsg").textContent = "Sending - the status updates in a moment."; setTimeout(reload, 6000);
+  }));
+}
+async function schedDialog(s, reports, init, onDone) {
+  const orgs = await api("/api/orgs").catch(() => []);
+  const v = s || { name: "", report: init.report, org_id: init.org_id, freq: "monthly", day: 1, hour: 7, period: init.period === "custom" ? "" : init.period,
+    formats: ["pdf"], recipients: "", paper: init.paper, note: "", enabled: 1 };
+  const dayOpts = (freq) => freq === "weekly" ? WEEKDAYS.map((d, i) => `<option value="${i}">${d}</option>`).join("")
+    : [...Array(28).keys()].map((i) => `<option value="${i + 1}">${i + 1}</option>`).join("");
+  dialog(`<h2>${s ? "Edit" : "Schedule"} report email</h2>
+    <div class="grid2"><label class="field">Report <select id="scRep">${reports.map((x) => `<option value="${esc(x.id)}">${esc(x.title)}</option>`).join("")}</select></label>
+      <label class="field">Customer <select id="scOrg"><option value="">All customers</option>${orgs.map((o) => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}</select></label></div>
+    <label class="field">Name (optional) <input id="scName" value="${esc(v.name)}" maxlength="80" placeholder="e.g. Monthly network report - Acme"></label>
+    <div class="grid2"><label class="field">Every <select id="scFreq"><option value="monthly">Month</option><option value="weekly">Week</option></select></label>
+      <label class="field"><span id="scDayLbl">Day</span> <select id="scDay"></select></label>
+      <label class="field">At <select id="scHour">${[...Array(24).keys()].map((h) => `<option value="${h}">${String(h).padStart(2, "0")}:00</option>`).join("")}</select></label>
+      <label class="field">Covers <select id="scPer">${Object.entries(REPORT_PERIODS).filter(([k]) => k !== "custom").map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></label></div>
+    <div class="grid2"><div class="field">Attach <label class="chk"><input type="checkbox" id="scPdf"> PDF</label> <label class="chk"><input type="checkbox" id="scXlsx"> Excel</label></div>
+      <label class="field">Paper (PDF) <select id="scPaper"><option value="letter">Letter</option><option value="a4">A4</option></select></label></div>
+    <label class="field">Send to <input id="scTo" value="${esc(v.recipients)}" placeholder="owner@client.com, it@client.com"></label>
+    <label class="field">Message in the email (optional) <textarea id="scNote" rows="2" maxlength="1000" placeholder="e.g. Here's your monthly network report - reply with any questions.">${esc(v.note || "")}</textarea></label>
+    <label class="chk"><input type="checkbox" id="scOn" ${v.enabled ? "checked" : ""}> On</label>
+    <div class="actions">${s ? `<button class="btn danger" type="button" id="scDel">Delete</button>` : ""}<span class="spacer"></span><span class="status" id="scStatus"></span>
+      <button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="scSave">Save</button></div>`);
+  $("dlg").classList.add("wide");
+  $("scRep").value = v.report; $("scOrg").value = v.org_id == null ? "" : String(v.org_id); $("scFreq").value = v.freq; $("scHour").value = String(v.hour);
+  $("scPaper").value = v.paper || "letter"; $("scPdf").checked = v.formats.includes("pdf"); $("scXlsx").checked = v.formats.includes("xlsx");
+  const freq = (keep) => { const f = $("scFreq").value; $("scDay").innerHTML = dayOpts(f); $("scDayLbl").textContent = f === "weekly" ? "On" : "Day of the month";
+    $("scDay").value = keep ? String(v.day) : f === "weekly" ? "0" : "1"; if (!keep) $("scPer").value = f === "weekly" ? "7d" : "last-month"; };
+  freq(true); $("scPer").value = v.period || (v.freq === "weekly" ? "7d" : "last-month");
+  $("scFreq").addEventListener("change", () => freq(false));
+  $("scSave").addEventListener("click", async () => {
+    const formats = [$("scPdf").checked && "pdf", $("scXlsx").checked && "xlsx"].filter(Boolean);
+    try {
+      await post("/api/reports/schedules", { id: s?.id, report: $("scRep").value, org_id: $("scOrg").value, name: $("scName").value, freq: $("scFreq").value,
+        day: +$("scDay").value, hour: +$("scHour").value, period: $("scPer").value, formats, paper: $("scPaper").value, recipients: $("scTo").value,
+        note: $("scNote").value, enabled: $("scOn").checked });
+      $("dlg").close(); onDone();
+    } catch (e) { $("scStatus").textContent = e.message; $("scStatus").className = "status err"; }
+  });
+  $("scDel")?.addEventListener("click", async () => {
+    if (!confirm(`Delete "${s.name}"? Nothing more is sent.`)) return;
+    try { await post(`/api/reports/schedules/${s.id}/delete`, {}); $("dlg").close(); onDone(); } catch (e) { $("scStatus").textContent = e.message; $("scStatus").className = "status err"; }
   });
 }
 

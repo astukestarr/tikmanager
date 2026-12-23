@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.9 - 2026-12-22
+
+- **Scheduled report emails (Reports > Scheduled emails).** Email any report to a client - or to yourselves - every
+  month (on a day from the 1st to the 28th) or every week, at the hour you pick (this server's time). Attach the PDF,
+  the Excel file or both, add a short message, and send it to up to 20 addresses. Each schedule shows when it last
+  went out, whether that worked (and why not), and when it goes next; **Send now** sends it straight away.
+  - Uses your email setup (Admin > Integrations > Email - SMTP or Microsoft 365). Attachments can be up to 10 MB
+    with SMTP and about 3 MB with Microsoft 365; a file that's bigger is left out and the email says so.
+  - If the server was off when a report was due, it goes out once when it's back.
+  - Adding or changing schedules needs the **Clients** permission (the Changes report: administrators). Every change
+    and every Send now is in the audit log.
+- Email can now carry attachments (used by scheduled reports).
+
 ## 4.42.0-beta.8 - 2026-12-22
 
 - **Reports (new page in the sidebar): PDF, Excel and CSV.** Pick a report, a period (last month, this month, the last
