@@ -810,20 +810,37 @@ class Ubnt:
             raise NetError(f"Couldn't find the site {s['name']} on its console.")
         return cl, key, f"{base}/{urllib.parse.quote(str(isite['id']))}", isite["id"]
 
+    @staticmethod
+    def _gateway_net(want, zone):
+        """The body for a guest network the site's UniFi gateway runs (UniFi-only guest networks): the VLAN, the gateway
+        address, DHCP over the rest of the subnet, public DNS if chosen; isolated from the site's other networks, and in
+        the Hotspot firewall zone when the site has one (zone-based firewall)."""
+        g = want["gw"]
+        dhcp = {"mode": "SERVER", "ipAddressRange": {"start": g["start"], "stop": g["stop"]}, "leaseTimeSeconds": 3600, "pingConflictDetectionEnabled": True}
+        if g["dns"]:
+            dhcp["dnsServerIpAddressesOverride"] = g["dns"][:4]
+        body = {"management": "GATEWAY", "name": want["label"][:60], "enabled": True, "vlanId": want["vlan"], "isolationEnabled": True,
+                "internetAccessEnabled": True, "cellularBackupEnabled": False, "mdnsForwardingEnabled": False,
+                "ipv4Configuration": {"autoScaleEnabled": False, "hostIpAddress": g["host"], "prefixLength": g["prefix"], "dhcpConfiguration": dhcp}}
+        if zone:
+            body["zoneId"] = zone
+        return body
+
     def guest_ssid(self, site_id, want, prev):
-        """Make / update a guest SSID on a UniFi site: want = {label, ssid, security ('open'/'psk'), passphrase, vlan};
-        prev = what an earlier run made ({network_id, wifi_id, made_network}). A VLAN-only network for the guest VLAN is
-        reused when the site has one, else made (and only then removed later). Returns the new prev."""
+        """Make / update a guest SSID on a UniFi site: want = {label, ssid, security ('open'/'psk'), passphrase, vlan, gw?};
+        prev = what an earlier run made ({network_id, wifi_id, made_network}). Without gw (a MikroTik runs the guest
+        subnet) a VLAN-only network for the guest VLAN is reused when the site has one, else made (and only then removed
+        later). With gw (UniFi-only) TikManager makes and owns a gateway-managed network for it. Returns the new prev."""
         cl, key, base, _ = self._integration_site(site_id)
         sec = {"type": "OPEN"} if want["security"] != "psk" else {"type": "WPA2_PERSONAL", "passphrase": want["passphrase"], "pmfMode": "OPTIONAL",
                                                                   "fastRoamingEnabled": False, "groupRekeyIntervalSeconds": 3600}
         if cl.demo:
             d = self.DEMO_GUEST.setdefault(site_id, {"networks": {}, "wifi": {}})
             nid = (prev or {}).get("network_id") or f"net-{want['vlan']}"
-            d["networks"][nid] = want["vlan"]
+            d["networks"][nid] = {"vlan": want["vlan"], "gw": want.get("gw")}
             wid = (prev or {}).get("wifi_id") or f"wifi-{len(d['wifi']) + 1}"
             d["wifi"][wid] = {"ssid": want["ssid"], "security": sec["type"], "vlan": want["vlan"]}
-            return {"network_id": nid, "wifi_id": wid, "made_network": (prev or {}).get("made_network", True)}
+            return {"network_id": nid, "wifi_id": wid, "made_network": True if want.get("gw") else (prev or {}).get("made_network", True)}
         prev = dict(prev or {})
         wifi = (cl._call(f"{base}/wifi/broadcasts", {"limit": "200"}, timeout=25, key=key) or {}).get("data") or []
         mine = next((w for w in wifi if w.get("id") == prev.get("wifi_id")), None)
@@ -831,19 +848,40 @@ class Ubnt:
         if clash:   # checked before anything is made, so a refused run leaves the site as it was
             raise NetError(f"This site already has a Wi-Fi named {want['ssid']} that TikManager didn't make - pick another guest SSID")
         nets = (cl._call(f"{base}/networks", {"limit": "200"}, timeout=25, key=key) or {}).get("data") or []
-        net = next((n for n in nets if n.get("id") == prev.get("network_id") and n.get("vlanId") == want["vlan"]), None) or \
-            next((n for n in nets if n.get("vlanId") == want["vlan"]), None)
-        if prev.get("network_id") and prev.get("made_network") and (not net or net.get("id") != prev["network_id"]):   # VLAN changed: drop ours
+        ours = next((n for n in nets if prev.get("made_network") and n.get("id") == prev.get("network_id")), None)
+        if want.get("gw"):
+            other = next((n for n in nets if n.get("vlanId") == want["vlan"] and n is not ours), None)
+            if other:
+                raise NetError(f"This site already has a network on VLAN {want['vlan']} ({other.get('name') or 'unnamed'}) - pick another VLAN ID")
             try:
-                cl.send("DELETE", f"{base}/networks/{urllib.parse.quote(prev['network_id'])}?force=false", key=key)
-            except NetError:
-                pass
-            prev["made_network"] = False
-        if net:
-            made = prev.get("made_network") and net.get("id") == prev.get("network_id")
-        else:
-            net = cl.send("POST", f"{base}/networks", {"management": "UNMANAGED", "name": want["label"][:60], "enabled": True, "vlanId": want["vlan"]}, key=key)
+                zones = (cl._call(f"{base}/firewall/zones", {"limit": "200"}, timeout=25, key=key) or {}).get("data") or []
+            except NetError:   # an older firewall without zones: isolation alone keeps guests off the other networks
+                zones = []
+            zone = next((z.get("id") for z in zones if str(z.get("name") or "").lower() == "hotspot"), None)
+            body = self._gateway_net(want, zone)
+            if ours:
+                cl.send("PUT", f"{base}/networks/{urllib.parse.quote(ours['id'])}", body, key=key)
+                net = ours
+            else:
+                net = cl.send("POST", f"{base}/networks", body, key=key)
             made = True
+        else:
+            net = next((n for n in nets if n.get("id") == prev.get("network_id") and n.get("vlanId") == want["vlan"]), None) or \
+                next((n for n in nets if n.get("vlanId") == want["vlan"]), None)
+            if prev.get("network_id") and prev.get("made_network") and (not net or net.get("id") != prev["network_id"]):   # VLAN changed: drop ours
+                try:
+                    cl.send("DELETE", f"{base}/networks/{urllib.parse.quote(prev['network_id'])}?force=false", key=key)
+                except NetError:
+                    pass
+                prev["made_network"] = False
+            if net:
+                made = prev.get("made_network") and net.get("id") == prev.get("network_id")
+                if made and net.get("management") == "GATEWAY":   # it was UniFi-only before: a MikroTik runs the subnet now
+                    cl.send("PUT", f"{base}/networks/{urllib.parse.quote(net['id'])}",
+                            {"management": "UNMANAGED", "name": want["label"][:60], "enabled": True, "vlanId": want["vlan"]}, key=key)
+            else:
+                net = cl.send("POST", f"{base}/networks", {"management": "UNMANAGED", "name": want["label"][:60], "enabled": True, "vlanId": want["vlan"]}, key=key)
+                made = True
         body = {"type": "STANDARD", "name": want["ssid"], "enabled": True, "hideName": False, "clientIsolationEnabled": True,
                 "multicastToUnicastConversionEnabled": True, "uapsdEnabled": False, "advertiseDeviceName": False, "arpProxyEnabled": True,
                 "bssTransitionEnabled": True, "bandSteeringEnabled": True, "broadcastingFrequenciesGHz": [2.4, 5],
@@ -854,6 +892,28 @@ class Ubnt:
         else:
             wid = (cl.send("POST", f"{base}/wifi/broadcasts", body, key=key) or {}).get("id")
         return {"network_id": net["id"], "wifi_id": wid, "made_network": bool(made)}
+
+    def guest_clients(self, site_id, subnet):
+        """Guests on a UniFi-only guest network now: the site's connected clients with an address in its subnet (UniFi's
+        client list says nothing else about which network a client is on, and has no byte counters)."""
+        cl, key, base, _ = self._integration_site(site_id)
+        net = ipaddress.ip_network(subnet)
+        if cl.demo:
+            h = time.localtime().tm_hour
+            return random.Random(int(time.time() // 300) + len(site_id)).randint(0, 2) + round(max(0, 14 - abs(h - 14)) / 14 * 9)
+        n, off = 0, 0
+        for _ in range(50):
+            page = cl._call(f"{base}/clients", {"offset": str(off), "limit": "200"}, timeout=25, key=key) or {}
+            rows = page.get("data") or []
+            for c in rows:
+                try:
+                    n += ipaddress.ip_address(c.get("ipAddress") or "") in net
+                except ValueError:
+                    pass
+            off += len(rows)
+            if not rows or off >= int(page.get("totalCount") or 0):
+                break
+        return n
 
     def guest_ssid_remove(self, site_id, prev):
         """Remove the guest SSID (and the VLAN network, if TikManager made it) - nothing else on the site."""

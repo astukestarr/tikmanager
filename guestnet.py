@@ -172,7 +172,10 @@ class GuestNets:
         name = _clean(b.get("name"), 60)
         if not name:
             raise GuestError("Give the guest network a name (for you - e.g. Lobby guest Wi-Fi).")
-        wifi, vlan = bool(b.get("wifi")), int(b.get("vlan") or 0)
+        gw = "unifi" if b.get("gateway") == "unifi" else "mikrotik"   # unifi: each UniFi site's gateway runs it - no MikroTik involved
+        wifi, vlan = bool(b.get("wifi")) and gw == "mikrotik", int(b.get("vlan") or 0)
+        if gw == "unifi" and not 2 <= vlan <= 4009:
+            raise GuestError("A guest network on UniFi gateways needs its own VLAN ID, between 2 and 4009 (UniFi's limit).")
         if not wifi and not vlan:
             raise GuestError("Put the guest network on the router's own Wi-Fi, on a VLAN for other access points, or both.")
         if vlan and not 2 <= vlan <= 4094:
@@ -188,6 +191,8 @@ class GuestNets:
                 raise GuestError("Every UniFi site must be one of this client's UniFi sites.")
             if not vlan:
                 raise GuestError("UniFi access points carry the guest network on its VLAN - turn on the guest VLAN.")
+        elif gw == "unifi":
+            raise GuestError("Pick the UniFi sites whose gateways run the guest network.")
         ssid = _clean(b.get("ssid"), 32)
         if (wifi or usites) and not ssid:
             raise GuestError("Give the guest Wi-Fi a name (SSID).")
@@ -218,22 +223,22 @@ class GuestNets:
                     servers.append(str(a))
             if not servers or len(servers) > 3:
                 raise GuestError("Give one to three public DNS servers.")
-        portal = "click" if b.get("portal") == "click" else "none"
+        portal = "click" if b.get("portal") == "click" and gw == "mikrotik" else "none"   # TikManager's splash page runs on a MikroTik
         session = b.get("session") if b.get("session") in SESSIONS else "1d"
         speeds = {}
         for k in ("user_down", "user_up", "total_down", "total_up"):
-            v = int(b.get(k) or 0)
+            v = int(b.get(k) or 0) if gw == "mikrotik" else 0   # UniFi's API has no speed limits for a network
             if not 0 <= v <= 10000:
                 raise GuestError("Speed limits are in Mbit/s, 0 (no limit) to 10000.")
             speeds[k] = v
         splash = clean_splash(b.get("splash"))
-        every = bool(b.get("all_routers"))
-        ids = [] if every else sorted({int(x) for x in (b.get("device_ids") or [])})
+        every = bool(b.get("all_routers")) and gw == "mikrotik"
+        ids = [] if every or gw == "unifi" else sorted({int(x) for x in (b.get("device_ids") or [])})
         if ids:
             ok = {r["id"] for r in self.db.q(f"SELECT id FROM devices WHERE org_id=? AND state='adopted' AND id IN ({','.join('?' * len(ids))})", (org, *ids))}
             if ok != set(ids):
                 raise GuestError("Every router must be an approved router of this client.")
-        elif not every:
+        elif not every and gw == "mikrotik":
             raise GuestError("Pick the routers for the guest network, or All of this client's routers.")
         rotate = b.get("rotate") if b.get("rotate") in ("weekly", "monthly") else "off"
         rday, rhour, notify = None, None, ""
@@ -249,13 +254,13 @@ class GuestNets:
             if len(raw) > 10 or any(not EMAILS.fullmatch(x) for x in raw):
                 raise GuestError("Give up to 10 e-mail addresses for the new password, separated by commas.")
             notify = ", ".join(x.lower() for x in raw)
-        return {"rotate": rotate, "rotate_day": rday, "rotate_hour": rhour, "rotate_notify": notify,
+        return {"gateway": gw, "rotate": rotate, "rotate_day": rday, "rotate_hour": rhour, "rotate_notify": notify,
                 "org_id": org, "name": name, "wifi": int(wifi), "ssid": ssid, "security": security, "password": pw, "vlan": vlan,
                 "vlan_parent": parent, "subnet": str(net), "dns": dns, "dns_servers": ",".join(servers), "portal": portal, "session": session,
                 **speeds, "splash": json.dumps(splash), "all_routers": int(every), "device_ids": json.dumps(ids), "unifi_sites": json.dumps(usites)}
 
     COLS = ("name", "wifi", "ssid", "security", "vlan", "vlan_parent", "subnet", "dns", "dns_servers", "portal", "session", "user_down", "user_up",
-            "total_down", "total_up", "splash", "all_routers", "device_ids", "unifi_sites", "rotate", "rotate_day", "rotate_hour", "rotate_notify")
+            "total_down", "total_up", "splash", "all_routers", "device_ids", "unifi_sites", "rotate", "rotate_day", "rotate_hour", "rotate_notify", "gateway")
 
     def save(self, gid, b, user):
         row = self.db.one("SELECT * FROM guest_networks WHERE id=?", (gid,)) if gid else None
@@ -377,6 +382,12 @@ class GuestNets:
             return
         cfg = {"label": f"Guest VLAN {row['vlan']} (TikManager)", "ssid": row["ssid"], "security": row["security"], "vlan": row["vlan"],
                "passphrase": self.vault.open(row["psk"], row["psk_enc"], f"guestnet:{row['id']}").decode() if row["security"] == "psk" and row["psk"] else ""}
+        if row["gateway"] == "unifi":   # the site's UniFi gateway runs the guest subnet itself (DHCP, DNS, isolation)
+            net = ipaddress.ip_network(row["subnet"])
+            hosts = list(net.hosts())
+            cfg["gw"] = {"host": str(hosts[0]), "prefix": net.prefixlen, "start": str(hosts[1]), "stop": str(hosts[-1]),
+                         "dns": [x for x in (row["dns_servers"] or "").split(",") if x] if row["dns"] == "public" else []}
+            cfg["label"] = f"{row['name']} (TikManager)"
         for site in want:
             prev = state.get(site) or {}
             if only_stale and prev.get("ok") and prev.get("rev") == row["rev"]:
@@ -549,6 +560,16 @@ class GuestNets:
         now = time.time()
         hour = now - now % 3600
         for row in self.db.q("SELECT * FROM guest_networks WHERE status='active'"):
+            if row["gateway"] == "unifi":   # UniFi-only: guests counted by address on each site; UniFi gives no byte counters
+                for site, st in json.loads(row["unifi_state"] or "{}").items():
+                    if not self.unifi or not (st or {}).get("ok"):
+                        continue
+                    try:
+                        n = self.unifi.guest_clients(site, row["subnet"])
+                    except (self.net_error, ValueError):
+                        continue
+                    self.record(row["id"], f"u:{site}", {"guests": n}, now)
+                continue
             state = json.loads(row["state"] or "{}")
             for d in self.targets(row):
                 if not d["online"] or not (state.get(str(d["id"])) or {}).get("ok"):
@@ -729,7 +750,7 @@ class GuestNets:
 
     # --- for the API ------------------------------------------------------------------------------------------------
     def public(self, row, full=True):
-        out = {k: row[k] for k in ("id", "org_id", "name", "wifi", "ssid", "security", "vlan", "vlan_parent", "subnet", "dns", "dns_servers", "portal",
+        out = {k: row[k] for k in ("id", "org_id", "name", "gateway", "wifi", "ssid", "security", "vlan", "vlan_parent", "subnet", "dns", "dns_servers", "portal",
                                    "session", "user_down", "user_up", "total_down", "total_up", "all_routers", "status", "last_applied")}
         out["device_ids"] = json.loads(row["device_ids"] or "[]")
         out["has_password"] = bool(row["psk"])

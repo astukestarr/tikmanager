@@ -2590,7 +2590,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/guest-networks/usage":   # dashboard: guests on now, peak and traffic per guest network (clients: their own)
             s = self.require()
             where, args = self.org_scope(s, column="g.org_id")
-            rows = db.q(f"SELECT g.id, g.name, g.ssid, g.org_id, g.portal, o.name AS org FROM guest_networks g JOIN orgs o ON o.id=g.org_id "
+            rows = db.q(f"SELECT g.id, g.name, g.ssid, g.org_id, g.portal, g.gateway, o.name AS org FROM guest_networks g JOIN orgs o ON o.id=g.org_id "
                         f"WHERE g.status='active' AND {where} ORDER BY o.name, g.name", args)
             use = guestnets.usage([r["id"] for r in rows])
             return self.json({"items": [{**r, **use[r["id"]], "routers_now": None} for r in rows]})

@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.23 - 2026-12-23
+
+- **Guest networks for clients with only UniFi gear.** In Router Wizard > Guest network, **What runs the guest network** can
+  now be **UniFi gateways** instead of MikroTik routers. On each UniFi site you tick, TikManager makes the guest network on
+  the site's UniFi gateway - its own VLAN and subnet, addresses handed out by the gateway, public DNS if you pick it,
+  isolated from the site's other networks and in the Hotspot firewall zone where the site has one - and puts the guest SSID
+  (with client isolation) on the site's access points. Removing it takes off exactly what TikManager made.
+  - Printable signs, scheduled password changes and **New password now** work the same. Guests on now and the busiest hour
+    show on the network's page, the Guest Wi-Fi widget and the report; UniFi doesn't report how much data guests use.
+  - Splash pages, speed limits and the Front desk need a MikroTik, so they aren't offered for these.
+  - TikManager won't take over a network it didn't make: a site that already has a network on the chosen VLAN says so.
+    It needs UniFi Network 10 or newer and a UniFi gateway at the site.
+
 ## 4.42.0-beta.22 - 2026-12-23
 
 - **Fixed: "Something went wrong on the server" when approving a router** (since 4.42.0-beta.16). The same mistake also
