@@ -7731,6 +7731,8 @@ const WIZARDS = [
     desc: "Build an OSPF + LDP backbone across several routers, so loopbacks are reachable and VPLS can span more than a directly-linked pair." },
   { view: "mpls", title: "MPLS (VPLS)", icon: "wizards", experimental: true,
     desc: "Stretch a LAN between two sites over MPLS - an L2 VPLS pseudowire, self-contained or riding an MPLS core." },
+  { view: "logfwd", title: "Log forwarding", icon: "security",
+    desc: "Send router logs to the client's SIEM or MDR - Arctic Wolf, Huntress, CrowdStrike, Fluency, Omniviz or any syslog collector - from one router or all of them." },
   { view: "dualwan", title: "Dual-WAN failover", icon: "network", experimental: true,
     desc: "Fail over between two internet uplinks on one router - traffic moves to the backup when the primary's internet is actually down, not just the cable." },
   { view: "bgpwiz", title: "BGP", icon: "network", experimental: true,
@@ -7994,6 +7996,139 @@ async function mplsCoreStatus(core, cands) {
   if (["active", "applying", "failed"].includes(core.status)) window._mcStatusT = setTimeout(async () => {
     if (location.hash === `#mplscore/${core.id}`) { try { const r = await api(`/api/mpls-cores/${core.id}`); if (!mplsCoreEdit) mplsCoreStatus(r.core, r.candidates); } catch (e) { /* keep showing */ } }
   }, 5000);
+}
+
+// ===== Router Wizard > Log forwarding (logforward.py) ===============================================================
+function lfRouterState(r) {
+  if (r.removing) return `<span class="status warn">${esc(r.error || "being removed")}</span>`;
+  if (r.ok) return `<span class="status ok">Sending</span>${r.skipped && r.skipped.length ? `<div class="small muted">Not on this router: ${esc(r.skipped.join(", "))}</div>` : ""}`;
+  return `<span class="status ${r.pending ? "warn" : "err"}">${esc(r.error || "not set up yet")}</span>`;
+}
+async function logFwdView(arg) {
+  const meta = await api("/api/log-forwards");
+  if (!arg) return logFwdList(meta);
+  if (arg === "new") return logFwdForm(meta, null);
+  let f;
+  try { f = await api(`/api/log-forwards/${arg}`); } catch { return go("logfwd"); }
+  return logFwdStatus(meta, f);
+}
+function logFwdList(meta) {
+  const rows = meta.forwards;
+  $("main").innerHTML = `<p><a href="#wizards">← Router Wizard</a></p>
+    <div class="row"><h1>Log forwarding</h1><span class="spacer"></span>
+      ${isTech() ? `<button class="btn primary" type="button" id="lfNew">New destination</button>` : ""}</div>
+    <p class="muted">Send router logs to a client's security service - Arctic Wolf, Huntress, CrowdStrike, Fluency, Omniviz or any syslog collector or SIEM.
+      Pick the routers (or all of the client's, so new ones are added by themselves), what to send, and a log identifier so every line says which client and
+      router it came from. TikManager adds only its own logging action and rules to each router, and removes exactly those when you turn it off.</p>
+    <div class="card">${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Destination</th><th>Client</th><th>Sends to</th><th>Routers</th></tr></thead><tbody>
+      ${rows.map((f) => { const ok = f.routers.filter((r) => r.ok).length; return `<tr class="click" data-lf="${f.id}"><td><b>${esc(f.name)}</b><div class="small muted">${esc(f.product_name)}</div></td>
+        <td>${esc(f.org)}</td><td class="mono small">${esc(f.host)}:${f.port}<div class="small muted">${esc(meta.formats[f.format] || f.format)}</div></td>
+        <td>${f.status === "disabled" ? `<span class="pill">off</span>` : f.status === "applying" || f.busy ? `<span class="pill">applying…</span>` : `<span class="status ${ok === f.routers.length ? "ok" : "warn"}">${ok} of ${f.routers.length} sending</span>`}
+          ${f.all_routers ? `<div class="small muted">all of the client's routers</div>` : ""}</td></tr>`; }).join("")}
+      </tbody></table></div>` : `<p class="muted">No destinations yet.${isTech() ? " Click New destination to send a client's router logs to their SIEM or MDR." : ""}</p>`}</div>`;
+  $("lfNew")?.addEventListener("click", () => go("logfwd", "new"));
+  document.querySelectorAll("[data-lf]").forEach((r) => r.addEventListener("click", () => go("logfwd", r.dataset.lf)));
+  clearTimeout(window._lfT);
+  if (rows.some((f) => f.status === "applying" || f.busy)) window._lfT = setTimeout(() => { if (location.hash === "#logfwd") logFwdView(); }, 3000);
+}
+async function logFwdForm(meta, f) {
+  const orgs = await api("/api/orgs");
+  if (!orgs.length) { $("main").innerHTML = `<p><a href="#logfwd">← Log forwarding</a></p><div class="card"><p class="muted">Add a client first.</p></div>`; return; }
+  const st = { org_id: f ? f.org_id : orgs[0].id, product: f ? f.product : "arcticwolf", all: f ? !!f.all_routers : true,
+    ids: new Set(f ? f.device_ids : []), groups: new Set(f ? f.groups : meta.default_groups) };
+  let cands = [];
+  const loadCands = async () => { try { cands = (await api(`/api/dualwan-candidates?org_id=${st.org_id}`)).candidates; } catch { cands = []; } };
+  await loadCands();
+  const orgName = () => (orgs.find((o) => o.id === st.org_id) || {}).name || "";
+  const slug = (s) => String(s || "").trim().replace(/\s+/g, "-").replace(/[^A-Za-z0-9._-]+/g, "").slice(0, 40);
+  const preview = () => { const t = $("lfIdent").value, r = cands[0] ? cands[0].name : "Main-Office";
+    $("lfIdentEx").textContent = t ? `e.g. ${t.replace("{client}", slug(orgName())).replace("{router}", slug(r))} system,info,account user admin logged in from 192.0.2.10 via winbox` : "No identifier: lines go out as the router writes them."; };
+  const draw = () => {
+    const p = meta.products[st.product], v = st.vals || f || { port: 514, format: "syslog-udp", ident: meta.default_ident };
+    $("main").innerHTML = `<p><a href="${f ? `#logfwd/${f.id}` : "#logfwd"}">← ${f ? esc(f.name) : "Log forwarding"}</a></p>
+      <div class="row"><h1>${f ? "Edit destination" : "New log destination"}</h1></div>
+      <div class="card"><h2>1. Where the logs go</h2><div class="grid2">
+        ${f ? `<div class="kv"><span>Client</span><span>${esc(f.org)}</span></div>` : `<label class="field">Client <select id="lfOrg">${orgs.map((o) => `<option value="${o.id}" ${o.id === st.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>`}
+        <label class="field">Service <select id="lfProd">${Object.entries(meta.products).map(([k, v]) => `<option value="${k}" ${k === st.product ? "selected" : ""}>${esc(v.name)}</option>`).join("")}</select></label>
+        <label class="field">Collector IP address <input id="lfHost" maxlength="45" value="${esc(v.host || "")}" placeholder="e.g. 10.0.10.25"></label>
+        <label class="field">Port <input id="lfPort" type="number" min="1" max="65535" value="${+v.port || 514}"></label>
+        <label class="field">Format <select id="lfFmt">${Object.entries(meta.formats).map(([k, v]) => `<option value="${k}" ${k === v.format ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+        <label class="field">Name <input id="lfName" maxlength="80" value="${esc(v.name || "")}" placeholder="${esc(p.name)}"></label>
+      </div><p class="small muted">Point it at ${esc(p.hint)} Logs travel unencrypted, so send them to a collector on the client's own network or over a VPN - not across the internet.</p></div>
+      <div class="card"><h2>2. Which routers</h2>
+        <label class="chk"><input type="checkbox" id="lfAll" ${st.all ? "checked" : ""}> All of this client's routers - routers adopted later are added by themselves</label>
+        ${st.all ? "" : cands.length ? `<div class="lf-routers">${cands.map((d) => `<label class="chk"><input type="checkbox" data-lfdev="${d.id}" ${st.ids.has(d.id) ? "checked" : ""}> ${esc(d.name)}${d.online ? "" : ` <span class="muted small">(offline - set up when it's back)</span>`}</label>`).join("")}</div>` : `<p class="muted">This client has no approved routers yet.</p>`}</div>
+      <div class="card"><h2>3. What to send</h2>
+        <div class="lf-groups">${Object.entries(meta.groups).map(([k, v]) => `<label class="chk"><input type="checkbox" data-lfg="${k}" ${st.groups.has(k) ? "checked" : ""}> ${esc(v)}</label>`).join("")}</div>
+        <p class="small muted">Firewall logs come only from firewall rules with <b>Log</b> turned on - edit a rule on the router's Firewall tab to log what it drops.</p></div>
+      <div class="card"><h2>4. Log identifier</h2>
+        <label class="field">Put this in front of every line <input id="lfIdent" maxlength="60" value="${esc(v.ident || "")}"></label>
+        <p class="small muted">So the SIEM can tell which client and router each line came from, even when several share one address. Use <span class="mono">{client}</span> and
+          <span class="mono">{router}</span>; letters, digits, . _ - only (no spaces). Leave it empty to send lines as they are.</p>
+        <p class="small mono" id="lfIdentEx"></p>
+        <details><summary class="small">Advanced</summary><label class="field">Send from (one of the router's addresses; empty = the router picks) <input id="lfSrc" maxlength="45" value="${esc(v.src || "")}"></label></details></div>
+      <div class="actions"><button class="btn primary" type="button" id="lfSave">${f ? "Save and apply" : "Create and apply"}</button><span class="status" id="lfSay"></span></div>`;
+    $("lfOrg")?.addEventListener("change", async (e) => { keep(); st.org_id = +e.target.value; st.ids.clear(); await loadCands(); draw(); });
+    $("lfProd").addEventListener("change", (e) => { keep(); st.product = e.target.value; draw(); });
+    $("lfAll").addEventListener("change", (e) => { keep(); st.all = e.target.checked; draw(); });
+    $("lfIdent").addEventListener("input", preview); preview();
+    $("lfSave").addEventListener("click", async () => {
+      keep();
+      const say = $("lfSay");
+      try {
+        const r = await post("/api/log-forwards", { id: f ? f.id : null, org_id: st.org_id, product: st.product, ...st.vals, all_routers: st.all, device_ids: [...st.ids], groups: [...st.groups] });
+        go("logfwd", String(r.id));
+      } catch (e) { say.textContent = e.message; say.className = "status err"; }
+    });
+  };
+  const keep = () => {   // what's typed survives a redraw
+    st.vals = { host: $("lfHost").value, port: +$("lfPort").value, format: $("lfFmt").value, name: $("lfName").value, ident: $("lfIdent").value, src: $("lfSrc").value };
+    document.querySelectorAll("[data-lfdev]").forEach((c) => c.checked ? st.ids.add(+c.dataset.lfdev) : st.ids.delete(+c.dataset.lfdev));
+    st.groups = new Set([...document.querySelectorAll("[data-lfg]")].filter((c) => c.checked).map((c) => c.dataset.lfg));
+  };
+  draw();
+}
+function logFwdStatus(meta, f) {
+  const ro = !isTech();
+  $("main").innerHTML = `<p><a href="#logfwd">← Log forwarding</a></p>
+    <div class="row"><h1>${esc(f.name)}</h1> ${f.status === "disabled" ? `<span class="pill">off</span>` : ""}</div>
+    <div class="card"><div class="grid2"><div>
+        <div class="kv"><span>Client</span><span>${esc(f.org)}</span></div>
+        <div class="kv"><span>Service</span><span>${esc(f.product_name)}</span></div>
+        <div class="kv"><span>Sends to</span><span class="mono">${esc(f.host)}:${f.port}</span></div>
+        <div class="kv"><span>Format</span><span>${esc(meta.formats[f.format] || f.format)}</span></div>
+      </div><div>
+        <div class="kv"><span>What</span><span>${f.groups.map((g) => esc(meta.groups[g] || g)).join(", ")}</span></div>
+        <div class="kv"><span>Log identifier</span><span class="mono">${esc(f.ident || "none")}</span></div>
+        <div class="kv"><span>Routers</span><span>${f.all_routers ? "all of the client's, new ones too" : `${f.device_ids.length} chosen`}</span></div>
+      </div></div>
+      ${ro ? "" : `<div class="actions"><button class="btn primary" type="button" id="lfTest">Send a test message</button><button class="btn" type="button" id="lfEdit">Edit</button>
+        <button class="btn" type="button" id="lfApply">${f.status === "disabled" ? "Turn on" : "Apply again"}</button>
+        ${f.status !== "disabled" ? `<button class="btn" type="button" id="lfOff">Turn off</button>` : ""}<button class="btn danger" type="button" id="lfDel">Delete</button>
+        <span class="status" id="lfSay"></span></div>`}</div>
+    <div class="card"><h2>Routers</h2>${f.routers.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>State</th><th>Last change</th></tr></thead><tbody>
+      ${f.routers.map((r) => `<tr><td>${esc(r.name)}${r.online ? "" : ` <span class="pill">offline</span>`}</td><td>${lfRouterState(r)}</td><td class="small muted">${r.at ? ago(r.at) : ""}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">No routers.</p>`}<div id="lfTestOut"></div></div>`;
+  const say = (m, ok) => { const s = $("lfSay"); if (s) { s.textContent = m; s.className = `status ${ok ? "ok" : "err"}`; } };
+  const act = async (a, done) => { try { await post(`/api/log-forwards/${f.id}/${a}`, {}); say(done, true); setTimeout(() => logFwdView(String(f.id)), 1500); } catch (e) { say(e.message); } };
+  $("lfEdit")?.addEventListener("click", () => logFwdForm(meta, f));
+  $("lfApply")?.addEventListener("click", () => act("apply", "Applying to the routers…"));
+  $("lfOff")?.addEventListener("click", () => act("disable", "Removing from the routers…"));
+  $("lfDel")?.addEventListener("click", async (e) => {
+    if (e.target.dataset.confirm !== "1") { e.target.dataset.confirm = "1"; e.target.textContent = "Click again to delete"; return; }
+    try { await post(`/api/log-forwards/${f.id}/delete`, {}); go("logfwd"); } catch (err) { say(err.message); }
+  });
+  $("lfTest")?.addEventListener("click", async () => {
+    say("Sending…", true);
+    try {
+      const r = await post(`/api/log-forwards/${f.id}/test`, {});
+      say("");
+      $("lfTestOut").innerHTML = `<p class="small">Each router wrote a warning, <span class="mono">TikManager log forwarding test for ${esc(f.name)} from &lt;router&gt;</span>${f.groups.includes("problems") ? "" : " - it only goes out if Errors and warnings is sent"}. Look for it in ${esc(f.product_name)}:</p>
+        <ul class="small">${r.results.map((x) => `<li>${esc(x.device)}: <span class="status ${x.ok ? "ok" : "err"}">${esc(x.detail)}</span></li>`).join("")}</ul>`;
+    } catch (e) { say(e.message); }
+  });
+  clearTimeout(window._lfT);
+  if (f.status === "applying" || f.busy) window._lfT = setTimeout(() => { if (location.hash === `#logfwd/${f.id}`) logFwdView(String(f.id)); }, 2500);
 }
 
 // ===== Router Wizard > Dual-WAN failover - experimental (dualwan.py) =================================================
@@ -9784,7 +9919,7 @@ function renderNav() {
 }
 function navActive() {
   const [h, arg] = location.hash.slice(1).split("/");
-  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "bgpwiz" || h === "ospfwiz" || h === "filterwiz") ? "wizards" : h || "dashboard";
+  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "logfwd" || h === "bgpwiz" || h === "ospfwiz" || h === "filterwiz") ? "wizards" : h || "dashboard";
   const a = h === "routers" ? arg || "" : "";
   document.querySelectorAll("#navItems [data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === v && (v !== "routers" || (b.dataset.arg || "") === a)));
   document.querySelectorAll("#navItems .nav-group").forEach((g) => {   // the open page's group stays open
@@ -9919,7 +10054,7 @@ async function refreshNavCounts() {
   } catch (e) { return; }
   renderNav();
 }
-const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, gwmaster: gatewayMasterPage, gwtunnel: gwTunnelWizard, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, bgpwiz: bgpWizView, ospfwiz: ospfWizView, filterwiz: filterWizView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
+const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, gwmaster: gatewayMasterPage, gwtunnel: gwTunnelWizard, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, logfwd: logFwdView, bgpwiz: bgpWizView, ospfwiz: ospfWizView, filterwiz: filterWizView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
 let navSeq = 0;   // bumped on every go(); a page load that finishes after a newer go() is stale and must not arm its auto-refresh
 async function go(v, arg) {
   const seq = ++navSeq;
@@ -10053,7 +10188,7 @@ async function init() {
   whatsNew(false);
   const route = () => {
     const [h, arg] = location.hash.slice(1).split("/");
-    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if (h === "gateway" && arg) go("gateway", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "bgpwiz" || h === "ospfwiz" || h === "filterwiz" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
+    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if (h === "gateway" && arg) go("gateway", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "logfwd" || h === "bgpwiz" || h === "ospfwiz" || h === "filterwiz" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
   };
   window.addEventListener("hashchange", route);   // links, typed URLs and Back (go() uses replaceState, which doesn't fire this)
   let next = "";   // a link (an alert's "Show in 3D", a router's page) that had to go through sign-in first: login.js kept it

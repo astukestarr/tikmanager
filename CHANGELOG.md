@@ -3,6 +3,22 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.3 - 2026-12-22
+
+- **Log forwarding** (Router Wizard, new): send router logs to a client's security service - Arctic Wolf, Huntress,
+  CrowdStrike (Falcon LogScale / Next-Gen SIEM), Fluency, Omniviz, or any syslog collector or SIEM.
+  - Pick the collector's address and port, the format (syslog over UDP on any RouterOS 7; CEF over UDP or TCP on
+    RouterOS 7.18 or later), and what to send: errors and warnings, sign-ins and changes, firewall, VPNs, DHCP,
+    links up / down, wireless, or everything.
+  - Send to several routers at once, or to **all of a client's routers** - routers adopted later are added by
+    themselves, and routers that were offline get it when they're back.
+  - A **log identifier** goes in front of every line (default `TM-{client}-{router}`, e.g.
+    `TM-Acme-Dental-Main-Office`), so the SIEM can tell which client and router each line came from.
+  - **Send a test message** has each router write a warning that should show up in the service.
+  - Each router gets one logging action (`tmlog<number>`) and its rules - nothing else; TikManager's own logging is
+    untouched, and turning a destination off removes exactly what it added.
+  - Logs are sent unencrypted, so send them to a collector on the client's own network or over a VPN.
+
 ## 4.42.0-beta.2 - 2026-12-22
 
 - **Microsoft app secrets: where they're used from.** For the Microsoft apps TikManager signs in with (Microsoft sign-in,

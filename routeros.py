@@ -2107,6 +2107,46 @@ class RouterOS:
             self._req("PUT", "/system/logging", {"topics": t, "action": "tikmanager"}, timeout=20)
         return topics
 
+    def logfwd_apply(self, name, cfg):
+        """Logging wizard: (re)create remote action `name` and one logging rule per topic feeding it. Topics this router
+        doesn't have are skipped (returned). Only things named `name` are touched."""
+        self.logfwd_clear(name)
+        act = {"name": name, "target": "remote", "remote": cfg["remote"], "remote-port": str(cfg["port"])}
+        if cfg.get("src"):
+            act["src-address"] = cfg["src"]
+        fmt = cfg["format"]
+        if fmt == "syslog-udp":
+            try:   # RouterOS 7.18+ says it with remote-log-format; older versions with bsd-syslog
+                self._req("PUT", "/system/logging/action", {**act, "remote-log-format": "syslog", "syslog-facility": "local0"}, timeout=20)
+            except RouterError:
+                self._req("PUT", "/system/logging/action", {**act, "bsd-syslog": "yes", "syslog-facility": "local0"}, timeout=20)
+        else:
+            act.update({"remote-log-format": "cef", "remote-protocol": "tcp" if fmt == "cef-tcp" else "udp"})
+            if fmt == "cef-tcp":
+                act["cef-event-delimiter"] = "\n"   # a real newline: TCP needs one between messages
+            self._req("PUT", "/system/logging/action", act, timeout=20)
+        skipped = []
+        for t in cfg["topics"]:
+            try:
+                self._req("PUT", "/system/logging", {"topics": t, "action": name, **({"prefix": cfg["prefix"]} if cfg.get("prefix") else {})}, timeout=20)
+            except RouterError:
+                skipped.append(t)
+        if len(skipped) == len(cfg["topics"]):
+            self.logfwd_clear(name)
+            raise RouterError("the router accepted none of the log topics")
+        return skipped
+
+    def logfwd_clear(self, name):
+        for rl in self.get("/system/logging") or []:
+            if rl.get("action") == name:
+                self._req("DELETE", f"/system/logging/{rl['.id']}", timeout=20)
+        for a in self.get("/system/logging/action") or []:
+            if a.get("name") == name:
+                self._req("DELETE", f"/system/logging/action/{a['.id']}", timeout=20)
+
+    def logfwd_test(self, text):
+        self._req("POST", "/execute", {"script": f':log warning "{text.replace(chr(34), "")}"'}, timeout=20)
+
     GEO_BOOT = "tikmanager-geo-boot"
 
     def geo_boot_guard(self, on, script=""):
@@ -3048,6 +3088,17 @@ class SimRouter:
 
     def dualwan_clear(self, tag):
         (self._sim().get("dualwan") or {}).pop(tag, None)
+
+    def logfwd_apply(self, name, cfg):
+        time.sleep(0.2)
+        self._sim().setdefault("logfwd", {})[name] = cfg
+        return [t for t in cfg["topics"] if t in ("wifi", "caps", "pptp")]   # as a router without those packages would
+
+    def logfwd_clear(self, name):
+        (self._sim().get("logfwd") or {}).pop(name, None)
+
+    def logfwd_test(self, text):
+        self._sim().setdefault("logfwd_tests", []).append(text)
 
     def dualwan_status(self, tag, pri_ids, sec_ids):
         return "primary" if (self._sim().get("dualwan") or {}).get(tag) else "down"

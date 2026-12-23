@@ -48,6 +48,8 @@ from ipam import Ipam, IpamError, FIELD_KINDS
 from ipsecbuild import IpsecBuilds, IpsecError
 from mplsbuild import MplsBuilds, MplsCores, MplsError
 from dualwan import DualWanBuilds, DualWanError
+import logforward
+from logforward import LogForwards, LogFwdError
 from firewall import Firewall, FirewallError
 from ports import Ports, PortsError
 from restore import Restore, RestoreError
@@ -173,6 +175,7 @@ wgbuilds = WgBuilds(db, poller.client, backups)   # Router Wizard > WireGuard Bu
 ipsecbuilds = IpsecBuilds(db, poller.client, backups, backups.vault)   # Router Wizard > IPsec Tunnel: MikroTik to any-brand far end
 mplsbuilds = MplsBuilds(db, poller.client, backups)   # Router Wizard > MPLS (VPLS): experimental L2 pseudowire between two routers
 mplscores = MplsCores(db, poller.client, backups)   # Router Wizard > MPLS Core: experimental OSPF+LDP backbone across routers
+logfwd = LogForwards(db, poller.client)   # Router Wizard > Log forwarding: router logs to a client's SIEM / MDR
 dualwanbuilds = DualWanBuilds(db, poller.client, backups)   # Router Wizard > Dual-WAN: experimental failover between two WAN uplinks
 routingbuilds = routingbuild.RoutingBuilds(db, poller.client, backups, backups.vault, protect=settings.wg_network,   # Router Wizard > BGP / OSPF / Route Filter (experimental)
                                            watch=4 if settings.dev else routingbuild.WATCH)
@@ -601,6 +604,21 @@ class Handler(BaseHTTPRequestHandler):
         """Active MPLS cores for a client, for the VPLS wizard to offer as an attach point: id, name and member device ids."""
         return [{"id": c["id"], "name": c["name"], "device_ids": [m["device_id"] for m in json.loads(c["members"] or "[]")]}
                 for c in db.q("SELECT id, name, members FROM mpls_cores WHERE org_id=? AND status='active' ORDER BY name", (org_id,))]
+
+    def logfwd_row(self, r):
+        """A log_forwards row for the API, with each router's state named."""
+        out = dict(r)
+        out["groups"], out["device_ids"] = json.loads(r["groups"] or "[]"), json.loads(r["device_ids"] or "[]")
+        state = json.loads(r["state"] or "{}")
+        names = {d["id"]: d for d in db.q("SELECT id, name, online, version FROM devices WHERE org_id=? AND state='adopted'", (r["org_id"],))}
+        want = {d["id"] for d in logfwd.targets(r)} if r["status"] != "disabled" else set()
+        out["routers"] = [{"id": i, "name": names[i]["name"] if i in names else f"router #{i}", "online": bool(names.get(i, {}).get("online")),
+                           **(state.get(str(i)) or {"ok": False, "error": "not set up yet"})}
+                          for i in sorted(want | {int(k) for k in state}, key=lambda i: names[i]["name"].lower() if i in names else "")]
+        out["product_name"] = logforward.PRODUCTS.get(r["product"], ("?",))[0]
+        out["busy"] = r["id"] in logfwd.busy
+        del out["state"]
+        return out
 
     def dualwan_row(self, b):
         """Decode a dualwan_builds row for the API: a busy flag and whether it's up (applied and a WAN is carrying traffic)."""
@@ -2328,6 +2346,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({**routingbuild.facts(poller.client(d)), "wan_ip": d["wan_ip"], "networks": json.loads(d["networks"] or "[]")})
             except RouterError as e:
                 raise HttpError(502, f"Couldn't read {d['name']}: {e}") from None
+        if path == "/api/log-forwards":
+            self.require(tech=True)
+            rows = db.q("SELECT f.*, o.name AS org FROM log_forwards f JOIN orgs o ON o.id = f.org_id ORDER BY o.name, f.name")
+            return self.json({"forwards": [self.logfwd_row(r) for r in rows],
+                              "products": {k: {"name": v[0], "hint": v[1]} for k, v in logforward.PRODUCTS.items()},
+                              "formats": logforward.FORMATS, "groups": {k: v[0] for k, v in logforward.GROUPS.items()},
+                              "default_groups": logforward.DEFAULT_GROUPS, "default_ident": logforward.DEFAULT_IDENT})
+        if m := re.fullmatch(r"/api/log-forwards/(\d+)", path):
+            self.require(tech=True)
+            r = db.one("SELECT f.*, o.name AS org FROM log_forwards f JOIN orgs o ON o.id = f.org_id WHERE f.id=?", (m.group(1),))
+            if not r:
+                raise HttpError(404, "Destination not found.")
+            return self.json(self.logfwd_row(r))
         if path == "/api/dualwan-builds":
             self.require(tech=True)
             rows = db.q("""SELECT b.*, o.name AS org, d.name AS device FROM dualwan_builds b JOIN orgs o ON o.id = b.org_id
@@ -4563,6 +4594,36 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(409, "This setup is busy - wait for the current change to finish.")
             db.audit(s["email"], f"{routingrules.KINDS[b['kind']][0]} wizard {act} started", b["name"], self.client_ip(), org_id=b["org_id"])
             return self.json({"ok": True})
+        if path == "/api/log-forwards":   # create / update a log destination, and apply it to its routers
+            s = self.require(tech=True, write=True)
+            b = self.body()
+            fid = int(b["id"]) if b.get("id") else None
+            if fid and not db.one("SELECT 1 FROM log_forwards WHERE id=?", (fid,)):
+                raise HttpError(404, "Destination not found.")
+            try:
+                fid = logfwd.save(fid, b, s["email"])
+            except (LogFwdError, TypeError, ValueError) as e:
+                raise HttpError(400, str(e) or "Invalid log forwarding settings.") from None
+            row = db.one("SELECT * FROM log_forwards WHERE id=?", (fid,))
+            db.audit(s["email"], "log forwarding saved", row["name"], self.client_ip(), org_id=row["org_id"],
+                     detail=f"{row['product']} {row['host']}:{row['port']} {row['format']}")
+            if not logfwd.apply(fid, s["email"]):
+                raise HttpError(409, "This destination is busy - wait for the current change to finish.")
+            return self.json({"ok": True, "id": fid})
+        if m := re.fullmatch(r"/api/log-forwards/(\d+)/(apply|disable|delete|test)", path):
+            s = self.require(tech=True, write=True)
+            r = db.one("SELECT * FROM log_forwards WHERE id=?", (m.group(1),))
+            if not r:
+                raise HttpError(404, "Destination not found.")
+            act = m.group(2)
+            if act == "test":
+                db.audit(s["email"], "log forwarding test", r["name"], self.client_ip(), org_id=r["org_id"])
+                return self.json({"results": logfwd.test(r["id"])})
+            started = logfwd.apply(r["id"], s["email"]) if act == "apply" else logfwd.disable(r["id"], s["email"], delete=act == "delete")
+            if not started:
+                raise HttpError(409, "This destination is busy - wait for the current change to finish.")
+            db.audit(s["email"], f"log forwarding {act} started", r["name"], self.client_ip(), org_id=r["org_id"])
+            return self.json({"ok": True})
         if path == "/api/dualwan-builds":   # create / update dual-WAN failover; {apply: true} applies right away
             s = self.require(tech=True, write=True)
             b = self.body()
@@ -6060,6 +6121,7 @@ def main():
     mplsbuilds.start()   # MPLS (VPLS) wizard (experimental)
     mplscores.start()   # MPLS Core wizard (experimental)
     dualwanbuilds.start()   # Dual-WAN failover wizard (experimental)
+    logfwd.start()
     routingbuilds.start()   # BGP / OSPF / Route Filter wizards (experimental)
     secev.start()
     routerlogs.start()

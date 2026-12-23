@@ -221,6 +221,18 @@ CREATE TABLE IF NOT EXISTS dualwan_builds (          -- Dual-WAN wizard (experim
   last_error TEXT, active_wan TEXT, checked_at REAL,    -- active_wan: which uplink is currently carrying traffic (primary / secondary / down)
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
 );
+CREATE TABLE IF NOT EXISTS log_forwards (            -- Logging wizard (logforward.py): router logs to a client's SIEM / MDR collector
+  id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, name TEXT NOT NULL,
+  product TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 514,
+  format TEXT NOT NULL DEFAULT 'syslog-udp',         -- syslog-udp / cef-udp / cef-tcp
+  groups TEXT,                                       -- JSON list of logforward.GROUPS keys
+  src TEXT,                                          -- optional source address on the router
+  ident TEXT,                                        -- log identifier template put in front of every line: {client} {router}
+  all_routers INTEGER NOT NULL DEFAULT 0, device_ids TEXT,   -- all of the client's routers (new ones too), or these
+  state TEXT,                                        -- JSON {device_id: {ok, at, error, skipped, removing}}
+  status TEXT NOT NULL DEFAULT 'active',             -- active / applying / disabled
+  created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
+);
 CREATE TABLE IF NOT EXISTS routing_builds (          -- BGP / OSPF / Route Filter wizards (experimental, routingbuild.py)
   id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, name TEXT NOT NULL,            -- kind: bgp / ospf / filter

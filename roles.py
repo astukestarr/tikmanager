@@ -67,7 +67,7 @@ CLIENT_BUILTIN = {
 # request path -> permission, for routes that ask require() for write / admin access without naming one (first match wins)
 RULES = [(re.compile(p), perm) for p, perm in [
     (r"^/api/devices/\d+/(firewall|ports|restore|mgmt-https|identity|ospf-forget)", "config"),
-    (r"^/api/(health-dash/fix|exceptions|run-script)", "config"),
+    (r"^/api/(health-dash/fix|exceptions|run-script|log-forwards)", "config"),
     (r"^/api/devices/\d+/(approve|location|rename|meta|isp|move|delete)$", "devices"),
     (r"^/api/(geocode|dev/register|unifi/assign)", "devices"),
     (r"^/api/devices/\d+/backup", "backups"),
