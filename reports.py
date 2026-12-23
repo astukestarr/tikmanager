@@ -25,6 +25,8 @@ REPORTS = [   # id, title, about, uses the period, technicians only (admins), cl
     ("alerts", "Alerts", "Every alert raised in the period: when, how long, what.", True, False),
     ("backups", "Backups", "Last configuration backup of each router, backups taken in the period, failures.", True, False),
     ("updates", "Updates & security", "RouterOS versions against the newest, known vulnerabilities (CVEs), firmware, discontinued models.", False, False),
+    ("guestwifi", "Guest Wi-Fi usage", "Each guest network: guests at the busiest hour, average guests, data downloaded and uploaded - "
+                                       "by network and by day. Schedule it weekly for a client's front desk or manager.", True, False),
     ("ipam", "IP address usage", "Each subnet: usable addresses, how many are used, DHCP pool use.", False, False),
     ("changes", "Changes (audit log)", "Every change a person made in TikManager in the period - who, what, when.", True, True),
 ]
@@ -105,6 +107,15 @@ def newer(a, b):
 
 def behind(d):
     return newer(d.get("ros_latest"), d.get("version"))
+
+
+def _bytes(n):
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}" if unit == "B" or n >= 100 else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
 
 
 def _avail_level(a):
@@ -369,6 +380,47 @@ class Reports:
                                                                  {"label": "Used", "align": "right"}, {"label": "Used %", "align": "right"},
                                                                  {"label": "DHCP pool used %", "align": "right"}]
         return [{"title": "Subnets", "columns": cols, "rows": rows, "empty": "No subnets in IPAM."}]
+
+    def _guestwifi(self, org, start, end):
+        """From guest_usage (guestnet.GuestNets.sample): hourly rows per router, added up per network, hour and day."""
+        rows = self.db.q("SELECT u.net_id, u.hour, SUM(u.guests_max) AS peak, SUM(CAST(u.guests_sum AS REAL) / MAX(u.samples, 1)) AS avg, "
+                         "SUM(u.down) AS down, SUM(u.up) AS up, g.name, g.ssid, o.name AS org FROM guest_usage u "
+                         "JOIN guest_networks g ON g.id=u.net_id JOIN orgs o ON o.id=g.org_id WHERE u.hour>=? AND u.hour<?"
+                         + (" AND g.org_id=?" if org is not None else "") + " GROUP BY u.net_id, u.hour ORDER BY o.name, g.name, u.hour",
+                         (start, end, *([int(org)] if org is not None else [])))
+        nets, days = {}, {}
+        for r in rows:
+            n = nets.setdefault(r["net_id"], {"org": r["org"], "name": r["name"], "ssid": r["ssid"] or "", "peak": 0, "peak_at": None,
+                                             "avg": 0.0, "hours": 0, "down": 0, "up": 0})
+            if (r["peak"] or 0) > n["peak"]:
+                n["peak"], n["peak_at"] = r["peak"], r["hour"]
+            n["avg"] += r["avg"] or 0
+            n["hours"] += 1
+            n["down"] += r["down"] or 0
+            n["up"] += r["up"] or 0
+            d = days.setdefault((r["net_id"], _when(r["hour"], "%Y-%m-%d")), {"peak": 0, "down": 0, "up": 0})
+            d["peak"] = max(d["peak"], r["peak"] or 0)
+            d["down"] += r["down"] or 0
+            d["up"] += r["up"] or 0
+        lead = (lambda n: [n["org"]]) if org is None else (lambda n: [])
+        client = [{"label": "Client"}] if org is None else []
+        top = max(nets.values(), key=lambda n: n["peak"], default=None)
+        return [{"title": "Totals", "kpis": [
+                    {"label": "Guest networks", "value": len(nets)},
+                    {"label": "Downloaded", "value": _bytes(sum(n["down"] for n in nets.values()))},
+                    {"label": "Uploaded", "value": _bytes(sum(n["up"] for n in nets.values()))},
+                    {"label": "Most guests at once", "value": f"{top['peak']} ({_when(top['peak_at'], '%d %b %H:00')})" if top and top["peak"] else 0}]},
+                {"title": "By guest network", "columns": client + [{"label": "Guest network"}, {"label": "Wi-Fi name"},
+                    {"label": "Most guests at once", "align": "right"}, {"label": "When"}, {"label": "Average guests", "align": "right"},
+                    {"label": "Downloaded", "align": "right"}, {"label": "Uploaded", "align": "right"}],
+                 "rows": [lead(n) + [n["name"], n["ssid"], n["peak"], _when(n["peak_at"], "%d %b %H:00") if n["peak"] else "",
+                                     round(n["avg"] / n["hours"], 1) if n["hours"] else 0, _bytes(n["down"]), _bytes(n["up"])] for n in nets.values()],
+                 "empty": "No guest Wi-Fi readings in this period."},
+                {"title": "By day", "columns": client + [{"label": "Day"}, {"label": "Guest network"}, {"label": "Most guests at once", "align": "right"},
+                                                         {"label": "Downloaded", "align": "right"}, {"label": "Uploaded", "align": "right"}],
+                 "rows": [lead(nets[gid]) + [day, nets[gid]["name"], d["peak"], _bytes(d["down"]), _bytes(d["up"])]
+                          for (gid, day), d in sorted(days.items(), key=lambda kv: (nets[kv[0][0]]["org"], nets[kv[0][0]]["name"], kv[0][1]))],
+                 "empty": "No guest Wi-Fi readings in this period."}]
 
     def _changes(self, org, start, end):
         rows = self.db.q("SELECT a.*, o.name AS org FROM audit a LEFT JOIN orgs o ON o.id=a.org_id WHERE a.ts>=? AND a.ts<?"

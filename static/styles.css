@@ -1354,3 +1354,13 @@ td.rp-good { color: var(--good); font-weight: 600; } td.rp-warn { color: var(--w
 .sp-item.on { border-color: var(--accent, #2563eb); box-shadow: 0 0 0 1px var(--accent, #2563eb); }
 .sp-sw { flex: none; width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--border); display: flex; align-items: flex-end; justify-content: center; padding-bottom: 5px; }
 .sp-sw i { display: block; width: 20px; height: 6px; border-radius: 3px; }
+/* maps inside scrolling pages (globe.js, geomap.js): a plain wheel scrolls the page - this says how to zoom */
+.wheel-hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 8px; background: rgba(0, 0, 0, .72);
+  color: #fff; font-size: 14px; font-weight: 600; pointer-events: none; opacity: 0; transition: opacity .2s; }
+.wheel-hint.show { opacity: 1; }
+/* guest Wi-Fi usage (guestWifiCard, gnStatus): guests per hour, the last 24 hours */
+.gu-spark { display: inline-flex; align-items: flex-end; gap: 2px; height: 26px; width: 170px; vertical-align: middle; }
+.gu-spark i { flex: 1; min-width: 3px; background: var(--accent, #2563eb); opacity: .75; border-radius: 2px 2px 0 0; }
+.gu-spark i:hover { opacity: 1; }
+.gu-kpis { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-end; }
+.gu-kpis .n { font-size: 26px; font-weight: 700; line-height: 1.1; }

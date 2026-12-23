@@ -1810,11 +1810,17 @@ class RouterOS:
             for f in files + [f for f in allf if f.get("name") == folder and f.get("type") == "directory"]:
                 self.optional(lambda f=f: self._req("DELETE", f"/file/{f['.id']}"))
 
-    def guest_status(self, base, portal):
-        """How many guests are on now: hotspot logins (click-through) or bound DHCP leases."""
+    def guest_usage(self, base, portal):
+        """Guests on now (hotspot logins for a click-through network, else bound DHCP leases) and the guest bridge's byte
+        counters: what the bridge sends (tx) is what guests download, what it receives (rx) is their upload. The counters
+        start again when the router restarts - the caller handles that."""
         if portal == "click":
-            return len([a for a in self.optional(lambda: self.get("/ip/hotspot/active"), []) or [] if a.get("server") == base])
-        return len([x for x in self.optional(lambda: self.get("/ip/dhcp-server/lease"), []) or [] if x.get("server") == base and x.get("status") == "bound"])
+            guests = len([a for a in self.optional(lambda: self.get("/ip/hotspot/active"), []) or [] if a.get("server") == base])
+        else:
+            guests = len([x for x in self.optional(lambda: self.get("/ip/dhcp-server/lease"), []) or [] if x.get("server") == base and x.get("status") == "bound"])
+        br = (self.optional(lambda: self.get(f"/interface?name={urllib.parse.quote(base)}"), []) or [{}])[0] or {}
+        num = lambda v: int(v) if str(v or "").isdigit() else None
+        return {"guests": guests, "down": num(br.get("tx-byte")), "up": num(br.get("rx-byte"))}
 
     def dualwan_clear(self, tag):
         """Remove every object a Dual-WAN build added (matched by its exact `tag`): routes, mangle rules, NAT rules, and any
@@ -3444,8 +3450,17 @@ class SimRouter:
     def guest_unbypass(self, mac, tag):
         (self._sim().get("guest_pass") or {}).get(tag, {}).pop(mac.upper(), None)
 
-    def guest_status(self, base, portal):
-        return random.Random(int(time.time() // 60) + self.id).randint(0, 12)
+    def guest_usage(self, base, portal):
+        """Made-up but steady: busier in the day, counters that only grow (until the simulated router 'restarts')."""
+        h = time.localtime().tm_hour
+        busy = max(0, 14 - abs(h - 14)) / 14   # 0 at 02:00, 1 at 14:00
+        guests = random.Random(int(time.time() // 300) + self.id).randint(0, 3) + round(busy * (6 + self.id % 5))
+        c = self._sim().setdefault("guest_bytes", {}).setdefault(base, [0, 0, time.time()])
+        dt = max(0, time.time() - c[2])
+        c[0] += int(guests * dt * random.uniform(40_000, 90_000))   # ~0.3-0.7 Mbit/s per guest, down
+        c[1] += int(guests * dt * random.uniform(5_000, 15_000))    # up
+        c[2] = time.time()
+        return {"guests": guests, "down": c[0], "up": c[1]}
 
     def logfwd_apply(self, name, cfg):
         time.sleep(0.2)

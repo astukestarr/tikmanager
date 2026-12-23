@@ -541,9 +541,79 @@ class GuestNets:
             except GuestError as e:
                 self.db.run("UPDATE guest_networks SET rotate_note=? WHERE id=?", (f"Scheduled change skipped: {e}", row["id"]))
 
+    # --- usage ------------------------------------------------------------------------------------------------------
+    KEEP_DAYS = 400
+
+    def sample(self, router_error):
+        """Every 5 minutes: guests on now and bytes since the last reading, per network and router, into hourly rows."""
+        now = time.time()
+        hour = now - now % 3600
+        for row in self.db.q("SELECT * FROM guest_networks WHERE status='active'"):
+            state = json.loads(row["state"] or "{}")
+            for d in self.targets(row):
+                if not d["online"] or not (state.get(str(d["id"])) or {}).get("ok"):
+                    continue
+                try:
+                    u = self.client_for(d).guest_usage(f"tm-guest{row['id']}", row["portal"])
+                except router_error:
+                    continue
+                self.record(row["id"], d["id"], u, now)
+        self.db.run("DELETE FROM guest_usage WHERE hour < ?", (hour - self.KEEP_DAYS * 86400,))
+
+    def record(self, gid, dev, u, now):
+        hour = now - now % 3600
+        prev = self.db.one("SELECT c_down, c_up FROM guest_usage WHERE net_id=? AND device_id=? ORDER BY hour DESC LIMIT 1", (gid, dev))
+
+        def diff(new, old):
+            if new is None or old is None:
+                return 0   # no counter yet: start counting from here
+            return new - old if new >= old else new   # lower than last time: the router restarted and counts from 0 again
+        dd, du = diff(u.get("down"), prev and prev["c_down"]), diff(u.get("up"), prev and prev["c_up"])
+        g = int(u.get("guests") or 0)
+        self.db.run("INSERT INTO guest_usage (net_id, device_id, hour, guests_max, guests_sum, samples, down, up, last_at, last_guests, c_down, c_up) "
+                    "VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?) ON CONFLICT (net_id, device_id, hour) DO UPDATE SET "
+                    "guests_max=MAX(guests_max, excluded.guests_max), guests_sum=guests_sum+excluded.guests_sum, samples=samples+1, "
+                    "down=down+excluded.down, up=up+excluded.up, last_at=excluded.last_at, last_guests=excluded.last_guests, "
+                    "c_down=excluded.c_down, c_up=excluded.c_up",
+                    (gid, dev, hour, g, g, dd, du, now, g, u.get("down"), u.get("up")))
+
+    def usage(self, gids, now=None):
+        """For the dashboard / the network's page: {gid: {now, routers_now, peak_24h, down_24h, up_24h, down_7d, up_7d, spark}}.
+        spark = guests per hour over the last 24 hours (the hour's peak, routers added together), oldest first."""
+        now = now or time.time()
+        out = {g: {"now": 0, "routers_now": {}, "peak_24h": 0, "down_24h": 0, "up_24h": 0, "down_7d": 0, "up_7d": 0, "spark": [0] * 24, "since": None}
+               for g in gids}
+        if not gids:
+            return out
+        marks = ",".join("?" * len(gids))
+        hour = now - now % 3600
+        for r in self.db.q(f"SELECT net_id, device_id, last_guests FROM guest_usage WHERE net_id IN ({marks}) AND last_at >= ? "
+                           f"AND hour >= ? ORDER BY hour", (*gids, now - 900, hour - 3600)):
+            o = out[r["net_id"]]
+            o["routers_now"][r["device_id"]] = r["last_guests"]   # the newest hour wins (ordered below)
+        for o in out.values():
+            o["now"] = sum(o["routers_now"].values())
+        for r in self.db.q(f"SELECT net_id, hour, SUM(guests_max) AS g, SUM(down) AS d, SUM(up) AS u FROM guest_usage WHERE net_id IN ({marks}) "
+                           f"AND hour > ? GROUP BY net_id, hour", (*gids, hour - 7 * 86400)):
+            o = out[r["net_id"]]
+            o["down_7d"] += r["d"] or 0
+            o["up_7d"] += r["u"] or 0
+            if r["hour"] > hour - 24 * 3600:
+                o["down_24h"] += r["d"] or 0
+                o["up_24h"] += r["u"] or 0
+                o["peak_24h"] = max(o["peak_24h"], r["g"] or 0)
+                o["spark"][23 - int((hour - r["hour"]) // 3600)] = r["g"] or 0
+        for r in self.db.q(f"SELECT net_id, MIN(hour) AS h FROM guest_usage WHERE net_id IN ({marks}) GROUP BY net_id", tuple(gids)):
+            out[r["net_id"]]["since"] = r["h"]
+        return out
+
     def loop(self, router_error):
         while True:
             time.sleep(300)
+            try:
+                self.sample(router_error)
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
             try:
                 self.rotate_due(router_error)
                 self.sweep(router_error)

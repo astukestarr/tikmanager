@@ -1,6 +1,6 @@
 "use strict";
 // Diagnostics > Traceroute: a globe drawn on a <canvas> from the built-in data in /map/world.json (tools/build_world.py) -
-// no pictures or scripts from other sites. Drag to turn, wheel / pinch / buttons to zoom, or let it fly the way.
+// no pictures or scripts from other sites. Drag to turn, Ctrl + wheel / pinch / buttons to zoom, or let it fly the way.
 //   const g = new Globe(el, { onSelect(stop) });   await Globe.load();   g.setPath(stops, legs); g.fit(); g.play();
 // stops: [{ lat, lon, label, sub, level, approx, hops: [n, ...] }]   legs: [{ level, ms, approx }] (legs[i] joins stop i and i + 1)
 // opts.tiles(z, x, y) -> a same-origin URL turns on street maps: zoomed in close, map squares (web-mercator tiles, served and
@@ -202,7 +202,14 @@
       };
       this.cv.addEventListener("pointerup", up);
       this.cv.addEventListener("pointercancel", up);
-      this.cv.addEventListener("wheel", (e) => { e.preventDefault(); touch(); zoomBy(Math.exp(-Math.max(-80, Math.min(80, e.deltaY)) * 0.0028)); }, { passive: false });
+      this.cv.addEventListener("wheel", (e) => {   // maps sit inside scrolling pages: a plain wheel scrolls the page; Ctrl / ⌘ + wheel (and trackpad pinch) zooms
+        if (!e.ctrlKey && !e.metaKey) {
+          let h = this.el.querySelector(".wheel-hint");
+          if (!h) { h = document.createElement("div"); h.className = "wheel-hint"; h.textContent = `${/Mac/.test(navigator.platform) ? "⌘" : "Ctrl"} + scroll to zoom`; this.el.appendChild(h); }
+          h.classList.add("show"); clearTimeout(this._hintT); this._hintT = setTimeout(() => h.classList.remove("show"), 1200);
+          return;
+        }
+        e.preventDefault(); touch(); zoomBy(Math.exp(-Math.max(-80, Math.min(80, e.deltaY)) * 0.0028)); }, { passive: false });
       this.cv.addEventListener("keydown", (e) => {
         const step = 12 / this.zoom, m = { ArrowLeft: [0, -step], ArrowRight: [0, step], ArrowUp: [step, 0], ArrowDown: [-step, 0] }[e.key];
         if (m) { e.preventDefault(); touch(); this.lat = Math.max(-85, Math.min(85, this.lat + m[0])); this.lon += m[1]; this.dirty = true; }

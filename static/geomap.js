@@ -1,6 +1,6 @@
 "use strict";
 // TikManager's own geographic map: drawn on a <canvas> from the built-in data in /map/*.json (tools/build_map.py) -
-// no map tiles or scripts from other sites. Pan by dragging, zoom with the wheel / pinch / buttons. From the whole
+// no map tiles or scripts from other sites. Pan by dragging, zoom with Ctrl + wheel / pinch / buttons. From the whole
 // country down to towns: state borders always, county lines, interstates and town names appear as you zoom in.
 //   const map = new GeoMap(containerEl, { pins, onSelect(pin), onPick(lat, lon) });
 //   map.setPins([...{id, name, lat, lon, online, sub}]); map.fit(); map.setPick(lat, lon)
@@ -114,7 +114,14 @@
     bind() {
       const ptrs = new Map();
       let start = null, moved = false, pinch = null;
-      this.cv.addEventListener("wheel", (e) => { e.preventDefault(); const r = this.cv.getBoundingClientRect(); this.zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+      this.cv.addEventListener("wheel", (e) => {   // maps sit inside scrolling pages: a plain wheel scrolls the page; Ctrl / ⌘ + wheel (and trackpad pinch) zooms
+        if (!e.ctrlKey && !e.metaKey) {
+          let h = this.el.querySelector(".wheel-hint");
+          if (!h) { h = document.createElement("div"); h.className = "wheel-hint"; h.textContent = `${/Mac/.test(navigator.platform) ? "⌘" : "Ctrl"} + scroll to zoom`; this.el.appendChild(h); }
+          h.classList.add("show"); clearTimeout(this._hintT); this._hintT = setTimeout(() => h.classList.remove("show"), 1200);
+          return;
+        }
+        e.preventDefault(); const r = this.cv.getBoundingClientRect(); this.zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
       this.cv.addEventListener("pointerdown", (e) => {
         this.cv.setPointerCapture(e.pointerId);
         ptrs.set(e.pointerId, [e.clientX, e.clientY]);

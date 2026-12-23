@@ -250,6 +250,13 @@ CREATE TABLE IF NOT EXISTS guest_networks (          -- Router Wizard > Guest ne
   rotate TEXT NOT NULL DEFAULT 'off', rotate_day INTEGER, rotate_hour INTEGER,   -- scheduled password change: off / weekly (day 0-6) / monthly (day 1-28), at hour (server time)
   rotate_notify TEXT, rotate_next REAL, rotated_at REAL, rotate_note TEXT          -- who's emailed the new password + sign; next / last change; last email result
 );
+CREATE TABLE IF NOT EXISTS guest_usage (              -- guest network usage per router and hour (guestnet.GuestNets.sample), kept 400 days
+  net_id INTEGER NOT NULL REFERENCES guest_networks(id) ON DELETE CASCADE, device_id INTEGER NOT NULL, hour REAL NOT NULL,   -- hour: its start (epoch)
+  guests_max INTEGER NOT NULL DEFAULT 0, guests_sum INTEGER NOT NULL DEFAULT 0, samples INTEGER NOT NULL DEFAULT 0,   -- average = sum / samples
+  down INTEGER NOT NULL DEFAULT 0, up INTEGER NOT NULL DEFAULT 0,                  -- bytes guests downloaded / uploaded in the hour
+  last_at REAL, last_guests INTEGER, c_down INTEGER, c_up INTEGER,                 -- the last reading: guests then, the router's raw counters (for the next difference)
+  PRIMARY KEY (net_id, device_id, hour)
+);
 CREATE TABLE IF NOT EXISTS guest_passes (            -- Front desk: devices let through a guest network's splash page (by MAC) on one router
   id INTEGER PRIMARY KEY, net_id INTEGER NOT NULL REFERENCES guest_networks(id) ON DELETE CASCADE,
   device_id INTEGER NOT NULL, mac TEXT NOT NULL, label TEXT, added_by TEXT, added_at REAL NOT NULL,

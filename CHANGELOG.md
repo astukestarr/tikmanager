@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.21 - 2026-12-23
+
+- **Guest Wi-Fi usage.** Every 5 minutes TikManager reads from each router how many guests are on a guest network and how
+  much they downloaded and uploaded, and keeps hourly figures for 400 days (a router restart doesn't upset the totals).
+  - **My dashboard** has a new **Guest Wi-Fi** widget: for each guest network, guests on now, the busiest hour, a bar
+    chart of the last 24 hours, and data down / up over 24 hours and 7 days. Client users see their own networks only.
+  - The guest network's page has a **Usage** card, and its Routers list shows **Guests now** on each router.
+  - **Reports > Guest Wi-Fi usage** (PDF, Excel or CSV, and in scheduled report e-mails): totals, each guest network
+    (most guests at once, average guests, data) and each day - handy for showing a client what their guest Wi-Fi is used for.
+- **Maps no longer catch the scroll wheel.** Scrolling over a map or globe (Locations, Site map, Traceroute, DNS Checker)
+  now scrolls the page, as you'd expect. Zoom with **Ctrl + scroll** (**⌘ + scroll** on a Mac), a trackpad pinch or the
+  + / − buttons; a plain scroll over a map shows a short reminder.
+
 ## 4.42.0-beta.20 - 2026-12-22
 
 - **Scheduled guest Wi-Fi password changes.** A guest Wi-Fi with a password can change it by itself every week or every

@@ -150,6 +150,7 @@ function stateDot(d) {
 function setBars(root) {   // widths are set from JS: the security policy doesn't allow inline style attributes
   root.querySelectorAll(".bar > i[data-pct]").forEach((i) => { i.style.width = `${Math.min(100, Number(i.dataset.pct) || 0)}%`; });
   root.querySelectorAll(".fh-seg[data-fhw]").forEach((s) => { s.style.width = `${Math.min(100, Number(s.dataset.fhw) || 0)}%`; });
+  root.querySelectorAll(".gu-spark > i[data-h]").forEach((i) => { i.style.height = `${Math.max(4, Math.min(100, Number(i.dataset.h) || 0))}%`; });
 }
 
 // --- views ------------------------------------------------------------------------------------------------
@@ -271,6 +272,7 @@ const CARD_ICONS = {
   download: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11M7.5 10 12 14.5 16.5 10M5 20h14"/></svg>',
   layers: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5zM3 13l9 5 9-5M3 17l9 5 9-5"/></svg>',
   globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>',
+  wifi: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1.2"/></svg>',
   list: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>',
 };
 const cardIconKey = (title) => { const t = String(title).toLowerCase();
@@ -481,10 +483,22 @@ const WIDGETS = [
   { id: "sec-top-ips", title: "Top addresses trying to get in", cat: "Security", need: "sec", w: 6, tech: true, render: (c) => { const x = c.sec, cc = (a, n) => a ? `<span class="pill fl-cc" title="${esc(n || a)}">${esc(a)}</span>` : ""; return dCard("Top addresses trying to get in (24 hours)", dTable(x.top_ips, [["ip", "Address", (v, r) => `<span class="mono">${esc(v)}</span> ${cc(r.country)}${r.org ? `<div class="muted">${esc(r.org)}</div>` : ""}`], ["n", "Failed"], ["routers", "Routers"], ["last", "Last", (v) => ago(v)]], "No failed sign-ins in the last 24 hours.")); } },
   { id: "sec-cves", title: "Routers with known CVEs", cat: "Security", need: "sec", w: 6, tech: true, render: (c) => dCard("Routers with known CVEs", dTable(c.sec.cves, [["name", "Router", dRouter], ["version", "RouterOS"], ["cves", "CVEs"], ["max", "Worst score", (v) => v != null ? `<span class="pill ${v >= 7 ? "up-failed" : "up-sched"}">${v}</span>` : ""]], "No known CVEs for the RouterOS versions in use.")) },
   { id: "loc-globe", title: "Locations globe", cat: "Overview", need: "loc", w: 12, ipam: true, render: (c) => locGlobeCard(c.loc) },
+  { id: "guest-wifi", title: "Guest Wi-Fi", cat: "Network", need: "guest", w: 12, render: (c) => guestWifiCard(c.guest) },
   { id: "maint-kpis", title: "Maintenance counts", cat: "Maintenance", need: "maint", w: 12, tech: true, render: (c) => maintKpis(c.maint) },
   { id: "maint-backups", title: "Backup problems", cat: "Maintenance", need: "maint", w: 6, tech: true, render: (c) => dCard("Backup problems", dTable(c.maint.backup_bad, [["name", "Router", dRouter], ["last", "Last backup", (v) => v ? ago(v) : "never"], ["error", "Problem", (v) => `<span class="muted">${esc(v)}</span>`]], "Every router has a backup from the last 2 days.")) },
   { id: "maint-behind", title: "Behind on RouterOS", cat: "Maintenance", need: "maint", w: 6, tech: true, render: (c) => dCard("Behind on RouterOS", dTable(c.maint.behind.slice(0, 15), [["name", "Router", dRouter], ["version", "Running"], ["latest", "Newest on its channel"]], "Every router runs the newest RouterOS on its channel.")) },
 ];
+// guest networks (guestnet.GuestNets.usage): guests on now, the last 24 hours hour by hour, traffic
+const guSpark = (sp) => { const max = Math.max(1, ...sp); return `<span class="gu-spark" title="Guests each hour, the last 24 hours">${sp.map((v, i) =>
+  `<i data-h="${Math.round(100 * v / max)}" title="${23 - i ? `${23 - i} h ago` : "this hour"}: ${v} guest${v === 1 ? "" : "s"}"></i>`).join("")}</span>`; };
+function guestWifiCard(x) {
+  if (!x.items.length) return dCard("Guest Wi-Fi", `<p class="muted">No guest networks${isTech() ? " yet - make one in Router Wizard &gt; Guest network" : ""}.</p>`, "", "", "wifi");
+  return dCard("Guest Wi-Fi", dTable(x.items, [
+    ["name", "Guest network", (v, r) => `${isTech() ? `<a href="#guestnet/${r.id}">${esc(v)}</a>` : esc(v)}<div class="small muted">${esc(r.ssid || "")}${isTech() || (me.orgs || []).length > 1 ? ` · ${esc(r.org)}` : ""}</div>`],
+    ["now", "On now", (v) => `<b>${v}</b>`], ["peak_24h", "Busiest hour (24 h)"], ["spark", "Last 24 hours", (v) => guSpark(v)],
+    ["down_24h", "Down / up (24 h)", (v, r) => `${fmtBytes(v)} <span class="muted">/ ${fmtBytes(r.up_24h)}</span>`],
+    ["down_7d", "Down / up (7 days)", (v, r) => `${fmtBytes(v)} <span class="muted">/ ${fmtBytes(r.up_7d)}</span>`]], ""), "", "", "wifi");
+}
 const canUseWidget = (w) => (!w.tech || isTech()) && (!w.ipam || navOk("ipam"));
 
 // --- Locations globe: every IPAM location with a position as a pin; pick one to fly down to it, then into its 3D buildings.
@@ -542,6 +556,7 @@ const DASH_FETCH = {   // the data each widget needs, by widget.need (shared by 
   dev: () => Promise.all([api("/api/devices"), api("/api/events")]).then(([devices, events]) => { const adopted = devices.filter((d) => d.state === "adopted"); return { devices, events, adopted, offline: adopted.filter((d) => !d.online) }; }),
   net: () => api("/api/dashboard/network"), sec: () => api("/api/dashboard/security"), maint: () => api("/api/dashboard/maintenance"),
   loc: () => api("/api/ipam/globe"),
+  guest: () => api("/api/guest-networks/usage"),
 };
 async function dashMine() {
   const layout = mineEdit ? mineWork : mineLayout();
@@ -8348,8 +8363,9 @@ function gnStatus(meta, g) {
       <div class="kv"><span>All guests together</span><span>${sp(g.total_down)} down, ${sp(g.total_up)} up</span></div>
       <div class="kv"><span>Splash page</span><span>${g.portal === "click" ? `click-through, online for ${esc(meta.sessions[g.session] || g.session)} at a time` : "none - guests go straight online"}</span></div>
       <div class="kv"><span>Routers</span><span>${g.all_routers ? "all of the client's, new ones too" : `${g.device_ids.length} chosen`}</span></div></div></div></div>
-    <div class="card"><h2>Routers</h2>${g.routers.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>State</th>${g.portal === "click" ? "<th>Let through</th>" : ""}</tr></thead><tbody>
-      ${g.routers.map((r) => `<tr><td>${esc(r.name)}${r.online ? "" : ` <span class="small muted">(offline)</span>`}</td><td>${gnRouterState(r)}</td>${g.portal === "click" ? `<td>${r.passes || 0}</td>` : ""}</tr>`).join("")}
+    ${g.status === "active" ? `<div class="card" id="guUse"><h2>Usage</h2><p class="muted small">Reading…</p></div>` : ""}
+    <div class="card"><h2>Routers</h2>${g.routers.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>State</th><th>Guests now</th>${g.portal === "click" ? "<th>Let through</th>" : ""}</tr></thead><tbody>
+      ${g.routers.map((r) => `<tr><td>${esc(r.name)}${r.online ? "" : ` <span class="small muted">(offline)</span>`}</td><td>${gnRouterState(r)}</td><td data-gunow="${r.id}">-</td>${g.portal === "click" ? `<td>${r.passes || 0}</td>` : ""}</tr>`).join("")}
       </tbody></table></div>` : `<p class="muted">This client has no approved routers yet.</p>`}</div>
     ${g.unifi.length ? `<div class="card"><h2>UniFi access points</h2><div class="table-wrap"><table><thead><tr><th>UniFi site</th><th>Guest SSID</th></tr></thead><tbody>
       ${g.unifi.map((u) => `<tr><td>${esc(u.name)}</td><td>${u.removing ? `<span class="status warn">${esc(u.error || "being removed")}</span>` : u.ok ? `<span class="status ok">Broadcasting ${esc(g.ssid)} on VLAN ${g.vlan}</span>` : `<span class="status err">${esc(u.error || "not set up yet")}</span>`}</td></tr>`).join("")}
@@ -8358,6 +8374,17 @@ function gnStatus(meta, g) {
   const act = async (what, q) => { if (q && !confirm(q)) return; try { await post(`/api/guest-networks/${g.id}/${what}`, {}); go("guestnet", what === "remove" ? "" : String(g.id)); } catch (e) { say(e.message); } };
   $("gnEdit")?.addEventListener("click", () => go("guestnet", `e${g.id}`));
   $("gnSign")?.addEventListener("click", () => signDialog(g));
+  if ($("guUse")) api(`/api/guest-networks/${g.id}/usage`).then((u) => {
+    if (!$("guUse")) return;
+    const k = (n, l) => `<div><div class="n">${n}</div><div class="small muted">${l}</div></div>`;
+    $("guUse").innerHTML = `<h2>Usage</h2>${u.since ? `<div class="gu-kpis">${k(u.now, "guests on now")}${k(u.peak_24h, "busiest hour, last 24 h")}
+        ${k(fmtBytes(u.down_24h), `downloaded, 24 h <span class="muted">(${fmtBytes(u.up_24h)} up)</span>`)}${k(fmtBytes(u.down_7d), `downloaded, 7 days <span class="muted">(${fmtBytes(u.up_7d)} up)</span>`)}
+        <div>${guSpark(u.spark)}<div class="small muted">guests each hour, last 24 h</div></div></div>
+        <p class="small muted">Read from the routers every 5 minutes since ${esc(when(u.since))}. Weekly and monthly totals: Reports &gt; Guest Wi-Fi usage.</p>`
+      : `<p class="muted">No readings yet - TikManager reads the routers every 5 minutes once the network is set up on them.</p>`}`;
+    document.querySelectorAll("[data-gunow]").forEach((td) => { const n = u.routers_now[td.dataset.gunow]; td.textContent = n == null ? "-" : n; });
+    setBars($("main"));
+  }).catch(() => { if ($("guUse")) $("guUse").remove(); });
   $("gnRotNow")?.addEventListener("click", async () => {
     if (!confirm(`Change the password of ${g.ssid} now? Guests who are connected must join again with the new one, and printed signs stop working.${g.rotate_notify ? ` The new password is e-mailed to ${g.rotate_notify}.` : ""}`)) return;
     try { await post(`/api/guest-networks/${g.id}/rotate`, {}); go("guestnet", String(g.id)); } catch (e) { say(e.message); }

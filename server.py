@@ -2586,6 +2586,21 @@ class Handler(BaseHTTPRequestHandler):
             except LibraryError as e:
                 out["error"] = str(e)
             return self.json(out)
+        if path == "/api/guest-networks/usage":   # dashboard: guests on now, peak and traffic per guest network (clients: their own)
+            s = self.require()
+            where, args = self.org_scope(s, column="g.org_id")
+            rows = db.q(f"SELECT g.id, g.name, g.ssid, g.org_id, g.portal, o.name AS org FROM guest_networks g JOIN orgs o ON o.id=g.org_id "
+                        f"WHERE g.status='active' AND {where} ORDER BY o.name, g.name", args)
+            use = guestnets.usage([r["id"] for r in rows])
+            return self.json({"items": [{**r, **use[r["id"]], "routers_now": None} for r in rows]})
+        if m := re.fullmatch(r"/api/guest-networks/(\d+)/usage", path):   # the network's page: the same, with guests per router
+            s = self.require(tech=True)
+            row = db.one("SELECT id FROM guest_networks WHERE id=?", (int(m.group(1)),))
+            if not row:
+                raise HttpError(404, "Not found.")
+            u = guestnets.usage([row["id"]])[row["id"]]
+            u["routers_now"] = {str(k): v for k, v in u["routers_now"].items()}
+            return self.json(u)
         if path == "/api/guest-networks/unifi-sites":   # a client's UniFi sites that can broadcast its guest SSID
             self.require(tech=True)
             org = int(q.get("org_id") or 0)
