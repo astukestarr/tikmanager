@@ -37,6 +37,10 @@ FIXES = {
     "upnp_off": ("Turn off UPnP", "/ip/upnp/set", {"enabled": "no"}, "Game consoles or apps that open their own ports may need a manual port forward."),
     "bwtest_off": ("Turn off the bandwidth test server", "/tool/bandwidth-server/set", {"enabled": "no"}, "Bandwidth tests against this router stop working."),
     "macsrv_lan": ("Limit MAC Telnet to the LAN", "/tool/mac-server/set", {"allowed-interface-list": "LAN"}, "Where there's no interface list called LAN (switches, custom setups) MAC Telnet is turned off instead; MAC Winbox is a separate setting and stays as it is."),
+    "discovery_lan": ("Announce the router only on its LAN", "/ip/neighbor/discovery-settings/set", {"discover-interface-list": "LAN"},
+                      "The router stops telling the ISP's network who it is (identity, model, RouterOS version, MAC, address). It still sees and "
+                      "announces itself to switches and access points on the LAN, so the network map and Discovered keep working. A router "
+                      "without an interface list called LAN is left as it is - pick its LAN ports in IP > Neighbors > Discovery Settings."),
     "ntp_on": ("Turn on NTP", "/system/ntp/client/set", {"enabled": "yes"}, "Uses time.cloudflare.com if no time server is set."),
     "www_tm": ("Limit WebFig (HTTP) to TikManager", "/ip/service/set", {"numbers": "www"},
                "TikManager keeps managing the router (it connects over its own encrypted tunnel). WebFig over plain HTTP stops "
@@ -145,6 +149,13 @@ def fix_request(fix_id, inv, extra=None):
 
 def yes(v):
     return str(v).lower() in ("true", "yes")
+
+
+def discovery_everywhere(inv):
+    """Neighbor discovery on every interface - the internet link included ('all', or RouterOS's own default '!dynamic',
+    which still covers ether1). Not read (older inventory) = not flagged."""
+    disc = (inv.get("/ip/neighbor/discovery-settings") or [None])[0]
+    return bool(disc) and str(disc.get("discover-interface-list") or "") in ("all", "!dynamic")
 
 
 def _ports(v):
@@ -308,6 +319,10 @@ def build(rows, metrics, flaps, now=None):
             mac = (inv.get("/tool/mac-server") or [{}])[0]
             if str(mac.get("allowed-interface-list") or "") == "all":
                 add(d, "low", "Exposure", "MAC Telnet on every interface", "Layer-2 management reachable from any port.", "/tool mac-server set allowed-interface-list=LAN", "macsrv_lan")
+            if discovery_everywhere(inv):
+                add(d, "medium", "Exposure", "Announces itself on the internet link",
+                    "Neighbor discovery (MNDP / LLDP / CDP) runs on every interface, so other routers on the ISP's network see this router's "
+                    "identity, model, RouterOS version, MAC and address.", "/ip neighbor discovery-settings set discover-interface-list=LAN", "discovery_lan")
             if (inv.get("/snmp") or [{}])[0].get("enabled") in ("true", "yes"):
                 add(d, "low", "Exposure", "SNMP enabled", "Check it isn't using the 'public' community and is limited to your monitoring.", "/snmp community: set addresses= and a private name.")
         # --- encryption and VPN technologies -----------------------------------------------------------------------------

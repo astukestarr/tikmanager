@@ -6965,7 +6965,7 @@ async function ipDetailDialog(ip) {
 }
 
 // --- Discovered: MikroTik devices your routers see next to them (IP > Neighbors) that aren't in TikManager yet ----------
-const discView = { org: "", q: "" };
+const discView = { org: "", q: "", internet: false, ignored: false };
 
 async function discoveredPage() {
   const r = await api("/api/discovered");
@@ -6976,29 +6976,45 @@ async function discoveredPage() {
     <div class="card"><div class="row">
       <select id="dOrg" aria-label="Client"><option value="">All clients</option>${orgs.map(([id, n]) => `<option value="${id}" ${String(id) === discView.org ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
       <input id="dQ" type="search" placeholder="Search identity, model, IP, MAC" aria-label="Search" value="${esc(discView.q)}">
+      <label class="chk small"><input type="checkbox" id="dNet" ${discView.internet ? "checked" : ""}> Show the ${r.devices.filter((x) => x.internet && !x.ignored).length} seen on internet links</label>
+      <label class="chk small"><input type="checkbox" id="dIgn" ${discView.ignored ? "checked" : ""}> Show the ${r.devices.filter((x) => x.ignored).length} ignored</label>
       <span class="spacer"></span>
       <span class="small muted">${r.read} of ${r.routers} routers read${r.oldest ? ` · oldest ${ago(r.oldest)}` : ""} · every 15 minutes</span>
       <button class="btn primary" type="button" id="dAdopt">Adopt routers</button></div>
       <div id="dList"></div></div>
     <p class="small muted">Routers only see neighbours on their own networks, and only devices that announce themselves (IP &gt; Neighbors &gt;
-      Discovery Settings on both ends). Neighbours behind another router or on a port with discovery turned off won't show.</p>`;
+      Discovery Settings on both ends). Neighbours behind another router or on a port with discovery turned off won't show.
+      Devices seen only on a router's internet link (or announcing a public address) are other people's routers on the ISP's network, so
+      they're hidden - and your routers can be seen the same way: Performance &amp; Security flags routers that announce themselves on
+      their internet link, with a one-click fix.</p>`;
   const draw = () => {
     const q = discView.q.toLowerCase();
     const rows = r.devices.filter((x) => (!discView.org || x.seen.some((s) => String(s.org_id) === discView.org))
+      && (discView.ignored ? true : !x.ignored) && (discView.internet || discView.ignored && x.ignored ? true : !x.internet)
       && (!q || `${x.identity} ${x.board} ${x.address} ${x.mac} ${x.version}`.toLowerCase().includes(q)));
     $("dList").innerHTML = rows.length ? `<div class="table-wrap"><table><thead><tr><th>Identity</th><th>Model</th><th>RouterOS</th><th>IP address</th>
-        <th>MAC address</th><th>Seen by</th><th>Up</th></tr></thead><tbody>
-      ${rows.map((x) => `<tr><td><b>${esc(x.identity || "(no identity)")}</b>${x.identity === "MikroTik" ? ` <span class="pill" title="Still has the factory identity">default</span>` : ""}</td>
+        <th>MAC address</th><th>Seen by</th><th>Up</th>${canWrite() ? "<th></th>" : ""}</tr></thead><tbody>
+      ${rows.map((x) => `<tr><td><b>${esc(x.identity || "(no identity)")}</b>${x.identity === "MikroTik" ? ` <span class="pill" title="Still has the factory identity">default</span>` : ""}
+          ${x.internet ? ` <span class="pill" title="Seen only on a router's internet link - someone else's router on the ISP's network">internet side</span>` : ""}
+          ${x.ignored ? `<div class="small muted">ignored by ${esc(x.ignored.by || "")}</div>` : ""}</td>
         <td>${esc(x.board)}</td><td class="small">${esc(x.version)}${/^6\./.test(x.version) ? ` <span class="pill" title="TikManager needs RouterOS 7 (REST API)">needs v7</span>` : ""}</td>
         <td class="mono">${esc(x.address)}</td><td class="mono small">${esc(x.mac)}</td>
         <td class="small">${x.seen.map((s) => `<a href="#router/${s.device_id}" data-dev="${s.device_id}">${esc(s.router)}</a> <span class="muted">· ${esc(s.org)}${s.interface ? ` · ${esc(s.interface)}` : ""}</span>`).join("<br>")}</td>
-        <td class="small nowrap">${esc(x.uptime)}</td></tr>`).join("")}</tbody></table></div>`
-      : `<p class="muted">${r.devices.length ? "Nothing matches." : r.read ? "Every MikroTik your routers can see is already in TikManager." : "Neighbours are read every 15 minutes - check back shortly."}</p>`;
+        <td class="small nowrap">${esc(x.uptime)}</td>
+        ${canWrite() ? `<td>${x.mac ? `<button class="btn small" type="button" data-dign="${esc(x.mac)}" data-ident="${esc(x.identity)}" data-on="${x.ignored ? 0 : 1}">${x.ignored ? "Unignore" : "Ignore"}</button>` : ""}</td>` : ""}</tr>`).join("")}</tbody></table></div>`
+      : `<p class="muted">${r.devices.length ? "Nothing to show here." : r.read ? "Every MikroTik your routers can see is already in TikManager." : "Neighbours are read every 15 minutes - check back shortly."}</p>`;
     $("dList").querySelectorAll("[data-dev]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); go("router", a.dataset.dev); }));
+    $("dList").querySelectorAll("[data-dign]").forEach((b) => b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await post("/api/discovered/ignore", { mac: b.dataset.dign, identity: b.dataset.ident, ignore: b.dataset.on === "1" }); discoveredPage(); }
+      catch (e) { b.disabled = false; alert(e.message); }
+    }));
   };
   draw();
   $("dOrg").addEventListener("change", () => { discView.org = $("dOrg").value; draw(); });
   $("dQ").addEventListener("input", () => { discView.q = $("dQ").value.trim(); draw(); });
+  $("dNet").addEventListener("change", () => { discView.internet = $("dNet").checked; draw(); });
+  $("dIgn").addEventListener("change", () => { discView.ignored = $("dIgn").checked; draw(); });
   $("dAdopt").addEventListener("click", showAdoption);
 }
 

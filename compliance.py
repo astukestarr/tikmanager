@@ -33,7 +33,7 @@ ITEM_HD = {   # one item of a multi-item check -> its dashboard finding
     "telnet": "Telnet enabled", "ftp": "FTP enabled", "api": "the plain-text API enabled", "www": "WebFig over plain HTTP enabled",
     "SOCKS proxy": "SOCKS proxy enabled", "web proxy": "Web proxy enabled", "UPnP": "UPnP enabled",
     "bandwidth test server": "Bandwidth test server enabled", "MAC Telnet on every interface": "MAC Telnet on every interface",
-    "open DNS resolver": "Open DNS resolver",
+    "neighbor discovery on the internet link": "Announces itself on the internet link", "open DNS resolver": "Open DNS resolver",
 }
 
 
@@ -197,6 +197,8 @@ def c_services(d, inv, ex=None):
         bad.append("bandwidth test server")
     if str(_first(inv, "/tool/mac-server").get("allowed-interface-list") or "") == "all":
         bad.append("MAC Telnet on every interface")
+    if healthdash.discovery_everywhere(inv):
+        bad.append("neighbor discovery on the internet link")
     caught, _ = healthdash.exposure(inv)
     if yes(_first(inv, "/ip/dns").get("allow-remote-requests")) and not caught:
         bad.append("open DNS resolver")
@@ -205,7 +207,7 @@ def c_services(d, inv, ex=None):
         return "fail", "Unneeded services on: " + ", ".join(bad) + "." + (f" Accepted: {_why(ok)}." if ok else "")
     if ok:
         return "accepted", f"{_why(ok)}."
-    return "pass", "No unneeded services (SOCKS, web proxy, UPnP, bandwidth test, MAC Telnet on WAN, open DNS)."
+    return "pass", "No unneeded services (SOCKS, web proxy, UPnP, bandwidth test, MAC Telnet or neighbor discovery on WAN, open DNS)."
 
 
 def c_snmp(d, inv, ex=None):
@@ -267,7 +269,7 @@ CHECKS = {   # id: (title, function, how to fix, one-click fix id in healthdash.
     "mfa": ("Multi-factor authentication for administrators", c_mfa, "Put MFA in front of router access and document it.", None),
     "remote_log": ("Logs sent to a central log server", c_remote_log, "Add a remote logging action (TikManager sets one up at adoption).", None),
     "ntp": ("Clock synchronized (NTP)", c_ntp, "/system ntp client set enabled=yes servers=time.cloudflare.com", "ntp_on"),
-    "services": ("Unneeded services disabled", c_services, "Turn off SOCKS, web proxy, UPnP, the bandwidth test server; limit MAC Telnet to the LAN.", "upnp_off"),
+    "services": ("Unneeded services disabled", c_services, "Turn off SOCKS, web proxy, UPnP, the bandwidth test server; limit MAC Telnet and neighbor discovery to the LAN.", "upnp_off"),
     "snmp": ("SNMP off or SNMPv3 only", c_snmp, "Disable SNMP, or use SNMPv3 with authentication and encryption.", None),
     "banner": ("Login notice shown", c_banner, "/system note set show-at-login=yes note=\"Authorized use only...\"", None),
     "firmware": ("Supported firmware without serious known vulnerabilities", c_firmware, "Upgrade RouterOS (Upgrades page); replace discontinued models.", None),

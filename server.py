@@ -3113,11 +3113,18 @@ class Handler(BaseHTTPRequestHandler):
                               "activity": secev.ip_detail(ip)})
         if path == "/api/discovered":   # MikroTik neighbours of your routers that aren't in TikManager yet
             self.require(tech=True)
-            devs = db.q("""SELECT id, name, identity, org_id, state, interfaces, networks, wan_ip, tunnel_ip, public_ip, neighbors, neighbors_at
-                           FROM devices WHERE state IN ('adopted', 'pending')""")
+            devs = db.q("""SELECT id, name, identity, org_id, state, interfaces, networks, wan_ip, tunnel_ip, public_ip, neighbors, neighbors_at,
+                           isp_ifaces FROM devices WHERE state IN ('adopted', 'pending')""")
             orgs = {o["id"]: o["name"] for o in db.q("SELECT id, name FROM orgs")}
             polled = [d for d in devs if d["state"] == "adopted"]
-            return self.json({"devices": discovered_mod.discovered(devs, orgs), "routers": len(polled),
+            wan = {}
+            for d in polled:   # each router's internet links, as the ISP monitoring sees them
+                try:
+                    wan[d["id"]] = {i.get("name") for i in Poller.isp_links(json.loads(d["interfaces"] or "[]"), json.loads(d["isp_ifaces"] or "null"))}
+                except (ValueError, TypeError):
+                    pass
+            ignored = json.loads(db.setting("discovered_ignore") or "{}")
+            return self.json({"devices": discovered_mod.discovered(devs, orgs, wan, ignored), "routers": len(polled),
                               "read": sum(1 for d in polled if d["neighbors_at"]), "oldest": min((d["neighbors_at"] for d in polled if d["neighbors_at"]), default=None)})
         if path == "/api/adoption":
             s = self.require(tech=True)
@@ -3636,6 +3643,23 @@ class Handler(BaseHTTPRequestHandler):
                 for x in [x for x in winbox.view({"kind": "client", "org_id": o["id"], "email": ""})]:
                     if db.one("SELECT 1 FROM users WHERE email=? AND kind='client'", (x["user"],)):
                         winbox.close(x["port"], x["user"], True, why="Winbox turned off for the client")
+            return self.json({"ok": True})
+        if path == "/api/discovered/ignore":   # Discovered: hide a device (by MAC) that isn't one to adopt - or show it again
+            s = self.require(tech=True, write=True)
+            b = self.body()
+            mac = discovered_mod.norm_mac(b.get("mac"))
+            if not re.fullmatch(r"[0-9A-F]{2}(:[0-9A-F]{2}){5}", mac):
+                raise HttpError(400, "That isn't a MAC address.")
+            ign = json.loads(db.setting("discovered_ignore") or "{}")
+            label = str(b.get("identity") or "")[:80]
+            if b.get("ignore", True):
+                ign[mac] = {"by": s["email"], "at": now(), "identity": label}
+            else:
+                ign.pop(mac, None)
+            if len(ign) > 5000:
+                raise HttpError(400, "That's too many ignored devices - unignore some first.")
+            db.set_setting("discovered_ignore", json.dumps(ign))
+            db.audit(s["email"], "discovered device ignored" if b.get("ignore", True) else "discovered device unignored", f"{label} {mac}".strip(), self.client_ip())
             return self.json({"ok": True})
         if path == "/api/adoption/rotate":   # replace the adoption command; old copies stop working
             s = self.require(tech=True, admin=True)

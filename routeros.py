@@ -1253,6 +1253,7 @@ class RouterOS:
         "/ip/proxy": ("enabled",),
         "/tool/bandwidth-server": ("enabled",),
         "/tool/mac-server": ("allowed-interface-list",),
+        "/ip/neighbor/discovery-settings": ("discover-interface-list", "protocol"),   # announcing itself (MNDP / LLDP / CDP) on the internet link?
         "/snmp": ("enabled",),
         "/ip/ssh": ("strong-crypto", "ciphers"),
         "/system/ntp/client": ("enabled", "servers"),
@@ -3308,6 +3309,7 @@ class SimRouter:
         inv["/ip/proxy"] = [{"enabled": "false"}]
         inv["/tool/bandwidth-server"] = [{"enabled": "true"}]
         inv["/tool/mac-server"] = [{"allowed-interface-list": "all" if self.id % 2 else "LAN"}]
+        inv["/ip/neighbor/discovery-settings"] = [{"discover-interface-list": "!dynamic" if self.id % 3 else "LAN", "protocol": "cdp,lldp,mndp"}]
         inv["/ip/ssh"] = [{"strong-crypto": "no" if self.id % 3 == 2 else "yes"}]
         inv["/system/ntp/client"] = [{"enabled": "true" if self.id % 4 else "false"}]
         inv["/user"] = [{"name": "admin" if self.id % 2 else "starr", "group": "full", "disabled": "false"}]

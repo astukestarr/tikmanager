@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.25 - 2026-12-23
+
+- **Discovered: other people's routers are hidden, and you can ignore any device.** Routers seen only on one of your
+  routers' internet links (or announcing a public address) are someone else's routers on the ISP's network - never
+  something to adopt - so the Discovered page now hides them; **Show the ... seen on internet links** brings them back,
+  marked *internet side*. Every device also has **Ignore** (and **Unignore** under *Show the ... ignored*); who ignored
+  it is shown and audit-logged.
+- **New security finding: "Announces itself on the internet link".** A router whose neighbor discovery (MNDP / LLDP /
+  CDP) runs on every interface tells everyone on the ISP's network its identity, model, RouterOS version, MAC and
+  address - which is how those other routers showed up on your Discovered page. Performance & Security flags it with a
+  one-click fix, **Announce the router only on its LAN** (the network map and Discovered keep working); the compliance
+  check for unneeded services counts it too. A router without an interface list called LAN is left as it is.
+
 ## 4.42.0-beta.24 - 2026-12-23
 
 - **Signed releases.** From this version on, every TikManager release is signed on the maintainer's own computer, and a
