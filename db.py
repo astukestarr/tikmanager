@@ -442,6 +442,8 @@ CREATE TABLE IF NOT EXISTS collectors (               -- Auvik-style network col
   enabled INTEGER NOT NULL DEFAULT 1,
   config TEXT NOT NULL DEFAULT '{}',                  -- JSON the agent pulls: {ranges:[cidr…], interval_min, (v2) snmp:{…}}
   agent_version TEXT, last_seen REAL, last_ip TEXT,
+  dhcp_data TEXT, dhcp_at REAL,                       -- latest Microsoft DHCP read (collectors.clean_dhcp), when
+  ad_data TEXT, ad_at REAL,                           -- latest Active Directory read (collectors.clean_ad), when
   created_by TEXT, created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS collectors_hash ON collectors(token_hash);
@@ -720,6 +722,11 @@ class DB:
                              ("watch", "INTEGER NOT NULL DEFAULT 0"), ("scan", "INTEGER NOT NULL DEFAULT 0"), ("scan_at", "REAL")):
                 if col not in scols:
                     c.execute(f"ALTER TABLE ipam_subnets ADD COLUMN {col} {ddl}")
+        if "collectors" in tables:   # 4.42: Microsoft DHCP / Active Directory reads
+            kcols = {r[1] for r in c.execute("PRAGMA table_info(collectors)")}
+            for col, ddl in (("dhcp_data", "TEXT"), ("dhcp_at", "REAL"), ("ad_data", "TEXT"), ("ad_at", "REAL")):
+                if col not in kcols:
+                    c.execute(f"ALTER TABLE collectors ADD COLUMN {col} {ddl}")
         if "cred_dates" in tables:   # 4.42.1: where Microsoft app secrets were last used from
             ccols = {r[1] for r in c.execute("PRAGMA table_info(cred_dates)")}
             for col, ddl in (("last_ip", "TEXT"), ("last_use", "REAL"), ("odd_ip", "TEXT"), ("odd_at", "REAL"), ("odd_ok", "INTEGER"),

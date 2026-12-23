@@ -1339,3 +1339,6 @@ pre.cfg .rw-hit { background: var(--accent-soft); font-weight: 700; }
 .rp-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
 .rp-form .field { margin: 0; min-width: 160px; }
 td.rp-good { color: var(--good); font-weight: 600; } td.rp-warn { color: var(--warn); font-weight: 600; } td.rp-bad { color: var(--bad); font-weight: 600; }
+
+.col-finds { margin: 6px 0 10px; padding-left: 18px; }
+.col-finds li { margin: 2px 0; }

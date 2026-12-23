@@ -3,13 +3,19 @@
   Runs on a schedule (installed by install-collector.ps1). Sweeps the local network with ping + ARP + reverse-DNS, and
   (optionally) SNMP v2c for device names, ARP tables and VLANs, then reports to TikManager -> IPAM under the client this
   collector's key belongs to. Windows PowerShell 5.1+ - no modules required.
+  Optional, when turned on for this collector in TikManager:
+    - Microsoft DHCP: scopes, usage, gateways, reservations, leases, failover (needs the DhcpServer PowerShell module -
+      run the collector on the DHCP server, or install RSAT DHCP tools and add this computer to the "DHCP Users" group).
+    - Active Directory: domain, domain controllers, sites and their subnets, computer accounts (read with built-in .NET
+      classes as this computer's account - no RSAT needed; the box must be joined to the domain). Users aren't read.
+  Updates itself from TikManager when a newer agent is offered.
 
   SNMP self-test:  powershell -File agent.ps1 -SelfTest   (checks the BER encode/decode round-trips; no network)
 #>
 param([switch]$SelfTest)
 $ErrorActionPreference = "Stop"
 $Base = "C:\ProgramData\TikManagerCollector"
-$AgentVersion = "1.2.1"
+$AgentVersion = "1.3.0"
 
 function Log($m) { try { Add-Content -Path (Join-Path $Base "collector.log") -Value ("{0}  {1}" -f (Get-Date -Format s), $m) } catch {} }
 
@@ -170,12 +176,95 @@ if ($cfg.key_enc) {
 $headers = @{ Authorization = "Bearer $key"; "X-Agent-Version" = $AgentVersion }
 
 # 1) scan ranges + SNMP settings from TikManager; empty ranges -> the box's own IPv4 subnets (nothing bigger than /22)
-$ranges = @(); $snmpOn = $false; $communities = @()
+$ranges = @(); $snmpOn = $false; $communities = @(); $rc = $null
 try {
   $rc = Invoke-RestMethod -Uri "$server/api/collector/config" -Headers $headers -TimeoutSec 30
   if ($rc.ranges) { $ranges = @($rc.ranges) }
   if ($rc.snmp -and $rc.snmp.enabled) { $snmpOn = $true; $communities = @($rc.snmp.communities) }
 } catch { Log "config fetch failed: $_" }
+
+# 1b) self-update: TikManager offers its agent version; fetch the newer agent.ps1 for the NEXT run (this run carries on
+# with the code it started with). The new file must parse as PowerShell before it replaces this one.
+function Update-Agent($latest) {
+  try {
+    if (-not $latest -or ([version]$latest -le [version]$AgentVersion)) { return }
+    $new = Join-Path $Base "agent.ps1.new"
+    Invoke-WebRequest -Uri "$server/collector/agent.ps1" -OutFile $new -UseBasicParsing -TimeoutSec 60
+    $errs = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($new, [ref]$null, [ref]$errs)
+    if ($errs -and $errs.Count) { Remove-Item $new -Force; Log "downloaded agent $latest doesn't parse - kept $AgentVersion"; return }
+    if ((Get-Content $new -Raw) -notmatch ('\$AgentVersion = "' + [regex]::Escape($latest) + '"')) { Remove-Item $new -Force; Log "downloaded agent isn't version $latest - kept $AgentVersion"; return }
+    Move-Item $new (Join-Path $Base "agent.ps1") -Force
+    Log "agent updated $AgentVersion -> $latest (used from the next run)"
+  } catch { Log "agent update failed: $_" }
+}
+if ($rc -and $rc.agent_version) { Update-Agent ([string]$rc.agent_version) }
+
+# 1c) Microsoft DHCP (optional): every scope with its usage, gateway, reservations and leases, from each DHCP server
+function Read-Dhcp($cfgDhcp) {
+  $out = @{ servers = @(); errors = @() }
+  if (-not (Get-Module -ListAvailable -Name DhcpServer)) {
+    $out.errors += "The DhcpServer PowerShell module isn't on this computer - run the collector on the DHCP server, or install the RSAT DHCP tools."
+    return $out
+  }
+  Import-Module DhcpServer -ErrorAction SilentlyContinue
+  $names = @($cfgDhcp.servers | Where-Object { $_ })
+  if ($names.Count -eq 0) {
+    if (Get-Service -Name DHCPServer -ErrorAction SilentlyContinue) { $names = @($env:COMPUTERNAME) }
+    else { try { $names = @(Get-DhcpServerInDC -ErrorAction Stop | ForEach-Object { $_.DnsName }) } catch { $out.errors += "No DHCP server here and none found in Active Directory: $_" } }
+  }
+  $budget = 50000   # leases reported in all (keeps the report a sensible size)
+  foreach ($srv in ($names | Select-Object -First 10)) {
+    $s = @{ name = [string]$srv; scopes = @(); failover = @(); error = $null }
+    try {
+      $stats = @{}; foreach ($st in (Get-DhcpServerv4ScopeStatistics -ComputerName $srv -ErrorAction Stop)) { $stats[[string]$st.ScopeId] = $st }
+      foreach ($sc in (Get-DhcpServerv4Scope -ComputerName $srv -ErrorAction Stop | Select-Object -First 500)) {
+        $id = [string]$sc.ScopeId; $st = $stats[$id]
+        $gw = $null; try { $gw = @((Get-DhcpServerv4OptionValue -ComputerName $srv -ScopeId $id -OptionId 3 -ErrorAction Stop).Value)[0] } catch {}
+        $res = @(); try { $res = @(Get-DhcpServerv4Reservation -ComputerName $srv -ScopeId $id -ErrorAction Stop | Select-Object -First 2000 | ForEach-Object {
+          @{ ip = [string]$_.IPAddress; mac = ([string]$_.ClientId -replace '-', ':').ToUpper(); name = [string]$_.Name; description = [string]$_.Description } }) } catch {}
+        $leases = @(); if ($budget -gt 0) { try { $leases = @(Get-DhcpServerv4Lease -ComputerName $srv -ScopeId $id -ErrorAction Stop | Select-Object -First ([math]::Min(5000, $budget)) | ForEach-Object {
+          @{ ip = [string]$_.IPAddress; mac = ([string]$_.ClientId -replace '-', ':').ToUpper(); hostname = [string]$_.HostName; state = [string]$_.AddressState
+             expires = if ($_.LeaseExpiryTime) { ([DateTimeOffset]$_.LeaseExpiryTime).ToUnixTimeSeconds() } else { $null } } }) } catch {}; $budget -= $leases.Count }
+        $s.scopes += @{ scope_id = $id; mask = [string]$sc.SubnetMask; name = [string]$sc.Name; start = [string]$sc.StartRange; end = [string]$sc.EndRange
+                        state = [string]$sc.State; lease_hours = [math]::Round($sc.LeaseDuration.TotalHours, 1); gateway = [string]$gw
+                        in_use = if ($st) { [int]$st.InUse } else { $null }; free = if ($st) { [int]$st.Free } else { $null }
+                        reserved = if ($st) { [int]$st.Reserved } else { $null }; reservations = $res; leases = $leases }
+      }
+      try { $s.failover = @(Get-DhcpServerv4Failover -ComputerName $srv -ErrorAction Stop | ForEach-Object {
+        @{ name = [string]$_.Name; partner = [string]$_.PartnerServer; mode = [string]$_.Mode; state = [string]$_.State; scopes = @($_.ScopeId | ForEach-Object { [string]$_ }) } }) } catch {}
+    } catch { $s.error = "$_" }
+    $out.servers += $s
+  }
+  return $out
+}
+
+# 1d) Active Directory (optional): read as this computer's account with .NET (no RSAT). Computers, not users.
+function Read-AD {
+  $out = @{ errors = @() }
+  try {
+    if (-not (Get-CimInstance Win32_ComputerSystem).PartOfDomain) { $out.errors += "This computer isn't joined to a domain."; return $out }
+    $dom = [System.DirectoryServices.ActiveDirectory.Domain]::GetComputerDomain()
+    $out.domain = $dom.Name; $out.forest = $dom.Forest.Name
+    $out.functional_level = [string]$dom.DomainMode
+    $out.dcs = @($dom.DomainControllers | ForEach-Object { @{ name = $_.Name; ip = [string]$_.IPAddress; os = [string]$_.OSVersion; site = [string]$_.SiteName
+                                                           roles = @($_.Roles | ForEach-Object { [string]$_ }) } })
+    $out.sites = @($dom.Forest.Sites | ForEach-Object { @{ name = $_.Name; subnets = @($_.Subnets | ForEach-Object { @{ cidr = [string]$_.Name; location = [string]$_.Location } }) } })
+    $ds = New-Object System.DirectoryServices.DirectorySearcher
+    $ds.SearchRoot = New-Object System.DirectoryServices.DirectoryEntry("LDAP://" + $dom.Name)
+    $ds.Filter = "(objectCategory=computer)"; $ds.PageSize = 1000; $ds.SizeLimit = 20000
+    foreach ($p in "name", "dnshostname", "operatingsystem", "operatingsystemversion", "lastlogontimestamp", "whencreated", "useraccountcontrol", "description", "distinguishedname") { [void]$ds.PropertiesToLoad.Add($p) }
+    $out.computers = @(foreach ($r in $ds.FindAll()) {
+      $pp = $r.Properties; $v = { param($k) if ($pp[$k] -and $pp[$k].Count) { $pp[$k][0] } else { $null } }
+      $ll = & $v "lastlogontimestamp"; $wc = & $v "whencreated"; $uac = & $v "useraccountcontrol"
+      @{ name = [string](& $v "name"); dns = [string](& $v "dnshostname"); os = [string](& $v "operatingsystem"); os_version = [string](& $v "operatingsystemversion")
+         last_logon = if ($ll) { [DateTimeOffset]::FromFileTime([int64]$ll).ToUnixTimeSeconds() } else { $null }
+         created = if ($wc) { ([DateTimeOffset]$wc).ToUnixTimeSeconds() } else { $null }
+         disabled = [bool]($uac -band 2); description = [string](& $v "description")
+         ou = (([string](& $v "distinguishedname")) -replace '^CN=[^,]+,', '') }
+    })
+  } catch { $out.errors += "$_" }
+  return $out
+}
 if (-not $ranges -or $ranges.Count -eq 0) {
   foreach ($a in (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
     if ($a.IPAddress -like "169.254.*" -or $a.IPAddress -eq "127.0.0.1" -or $a.PrefixLength -lt 22) { continue }
@@ -266,8 +355,13 @@ foreach ($ip in $alive) {
 
 # 6) report to TikManager
 $vlanList = @($vlans.GetEnumerator() | ForEach-Object { [pscustomobject]@{ number = $_.Key; name = $_.Value } })
-$body = @{ agent_version = $AgentVersion; subnets = $ranges; hosts = $hosts; devices = $devices; vlans = $vlanList } | ConvertTo-Json -Depth 5 -Compress
+$payload = @{ agent_version = $AgentVersion; subnets = $ranges; hosts = $hosts; devices = $devices; vlans = $vlanList }
+if ($rc -and $rc.dhcp -and $rc.dhcp.enabled) { try { $payload.dhcp = Read-Dhcp $rc.dhcp } catch { $payload.dhcp = @{ servers = @(); errors = @("$_") } } }
+if ($rc -and $rc.ad -and $rc.ad.enabled) { try { $payload.ad = Read-AD } catch { $payload.ad = @{ errors = @("$_") } } }
+$body = $payload | ConvertTo-Json -Depth 8 -Compress
 try {
   $r = Invoke-RestMethod -Uri "$server/api/collector/report" -Method Post -Headers $headers -Body $body -ContentType "application/json" -TimeoutSec 120
   Log ("reported {0} hosts, {1} SNMP devices, {2} VLANs across {3} subnet(s) -> +{4} subnets, +{5} addresses" -f $hosts.Count, $devices.Count, $vlanList.Count, $ranges.Count, $r.subnets_added, $r.addresses_added)
+  if ($payload.dhcp) { Log ("DHCP: {0} server(s), {1} scope(s){2}" -f $payload.dhcp.servers.Count, (@($payload.dhcp.servers | ForEach-Object { $_.scopes.Count }) | Measure-Object -Sum).Sum, $(if ($payload.dhcp.errors.Count) { " - " + ($payload.dhcp.errors -join "; ") } else { "" })) }
+  if ($payload.ad) { Log ("AD: {0} computer(s){1}" -f @($payload.ad.computers).Count, $(if ($payload.ad.errors.Count) { " - " + ($payload.ad.errors -join "; ") } else { "" })) }
 } catch { Log "report failed: $_" }

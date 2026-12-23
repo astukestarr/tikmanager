@@ -2927,6 +2927,98 @@ class Ipam:
             self._ingest_device(org_id, dv, now, summary)
         return summary
 
+    def _collector_addr(self, sid, ip, status, mac, host, now, summary, notes=None):
+        """Add / refresh one address a collector learned (sweep, DHCP lease or reservation). Same rules as ingest():
+        never touch a manual / router / UniFi row beyond filling a blank MAC."""
+        mac = (mac or "").strip().upper() or None
+        host = (host or "").strip() or None
+        row = self.db.one("SELECT * FROM ipam_addresses WHERE subnet_id=? AND ip=?", (sid, ip))
+        self._hist_live(sid, ip, row, "collector", now, mac, status, host)
+        if not row:
+            self.db.run("INSERT INTO ipam_addresses (subnet_id, ip, ip_sort, status, hostname, mac, notes, source, last_seen, created_at, updated_at) "
+                        "VALUES (?,?,?,?,?,?,?,'collector',?,?,?)", (sid, ip, _ipint(ip), status, host, mac, notes, now, now, now))
+            summary["addresses_added"] = summary.get("addresses_added", 0) + 1
+        elif row["source"] in ("collector", None, ""):
+            self.db.run("UPDATE ipam_addresses SET status=CASE WHEN status='gateway' THEN status ELSE ? END, mac=COALESCE(?, mac), "
+                        "hostname=COALESCE(?, hostname), notes=COALESCE(?, notes), source='collector', last_seen=?, updated_at=? WHERE id=?",
+                        (status, mac, host, notes, now, now, row["id"]))
+            summary["addresses_updated"] = summary.get("addresses_updated", 0) + 1
+        else:
+            self.db.run("UPDATE ipam_addresses SET mac=COALESCE(mac,?), last_seen=? WHERE id=?", (mac, now, row["id"]))
+
+    def ingest_dhcp(self, org_id, dhcp):
+        """Microsoft DHCP from a collector: each scope becomes (or refreshes) its subnet with the pool's range and use;
+        reservations become reserved addresses, active leases DHCP addresses. A subnet whose DHCP a MikroTik serves
+        (router sync filled its pool) keeps the router's figures."""
+        org_id, now = int(org_id), self._now()
+        summary, out = {"subnets_added": 0, "subnets_seen": 0, "scopes": 0}, {}
+        for srv in (dhcp.get("servers") or [])[:10]:
+            sname = str(srv.get("name") or "DHCP server")[:120]
+            for sc in (srv.get("scopes") or [])[:500]:
+                try:
+                    n = ipaddress.ip_network(f"{sc.get('scope_id')}/{sc.get('mask')}", strict=False)
+                    lo, hi = ipaddress.ip_address(str(sc.get("start"))), ipaddress.ip_address(str(sc.get("end")))
+                except ValueError:
+                    continue
+                if n.version != 4 or self._reserved(n) or lo not in n or hi not in n or hi < lo:
+                    continue
+                summary["scopes"] += 1
+                sid = self._ingest_subnet(org_id, n, now, summary, out)
+                row = self.db.one("SELECT * FROM ipam_subnets WHERE id=?", (sid,))
+                ups, args = [], []
+                if not row.get("name") and sc.get("name"):
+                    ups.append("name=?"); args.append(str(sc["name"])[:120])
+                gw = str(sc.get("gateway") or "")
+                if not row.get("gateway") and gw:
+                    try:
+                        if ipaddress.ip_address(gw) in n:
+                            ups.append("gateway=?"); args.append(gw)
+                    except ValueError:
+                        pass
+                ours = not row.get("dhcp_size") or str(row.get("dhcp_pools") or "").startswith("MS DHCP")
+                if ours and (sc.get("state") or "").lower() != "inactive":
+                    size = int(hi) - int(lo) + 1
+                    used = sc.get("in_use") if isinstance(sc.get("in_use"), int) else None
+                    ups += ["dhcp_size=?", "dhcp_used=?", "dhcp_ranges=?", "dhcp_pools=?"]
+                    args += [size, used, json.dumps([[str(lo), str(hi)]]), f"MS DHCP {sname}: {sc.get('name') or n}"[:200]]
+                if ups:
+                    self.db.run(f"UPDATE ipam_subnets SET {', '.join(ups)}, updated_at=? WHERE id=?", (*args, now, sid))
+                for r in (sc.get("reservations") or [])[:2000]:
+                    try:
+                        a = ipaddress.ip_address(str(r.get("ip")))
+                    except ValueError:
+                        continue
+                    if a in n:
+                        note = f"DHCP reservation on {sname}" + (f": {r['description']}" if r.get("description") else "")
+                        self._collector_addr(sid, str(a), "reserved", r.get("mac"), r.get("name"), now, summary, note[:300])
+                for le in (sc.get("leases") or [])[:5000]:
+                    try:
+                        a = ipaddress.ip_address(str(le.get("ip")))
+                    except ValueError:
+                        continue
+                    state = str(le.get("state") or "")
+                    if a not in n or not state.lower().startswith("active") or "reservation" in state.lower():
+                        continue
+                    self._collector_addr(sid, str(a), "dhcp", le.get("mac"), le.get("hostname"), now, summary)
+        return summary
+
+    def ingest_ad(self, org_id, ad):
+        """Active Directory sites' subnets from a collector -> IPAM subnets (named after their site when unnamed)."""
+        org_id, now = int(org_id), self._now()
+        summary, out = {"subnets_added": 0, "subnets_seen": 0}, {}
+        for site in (ad.get("sites") or [])[:200]:
+            for sub in (site.get("subnets") or [])[:500]:
+                try:
+                    n = ipaddress.ip_network(str(sub.get("cidr")), strict=False)
+                except ValueError:
+                    continue
+                if n.version != 4 or n.prefixlen < 8 or self._reserved(n):
+                    continue
+                sid = self._ingest_subnet(org_id, n, now, summary, out)
+                label = str(site.get("name") or "")[:80] + (f" - {sub['location']}" if sub.get("location") else "")
+                self.db.run("UPDATE ipam_subnets SET name=? WHERE id=? AND COALESCE(name,'')=''", (("AD site " + label)[:120], sid))
+        return summary
+
     def _ingest_device(self, org_id, dv, now, summary):
         """Upsert an SNMP-discovered endpoint into ipam_devices, matched by (org, management_ip). source_auto=1."""
         ip = (dv.get("ip") or "").split("/")[0].strip()

@@ -3673,6 +3673,8 @@ function akShowToken(token, name) {
   });
 }
 
+// "1.2.10" -> comparable number (agents before 1.3.0 can't update themselves)
+const colVer = (v) => [...String(v || "0").split("."), "0", "0"].slice(0, 3).reduce((n, x) => n * 1000 + (parseInt(x, 10) || 0), 0);
 // --- Admin > Collectors: on-site agents that scan a client's LAN (no MikroTik/UniFi needed) and report to IPAM --------
 async function adminCollectors() {
   const d = await api("/api/admin/collectors");
@@ -3683,20 +3685,25 @@ async function adminCollectors() {
       <p class="small">Push the install command from your RMM (Syncro, NinjaOne…) or run it by hand on the box. The key is shown <b>once</b>; everything the agent finds lands under its client.</p>
       ${d.orgs.length ? "" : `<p class="small err">Add a client first - collectors are created per client.</p>`}
       <span class="status" id="colStatus"></span></div>
-    <div class="card">${d.collectors.length ? `<div class="table-wrap"><table><thead><tr><th>Client</th><th>Name</th><th>Key</th><th>Status</th><th>Last report</th><th>Agent</th><th></th></tr></thead><tbody>
+    <div class="card">${d.collectors.length ? `<div class="table-wrap"><table><thead><tr><th>Client</th><th>Name</th><th>Key</th><th>Status</th><th>Last report</th><th>Directory &amp; DHCP</th><th>Agent</th><th></th></tr></thead><tbody>
       ${d.collectors.map((c) => `<tr>
         <td><b>${esc(c.org || "—")}</b></td>
         <td>${esc(c.name)}</td>
         <td class="small mono">${esc(c.prefix)}</td>
         <td>${c.enabled ? `<span class="pill up-done">enabled</span>` : `<span class="pill up-run">disabled</span>`}</td>
         <td class="small">${seen(c)}${c.last_ip ? `<div class="small muted mono">${esc(c.last_ip)}</div>` : ""}</td>
-        <td class="small">${c.agent_version ? esc(c.agent_version) : "<span class='muted'>—</span>"}</td>
+        <td class="small">${c.dhcp_enabled || c.ad_enabled ? `${[["DHCP", c.dhcp_enabled, c.dhcp_summary], ["AD", c.ad_enabled, c.ad_summary]].filter((x) => x[1]).map(([k, , sm]) =>
+            `<div>${k}: ${sm ? `${esc(sm.text)}${sm.issues ? ` <span class="pill up-failed">${sm.issues} to look at</span>` : ""}` : "<span class='muted'>not read yet</span>"}</div>`).join("")}
+            ${c.dhcp_summary || c.ad_summary ? `<button class="btn small" type="button" data-coldir="${c.id}">View</button>` : ""}` : "<span class='muted'>off</span>"}</td>
+        <td class="small">${c.agent_version ? esc(c.agent_version) : "<span class='muted'>—</span>"}${c.agent_version && d.agent_latest && colVer(c.agent_version) < colVer(d.agent_latest) ? `<div class="small ${(c.dhcp_enabled || c.ad_enabled) && colVer(c.agent_version) < colVer("1.3.0") ? "err" : "muted"}">${colVer(c.agent_version) < colVer("1.3.0")
+            ? `run the install command again for ${esc(d.agent_latest)}${c.dhcp_enabled || c.ad_enabled ? " (DHCP / AD need 1.3.0)" : ""}` : `updates to ${esc(d.agent_latest)} by itself`}</div>` : ""}</td>
         <td class="nowrap"><button class="btn small" type="button" data-coledit="${c.id}">Edit</button>
           <button class="btn small" type="button" data-coltog="${c.id}" data-on="${c.enabled ? 1 : 0}">${c.enabled ? "Disable" : "Enable"}</button>
           <button class="btn small danger" type="button" data-coldel="${c.id}">Remove</button></td>
       </tr>`).join("")}</tbody></table></div>` : `<p class="muted">No collectors yet.${d.orgs.length ? " Create one for a client to scan its network." : ""}</p>`}</div>`;
   const msg = (m, ok) => { const e = $("colStatus"); if (e) { e.textContent = m; e.className = `status ${ok ? "ok" : "err"}`; } };
   $("colNew")?.addEventListener("click", () => colDialog(null, d.orgs));
+  document.querySelectorAll("[data-coldir]").forEach((b) => b.addEventListener("click", () => colDirectory(+b.dataset.coldir)));
   document.querySelectorAll("[data-coledit]").forEach((b) => b.addEventListener("click", () => colDialog(d.collectors.find((c) => c.id === +b.dataset.coledit), d.orgs)));
   document.querySelectorAll("[data-coltog]").forEach((b) => b.addEventListener("click", async () => {
     try { await post(`/api/admin/collectors/${b.dataset.coltog}`, { enabled: b.dataset.on !== "1" }); adminCollectors(); } catch (e) { msg(e.message); }
@@ -3716,6 +3723,13 @@ function colDialog(c, orgs) {
     <label class="chk"><input type="checkbox" id="colSnmp" ${c?.snmp_enabled ? "checked" : ""}> Scan devices over SNMP (v2c) — pulls device names, VLANs and ARP tables</label>
     <label class="field">SNMP community strings <span class="small muted">one per line${c?.snmp_communities ? ` · ${c.snmp_communities} set — leave blank to keep` : ""}; tried read-only, in order (e.g. public)</span>
       <textarea id="colComm" rows="2" class="mono" placeholder="public"></textarea></label>
+    <label class="chk"><input type="checkbox" id="colAd" ${c?.ad_enabled ? "checked" : ""}> Read Active Directory — domain controllers, sites and subnets, computer accounts (not users)</label>
+    <p class="small muted">The box must be joined to the domain; it reads as its own computer account, no extra software. AD sites' subnets go into IPAM.</p>
+    <label class="chk"><input type="checkbox" id="colDhcp" ${c?.dhcp_enabled ? "checked" : ""}> Read Microsoft DHCP — scopes, how full they are, reservations, leases, failover</label>
+    <label class="field">DHCP servers <span class="small muted">optional - one name per line; blank = this box if it's a DHCP server, else every DHCP server authorised in AD</span>
+      <textarea id="colDhcpSrv" rows="2" class="mono" placeholder="dc01.example.local">${esc((c?.dhcp_servers || []).join("\n"))}</textarea></label>
+    <p class="small muted">Needs the DhcpServer PowerShell module: install the collector on the DHCP server, or install the RSAT DHCP tools on the box and add its computer account to the
+      <b>DHCP Users</b> group. Scopes become IPAM subnets with their pool use; leases and reservations become addresses. Collector agent 1.3.0 or later.</p>
     <div class="actions"><button class="btn primary" type="button" id="colSave">${c ? "Save" : "Create collector"}</button><button class="btn" type="button" data-close>Cancel</button><span class="status" id="colDlgStatus"></span></div>`);
   $("colSave").addEventListener("click", async () => {
     const name = $("colName").value.trim();
@@ -3727,17 +3741,57 @@ function colDialog(c, orgs) {
     try {
       let body;
       if (c) {
-        body = { name, ranges, interval_min, snmp_enabled };
+        body = { name, ranges, interval_min, snmp_enabled, ad_enabled: $("colAd").checked, dhcp_enabled: $("colDhcp").checked,
+          dhcp_servers: $("colDhcpSrv").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) };
         if (comm.length) body.communities = comm;   // blank = keep the existing ones
       } else { body = { org_id: +$("colOrg").value, name }; }
       const r = await post(c ? `/api/admin/collectors/${c.id}` : "/api/admin/collectors", body);
       // a brand-new collector: apply its ranges/interval/SNMP in the same go, so it's configured from the first run
-      if (!c && r.collector) await post(`/api/admin/collectors/${r.collector.id}`, { ranges, interval_min, snmp_enabled, communities: comm });
+      if (!c && r.collector) await post(`/api/admin/collectors/${r.collector.id}`, { ranges, interval_min, snmp_enabled, communities: comm, ad_enabled: $("colAd").checked,
+        dhcp_enabled: $("colDhcp").checked, dhcp_servers: $("colDhcpSrv").value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) });
       $("dlg").close();
       if (r.install) colShowInstall(r.install, r.token, r.collector);
       admin("collectors");
     } catch (e) { st.textContent = e.message; st.className = "status err"; }
   });
+}
+// What a collector last read from Microsoft DHCP and Active Directory, with findings
+async function colDirectory(id, show = "ad") {
+  let d; try { d = await api(`/api/admin/collectors/${id}/directory`); } catch (e) { return dialog(`<p class="status err">${esc(e.message)}</p><div class="actions"><button class="btn" data-close>Close</button></div>`); }
+  const lvl = { bad: "err", warn: "warn", info: "muted" };
+  const finds = (f) => f.length ? `<ul class="col-finds">${f.map((x) => `<li class="status ${lvl[x.level] || ""}">${esc(x.text)}</li>`).join("")}</ul>` : `<p class="status ok">Nothing to look at.</p>`;
+  const ad = d.ad, dh = d.dhcp;
+  let filter = "all";
+  const adBody = () => !ad ? `<p class="muted">Not read yet.</p>` : `${(ad.errors || []).map((e) => `<p class="status err">${esc(e)}</p>`).join("")}
+    <p><b>${esc(ad.domain || "")}</b>${ad.functional_level ? ` · level ${esc(ad.functional_level)}` : ""} · read ${when(d.collector.ad_at)}</p>${finds(d.ad_findings)}
+    <h3>Domain controllers</h3><div class="table-wrap"><table><thead><tr><th>Name</th><th>Address</th><th>Windows</th><th>Site</th><th>Roles</th></tr></thead><tbody>
+      ${(ad.dcs || []).map((x) => `<tr><td>${esc(x.name)}</td><td class="mono">${esc(x.ip || "")}</td><td>${esc(x.os || "")}</td><td>${esc(x.site || "")}</td><td class="small">${esc((x.roles || []).join(", "))}</td></tr>`).join("")}</tbody></table></div>
+    <h3>Sites and subnets</h3><p class="small">${(ad.sites || []).map((s) => `<b>${esc(s.name)}</b>: ${s.subnets.length ? s.subnets.map((x) => `<span class="mono">${esc(x.cidr)}</span>`).join(", ") : "<span class='muted'>no subnets</span>"}`).join("<br>")}</p>
+    <div class="row"><h3>Computers (${(ad.computers || []).length})</h3><span class="spacer"></span>
+      <select id="cdFilter"><option value="all">All</option><option value="os">Unsupported Windows</option><option value="stale">Not signed in for 90+ days</option><option value="disabled">Disabled</option></select></div>
+    <div class="table-wrap"><table><thead><tr><th>Name</th><th>Windows</th><th>Last sign-in</th><th>In IPAM</th><th>OU</th></tr></thead><tbody id="cdRows"></tbody></table></div>`;
+  const rows = () => (ad?.computers || []).filter((c) => filter === "all" || (filter === "os" && c.os_level) || (filter === "stale" && c.stale) || (filter === "disabled" && c.disabled))
+    .sort((a, b) => (a.name || "").localeCompare(b.name || "")).slice(0, 2000)
+    .map((c) => `<tr${c.disabled ? ' class="muted"' : ""}><td>${esc(c.name)}${c.disabled ? ` <span class="pill">disabled</span>` : ""}${c.description ? `<div class="small muted">${esc(c.description)}</div>` : ""}</td>
+      <td class="${c.os_level === "bad" ? "rp-bad" : c.os_level === "warn" ? "rp-warn" : ""}" title="${esc(c.os_why || "")}">${esc(c.os || "")}</td>
+      <td class="${c.stale ? "rp-warn" : ""}">${c.last_logon ? when(c.last_logon) : "never"}</td><td class="mono">${esc(c.ip || "")}</td><td class="small muted">${esc(c.ou || "")}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">None.</td></tr>`;
+  const dhBody = () => !dh ? `<p class="muted">Not read yet.</p>` : `${finds(d.dhcp_findings)}<p class="small muted">Read ${when(d.collector.dhcp_at)}</p>
+    ${(dh.servers || []).map((s) => `<h3>${esc(s.name)}</h3>${s.error ? `<p class="status err">${esc(s.error)}</p>` : ""}
+      ${s.failover.length ? `<p class="small">Failover: ${s.failover.map((f) => `${esc(f.name)} with ${esc(f.partner)} (${esc(f.mode)}, ${esc(f.state)})`).join("; ")}</p>` : ""}
+      <div class="table-wrap"><table><thead><tr><th>Scope</th><th>Name</th><th>Range</th><th>Gateway</th><th class="num">In use</th><th class="num">Free</th><th class="num">Reservations</th><th>State</th></tr></thead><tbody>
+      ${s.scopes.map((x) => { const pct = (x.in_use || 0) + (x.free || 0) ? Math.round(100 * (x.in_use || 0) / ((x.in_use || 0) + (x.free || 0))) : 0;
+        return `<tr><td class="mono">${esc(x.scope_id)}</td><td>${esc(x.name || "")}</td><td class="mono small">${esc(x.start)} - ${esc(x.end)}</td><td class="mono">${esc(x.gateway || "")}</td>
+          <td class="num ${pct >= 95 ? "rp-bad" : pct >= 80 ? "rp-warn" : ""}">${x.in_use ?? ""} (${pct}%)</td><td class="num">${x.free ?? ""}</td><td class="num">${x.reservations}</td><td>${esc(x.state || "")}</td></tr>`; }).join("")}</tbody></table></div>`).join("")}`;
+  const draw = () => {
+    dialog(`<div class="row"><h2>${esc(d.collector.name)} · ${esc(d.collector.org || "")}</h2><span class="spacer"></span>
+        <button class="btn small${show === "ad" ? " primary" : ""}" type="button" id="cdAd">Active Directory</button><button class="btn small${show === "dhcp" ? " primary" : ""}" type="button" id="cdDhcp">DHCP</button></div>
+      ${show === "ad" ? adBody() : dhBody()}<div class="actions"><button class="btn" type="button" data-close>Close</button></div>`);
+    $("dlg").classList.add("wide");
+    $("cdAd").addEventListener("click", () => { show = "ad"; draw(); }); $("cdDhcp").addEventListener("click", () => { show = "dhcp"; draw(); });
+    if ($("cdRows")) { $("cdRows").innerHTML = rows(); $("cdFilter").value = filter; $("cdFilter").addEventListener("change", () => { filter = $("cdFilter").value; $("cdRows").innerHTML = rows(); }); }
+  };
+  if (!ad && dh) show = "dhcp";
+  draw();
 }
 function colShowInstall(install, token, c) {
   dialog(`<h2>Collector created</h2>

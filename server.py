@@ -46,6 +46,7 @@ import osmshapes
 from maptiles import MapTiles, TileError
 from ipam import Ipam, IpamError, FIELD_KINDS
 from ipamreq import IpRequests
+from collectors import agent_latest_version as agent_collector_version
 import reports as reportlib
 from reportsched import ReportSchedules, ScheduleError
 from ipsecbuild import IpsecBuilds, IpsecError
@@ -491,14 +492,14 @@ class Handler(BaseHTTPRequestHandler):
             data = re.sub(rb'((?:src|href)="/[^"?]+\.(?:js|css))"', rb'\1?v=' + __version__.encode() + rb'"', data)
         self.send(200, data, ctype, headers=[("Cache-Control", "no-cache")])
 
-    def body(self) -> dict:
+    def body(self, limit=None) -> dict:
         """The request body, parsed. Kept for the rest of this request: reading the socket a second time would wait for
         data that never comes (the request hangs)."""
         cached = getattr(self, "_body", None)
         if cached and cached[0] is self.raw_requestline:   # the same request (a kept-alive connection reuses this object)
             return cached[1]
         n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_BODY:
+        if n > (limit or MAX_BODY):
             raise HttpError(413, "Request too large.")
         raw = self.rfile.read(n) if n else b""
         if (self.headers.get("Content-Type") or "").startswith("application/json"):
@@ -1314,8 +1315,13 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and path == "/api/collector/config":
             return self.json({"collector": row["name"], **collectors.config_for(row)})
         if method == "POST" and path == "/api/collector/report":
+            b = self.body(limit=16 * 1024 * 1024)   # Active Directory and DHCP leases make a big report
             try:
-                summary = ipam.ingest(row["org_id"], self.body())
+                summary = ipam.ingest(row["org_id"], b)
+                for kind in ("dhcp", "ad"):   # optional reads (agent 1.3.0+), only when turned on for this collector
+                    if isinstance(b.get(kind), dict):
+                        collectors.store(row, kind, b[kind])
+                        summary[kind] = ipam.ingest_dhcp(row["org_id"], b[kind]) if kind == "dhcp" else ipam.ingest_ad(row["org_id"], b[kind])
             except IpamError as e:
                 raise HttpError(400, str(e)) from None
             return self.json({"ok": True, **summary})
@@ -1830,10 +1836,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, body.encode(), "application/json",
                              headers=[("Content-Disposition", 'attachment; filename="tikmanager_zabbix_template.json"'),
                                       ("Cache-Control", "no-store")])
+        if m := re.fullmatch(r"/api/admin/collectors/(\d+)/directory", path):   # its last Microsoft DHCP / Active Directory read
+            self.require(tech=True, admin=True)
+            d = collectors.directory(int(m.group(1)))
+            if not d:
+                raise HttpError(404, "No such collector.")
+            return self.json(d)
         if path == "/api/admin/collectors":   # on-site network collectors, one per client (administrators)
             self.require(tech=True, admin=True)
             orgs = db.q("SELECT id, name FROM orgs WHERE active=1 ORDER BY name")
-            return self.json({"collectors": collectors.list(), "orgs": orgs, "public_url": settings.public_url})
+            return self.json({"collectors": collectors.list(), "orgs": orgs, "public_url": settings.public_url, "agent_latest": agent_collector_version()})
         if path == "/api/gateways":   # Ubuntu Gateways list (techs see them; clients, only their own)
             s = self.require(tech=True)
             orgs = db.q("SELECT id, name FROM orgs WHERE active=1 ORDER BY name")
@@ -5490,9 +5502,13 @@ class Handler(BaseHTTPRequestHandler):
         if m := re.fullmatch(r"/api/admin/collectors/(\d+)", path):   # rename / enable-disable / scan ranges / interval
             s = self.require(tech=True, admin=True)
             b = self.body()
-            row = collectors.update(int(m.group(1)), name=b.get("name"), enabled=b.get("enabled"),
-                                    ranges=b.get("ranges"), interval_min=b.get("interval_min"),
-                                    snmp_enabled=b.get("snmp_enabled"), communities=b.get("communities"))
+            try:
+                row = collectors.update(int(m.group(1)), name=b.get("name"), enabled=b.get("enabled"),
+                                        ranges=b.get("ranges"), interval_min=b.get("interval_min"),
+                                        snmp_enabled=b.get("snmp_enabled"), communities=b.get("communities"),
+                                        dhcp_enabled=b.get("dhcp_enabled"), dhcp_servers=b.get("dhcp_servers"), ad_enabled=b.get("ad_enabled"))
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
             if not row:
                 raise HttpError(404, "No such collector.")
             db.audit(s["email"], "collector changed", row["name"], self.client_ip())

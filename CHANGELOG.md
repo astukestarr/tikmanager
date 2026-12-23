@@ -3,6 +3,29 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.10 - 2026-12-22
+
+- **Collectors read Microsoft DHCP and Active Directory (Admin > Collectors > Edit).** Two new switches per collector:
+  - **Microsoft DHCP** - every scope with its range, gateway, lease time, how full it is, reservations, leases and
+    failover. Scopes go into IPAM as subnets with their pool use (a subnet whose DHCP a MikroTik serves keeps the
+    router's figures); reservations become reserved addresses and active leases DHCP addresses, with name and MAC.
+    Manual entries and addresses learned from routers or UniFi are never changed. List the DHCP servers to read, or
+    leave it blank to read the box itself (if it's a DHCP server) or every DHCP server authorised in AD. Needs the
+    DhcpServer PowerShell module: install the collector on the DHCP server, or add the RSAT DHCP tools to the box and
+    its computer account to the **DHCP Users** group.
+  - **Active Directory** - the domain and its functional level, domain controllers (Windows version, site, roles),
+    sites and their subnets, and every computer account (Windows version, last sign-in, OU, disabled). Read with
+    the box's own computer account and built-in Windows parts - nothing to install; the box must be joined to the
+    domain. User accounts are not read. AD sites' subnets are added to IPAM, named after their site.
+  - **View** on the collector shows the last read, with what to look at: computers on Windows that's out of support
+    (Windows 7 / 8, Server 2012 and older) or ending (Windows 10, Server 2016), enabled computer accounts not signed
+    in for 90 days, a single domain controller, an old functional level, sites without subnets, scopes 80% / 95%
+    full, failover that isn't Normal, and no failover. Computers are matched to their IPAM address by name.
+- **Collector agent 1.3.0 updates itself.** From 1.3.0, a collector fetches a newer agent from TikManager by itself
+  (the new file has to load cleanly before it replaces the old one). Collectors on 1.2.x or older need the install
+  command run once more (Admin > Collectors shows which); they keep working as before until then.
+- Collector reports can now be up to 16 MB (big domains and lease tables); other requests keep their limit.
+
 ## 4.42.0-beta.9 - 2026-12-22
 
 - **Scheduled report emails (Reports > Scheduled emails).** Email any report to a client - or to yourselves - every
