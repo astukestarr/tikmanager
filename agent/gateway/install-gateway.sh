@@ -16,6 +16,10 @@ done
 [[ -n "$SERVER" && -n "$KEY" ]] || { echo "Usage: install-gateway.sh --server <url> --key <tkg_...>"; exit 1; }
 [[ $EUID -eq 0 ]] || { echo "Run with sudo."; exit 1; }
 SERVER="${SERVER%/}"
+case "$SERVER" in
+  https://*|http://localhost*|http://127.0.0.1*) ;;
+  *) echo "The server address must start with https:// - the gateway key would otherwise travel unencrypted."; exit 1;;
+esac
 
 # install dependencies with whatever package manager this distro has (Debian/Ubuntu, RHEL/Fedora/Rocky/Alma, openSUSE,
 # Arch) - WireGuard tools, Python 3, curl, nftables, and the distro's own automatic-update helper. WireGuard's kernel

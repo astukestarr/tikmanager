@@ -19,9 +19,11 @@ import socket
 import ssl
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
 import urllib.request
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 CFG = "/etc/tikmanager-gateway/config.json"
 MGMT_KEY, OV_KEY = "/etc/tikmanager-gateway/mgmt.key", "/etc/tikmanager-gateway/overlay.key"
 MGMT_IF, OV_IF = "tmgw0", "tmov0"
@@ -33,22 +35,44 @@ def cfg():
         return json.load(f)
 
 
+def _local(url):
+    return urllib.parse.urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1")
+
+
+def server_url(c):
+    """TikManager's address - HTTPS only, so the gateway's key is never sent where it can be read on the way."""
+    s = c["server"].rstrip("/")
+    if not s.startswith("https://") and not _local(s):
+        raise RuntimeError(f"refusing to talk to {s}: TikManager's address must start with https:// (the gateway key would travel unencrypted)")
+    return s
+
+
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://") and not _local(newurl):
+            raise urllib.error.HTTPError(newurl, code, "refused a redirect to plain HTTP", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open(req, ctx):
+    return urllib.request.build_opener(_HttpsOnly(), urllib.request.HTTPSHandler(context=ctx)).open(req, timeout=30)
+
+
 def http(method, path, body=None):
     c = cfg()
-    req = urllib.request.Request(c["server"].rstrip("/") + path, method=method,
+    req = urllib.request.Request(server_url(c) + path, method=method,
                                  data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Authorization": "Bearer " + c["key"], "Content-Type": "application/json",
                                           "X-Agent-Version": VERSION})
-    ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
+    with _open(req, ssl.create_default_context()) as r:
         return json.loads(r.read() or b"null")
 
 
 def fetch_text(path):
     """GET a plain-text resource from TikManager (e.g. the agent script) - no bearer, no JSON parse."""
     c = cfg()
-    req = urllib.request.Request(c["server"].rstrip("/") + path, headers={"X-Agent-Version": VERSION})
-    with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as r:
+    req = urllib.request.Request(server_url(c) + path, headers={"X-Agent-Version": VERSION})
+    with _open(req, ssl.create_default_context()) as r:
         return r.read().decode()
 
 

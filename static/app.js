@@ -3347,6 +3347,7 @@ async function offsiteCard() {
     </div>
     <label class="field ofd" data-for="gdrive">Service-account JSON key <textarea id="ofGJson" rows="4" spellcheck="false" placeholder="${o.g_sa_json_set ? "saved - leave blank to keep" : "paste the full service-account JSON key"}"></textarea></label>
     <label class="chk ofd" data-for="ftps webdav"><input type="checkbox" id="ofVerify" ${o.verify === "0" ? "" : "checked"}> Check the storage's certificate (untick only for a NAS with a self-signed certificate)</label>
+    <p class="small status err hidden" id="ofVerifyWarn"><b>Certificate checking is off:</b> anyone between this server and the storage can pose as it and take its password. Leave it off only for a NAS on your own network with a self-signed certificate.</p><p class="small status warn ofd" data-for="ftp"><b>Plain FTP:</b> the storage password travels unencrypted (the backups themselves are encrypted). Use FTPS, WebDAV over HTTPS or cloud storage where you can.</p>
     <p class="small muted"><b>Keep the passphrase somewhere else too</b> (e.g. your password manager) - without it a backup can't be opened, and it's what you'll need if
       this server is gone. If the storage is on your LAN and you blocked this server from the LAN (Connectivity test > How to fix), allow just the storage's address:
       <span class="mono">sudo ufw insert 1 allow out to &lt;storage IP&gt;</span>. Restore steps: README > "Restoring from an off-site backup".</p>
@@ -3354,7 +3355,8 @@ async function offsiteCard() {
       <button class="btn" type="button" id="ofRun" ${o.configured && !o.running ? "" : "disabled"}>Back up now</button><span class="status" id="ofStatus"></span></div>`;
   $("ofKind").value = o.kind || "ftps"; $("ofWhat").value = o.what; $("ofSched").value = o.schedule;
   const kind = () => { const d = $("ofKind").value; el.querySelectorAll("[data-for]").forEach((x) => x.classList.toggle("hidden", !x.dataset.for.split(" ").includes(d))); };
-  $("ofKind").addEventListener("change", kind); kind();
+  const ofWarn = () => $("ofVerifyWarn").classList.toggle("hidden", !["ftps", "webdav"].includes($("ofKind").value) || $("ofVerify").checked);
+  $("ofKind").addEventListener("change", () => { kind(); ofWarn(); }); $("ofVerify").addEventListener("change", ofWarn); kind(); ofWarn();
   const say = (m, c = "") => { $("ofStatus").textContent = m; $("ofStatus").className = `status ${c}`; };
   $("ofSave").addEventListener("click", async () => {
     const b = { kind: $("ofKind").value, what: $("ofWhat").value, schedule: $("ofSched").value, hour: $("ofHour").value, keep: $("ofKeep").value,
@@ -3431,6 +3433,7 @@ async function archiveCard() {
       <label class="field">Keep archives for <input id="arKeep" value="${v("keep_months")}" inputmode="numeric" placeholder="0"> months <span class="small muted">(0 = forever)</span></label>
     </div>
     <label class="chk ar" data-for="ftps webdav"><input type="checkbox" id="arVerify" ${o.verify === "0" ? "" : "checked"}> Check the storage's certificate (untick only for a self-signed NAS)</label>
+    <p class="small status err hidden" id="arVerifyWarn"><b>Certificate checking is off:</b> anyone between this server and the storage can pose as it and take its password. Leave it off only for a NAS on your own network with a self-signed certificate.</p><p class="small status warn ar" data-for="ftp"><b>Plain FTP:</b> the storage password travels unencrypted (the backups themselves are encrypted). Use FTPS, WebDAV over HTTPS or cloud storage where you can.</p>
     <p class="small muted">Logs contain IP addresses and host names - set a passphrase (or an encrypted/cloud destination) if that matters. <b>Google Drive:</b> create a
       service account, download its JSON key, and share the target Drive folder with the service account's email. True immutability (WORM) is set on the storage
       itself (S3 Object Lock, Azure immutability).</p>
@@ -3438,7 +3441,8 @@ async function archiveCard() {
       <button class="btn" type="button" id="arRun" ${o.configured && !o.running ? "" : "disabled"}>Archive now</button><span class="status" id="arStatus"></span></div>`;
   $("arWhat").value = o.what; $("arDest").value = o.dest || "local";
   const show = () => { const d = $("arDest").value; el.querySelectorAll("[data-for]").forEach((x) => x.classList.toggle("hidden", !x.dataset.for.split(" ").includes(d))); };
-  $("arDest").addEventListener("change", show); show();
+  const arWarn = () => $("arVerifyWarn").classList.toggle("hidden", !["ftps", "webdav"].includes($("arDest").value) || $("arVerify").checked);
+  $("arDest").addEventListener("change", () => { show(); arWarn(); }); $("arVerify").addEventListener("change", arWarn); show(); arWarn();
   const say = (m, c = "") => { $("arStatus").textContent = m; $("arStatus").className = `status ${c}`; };
   $("arSave").addEventListener("click", async () => {
     const b = { enabled: $("arEnabled").checked ? "1" : "", what: $("arWhat").value, dest: $("arDest").value, keep_months: $("arKeep").value,

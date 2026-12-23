@@ -3,6 +3,21 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.6 - 2026-12-22
+
+Security follow-ups from the Connections review. Nothing to do after upgrading.
+
+- **Routers reached directly now move to HTTPS by themselves.** A router TikManager reaches directly (not through
+  its WireGuard tunnel) and still on plain HTTP is moved to HTTPS within a few minutes - the same switch as the button
+  on the router's Settings: HTTPS is set up and proved before it's used, and put back if it doesn't answer. A router
+  that can't be moved stays on HTTP, gets an event saying why, and is tried again the next day.
+- **Warnings where a password could travel unprotected** on Off-site backup and Log archiving: when the storage's
+  certificate check is unticked, and when plain FTP is chosen.
+- **Gateways and collectors only talk to TikManager over HTTPS.** Their installers refuse a server address that
+  isn't `https://` (except this machine itself), and the agents refuse to send their key to a plain HTTP address or
+  follow a redirect to one. Gateways update to agent 1.1.1 by themselves; collectors get agent 1.2.1 when you
+  run their install command again (existing collectors keep working as they are).
+
 ## 4.42.0-beta.5 - 2026-12-22
 
 - **Connections** (Admin, new tab): every system TikManager talks to and every way into it, in one list - the

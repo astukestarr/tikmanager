@@ -279,6 +279,36 @@ def switch_https(d, user, cl=None):
     return f"TikManager now uses {what}. HTTP still works as a fallback until you turn it off."
 
 
+DIRECT_HTTPS_TRIED = {}   # device id -> when TikManager last tried to move it to HTTPS by itself
+
+
+def direct_https_once():
+    """Routers reached directly (not through TikManager's WireGuard tunnel) send their password across your own network,
+    so TikManager moves each one still on plain HTTP to HTTPS by itself - the same proven switch as the button (HTTPS is
+    tested before it's used, and put back if it doesn't answer). A router that fails is tried again a day later."""
+    for d in db.q("SELECT * FROM devices WHERE conn_mode='direct' AND state='adopted' AND online=1 AND (api_tls_port IS NULL OR api_tls_port=0)"):
+        if time.time() - DIRECT_HTTPS_TRIED.get(d["id"], 0) < 86400:
+            continue
+        DIRECT_HTTPS_TRIED[d["id"]] = time.time()
+        try:
+            switch_https(d, "TikManager, automatically")
+        except RouterError as e:
+            db.event(d["id"], d["org_id"], "management https", f"TikManager couldn't move this router to HTTPS by itself: {e} It stays on HTTP; "
+                                                                "it tries again tomorrow, or use Settings > Management connection.")
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+
+
+def direct_https_loop():
+    time.sleep(120)
+    while True:
+        try:
+            direct_https_once()
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+        time.sleep(600)
+
+
 f2b = F2b(settings)   # fail2ban on this server: Security page > Unblock
 FIX_JOBS, FIX_LOCK = {}, threading.Lock()
 GUARD_UNDO = "tikmanager-fix-undo"   # router script + scheduler that undo a guarded one-click fix unless TikManager cancels them   # Performance & security one-click fixes in progress (and the last hour's)
@@ -6177,6 +6207,7 @@ def main():
     mplscores.start()   # MPLS Core wizard (experimental)
     dualwanbuilds.start()   # Dual-WAN failover wizard (experimental)
     logfwd.start()
+    threading.Thread(target=direct_https_loop, daemon=True, name="direct-https").start()
     routingbuilds.start()   # BGP / OSPF / Route Filter wizards (experimental)
     secev.start()
     routerlogs.start()

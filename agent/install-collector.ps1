@@ -13,6 +13,9 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $Server = $Server.TrimEnd("/")
+if ($Server -notmatch '^https://' -and $Server -notmatch '^http://(localhost|127\.0\.0\.1)(:|/|$)') {
+  throw "The server address must start with https:// - the collector key would otherwise travel unencrypted."
+}
 $Base = "C:\ProgramData\TikManagerCollector"
 New-Item -ItemType Directory -Path $Base -Force | Out-Null
 

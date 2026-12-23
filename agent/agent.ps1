@@ -9,7 +9,7 @@
 param([switch]$SelfTest)
 $ErrorActionPreference = "Stop"
 $Base = "C:\ProgramData\TikManagerCollector"
-$AgentVersion = "1.2.0"
+$AgentVersion = "1.2.1"
 
 function Log($m) { try { Add-Content -Path (Join-Path $Base "collector.log") -Value ("{0}  {1}" -f (Get-Date -Format s), $m) } catch {} }
 
@@ -140,6 +140,9 @@ if ($SelfTest) {
 
 try { $cfg = Get-Content (Join-Path $Base "config.json") -Raw | ConvertFrom-Json } catch { Log "no config.json: $_"; exit 1 }
 $server  = ([string]$cfg.server).TrimEnd("/")
+if ($server -notmatch '^https://' -and $server -notmatch '^http://(localhost|127\.0\.0\.1)(:|/|$)') {
+  Log "refusing to report to $server - TikManager's address must start with https:// (the collector key would travel unencrypted)"; exit 1
+}
 
 # The enroll key is stored DPAPI-encrypted (LocalMachine scope) as `key_enc`. Decrypt it here (we run as SYSTEM, same
 # scope the installer used). Installs made before this version wrote the key in the clear as `key`; when we find one we
