@@ -17,6 +17,8 @@ Every 10 minutes (and on "Sync now") each connection's sites and devices are rea
 - UISP: every device names its site. Sites of type "endpoint" (subscriber locations) are kept, marked as such.
 Health per site: devices online / offline (and since when), firmware updates, plus what the platform reports (UniFi:
 clients, ISP, WAN uptime, internet issues). Alerts: one "site has offline devices" alert per site (alerts.py).
+The one change TikManager makes on UniFi: guest SSIDs (guest_ssid / guest_ssid_remove, for Router Wizard > Guest network)
+- a Wi-Fi broadcast on the MikroTik's guest VLAN, and a VLAN-only network for it if the site has none; nothing else.
 In dev mode the key "demo" returns sample data instead of calling Ubiquiti.
 """
 import base64
@@ -141,6 +143,26 @@ class UnifiClient:
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 raise NetError(f"Couldn't reach Ubiquiti: {getattr(e, 'reason', e)}") from None
         raise NetError("Ubiquiti kept rate-limiting the requests - try again in a minute.")
+
+    def send(self, method, path, body=None, key=None, timeout=30):
+        """A change through the Network integration API (guest SSIDs - guestnet.py). Errors say what UniFi answered."""
+        req = urllib.request.Request(UNIFI_API + path, data=json.dumps(body).encode() if body is not None else None, method=method,
+                                     headers={"X-API-Key": key or self.key, "Accept": "application/json", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                raw = r.read()
+                return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as e:
+            detail = e.read()[:400].decode("utf-8", "replace")
+            try:
+                detail = json.loads(detail).get("message") or detail
+            except (ValueError, AttributeError):
+                pass
+            hint = {401: " (check the API key)", 403: " (the key can't change this console - save a local API key for it on Admin > Integrations)",
+                    404: " (this console's UniFi Network may be older than 10.0, which has no API for Wi-Fi networks)"}.get(e.code, "")
+            raise NetError(f"UniFi answered HTTP {e.code}{hint}: {str(detail)[:200]}") from None
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise NetError(f"Couldn't reach Ubiquiti: {getattr(e, 'reason', e)}") from None
 
     def _all(self, path):
         out, token = [], None
@@ -762,6 +784,94 @@ class Ubnt:
                         entry["integration_error"] = str(e)
                 out["consoles"].append(entry)
         return out
+
+    # ---- guest SSIDs (guestnet.py): a guest Wi-Fi on a client's UniFi access points, on the MikroTik's guest VLAN ------
+    DEMO_GUEST = {}   # dev mode: {site id: {"networks": {...}, "wifi": {...}}}
+
+    def _integration_site(self, site_id):
+        """(client, key, base path, integration site id) for one of our net_sites rows - through the cloud connector, with
+        the console's local API key when one is saved (it can change consoles the Site Manager account doesn't own)."""
+        s = self.db.one("SELECT s.*, a.kind FROM net_sites s JOIN net_accounts a ON a.id=s.account_id WHERE s.id=?", (site_id,))
+        if not s or s["kind"] != "unifi":
+            raise NetError("That UniFi site is gone - sync the UniFi connection.")
+        a = self._unifi_account(s["account_id"])
+        cl = self.client(a)
+        if cl.demo:
+            return cl, None, None, None
+        host = next((h.get("id") for h in cl.hosts() if h.get("id") and h.get("id") in site_id), None)
+        if not host:
+            raise NetError("This site's console isn't in the UniFi connection any more.")
+        key = (self._secret(a).get("local_keys") or {}).get(host)
+        base = f"/v1/connector/consoles/{urllib.parse.quote(host)}/proxy/network/integration/v1/sites"
+        isites = (cl._call(base, {"limit": "200"}, timeout=25, key=key) or {}).get("data") or []
+        isite = next((x for x in isites if s["internal"] and x.get("internalReference") == s["internal"]), None) or \
+            next((x for x in isites if x.get("name") == s["name"]), None)
+        if not isite:
+            raise NetError(f"Couldn't find the site {s['name']} on its console.")
+        return cl, key, f"{base}/{urllib.parse.quote(str(isite['id']))}", isite["id"]
+
+    def guest_ssid(self, site_id, want, prev):
+        """Make / update a guest SSID on a UniFi site: want = {label, ssid, security ('open'/'psk'), passphrase, vlan};
+        prev = what an earlier run made ({network_id, wifi_id, made_network}). A VLAN-only network for the guest VLAN is
+        reused when the site has one, else made (and only then removed later). Returns the new prev."""
+        cl, key, base, _ = self._integration_site(site_id)
+        sec = {"type": "OPEN"} if want["security"] != "psk" else {"type": "WPA2_PERSONAL", "passphrase": want["passphrase"], "pmfMode": "OPTIONAL",
+                                                                  "fastRoamingEnabled": False, "groupRekeyIntervalSeconds": 3600}
+        if cl.demo:
+            d = self.DEMO_GUEST.setdefault(site_id, {"networks": {}, "wifi": {}})
+            nid = (prev or {}).get("network_id") or f"net-{want['vlan']}"
+            d["networks"][nid] = want["vlan"]
+            wid = (prev or {}).get("wifi_id") or f"wifi-{len(d['wifi']) + 1}"
+            d["wifi"][wid] = {"ssid": want["ssid"], "security": sec["type"], "vlan": want["vlan"]}
+            return {"network_id": nid, "wifi_id": wid, "made_network": (prev or {}).get("made_network", True)}
+        prev = dict(prev or {})
+        wifi = (cl._call(f"{base}/wifi/broadcasts", {"limit": "200"}, timeout=25, key=key) or {}).get("data") or []
+        mine = next((w for w in wifi if w.get("id") == prev.get("wifi_id")), None)
+        clash = next((w for w in wifi if w.get("name") == want["ssid"] and w is not mine), None)
+        if clash:   # checked before anything is made, so a refused run leaves the site as it was
+            raise NetError(f"This site already has a Wi-Fi named {want['ssid']} that TikManager didn't make - pick another guest SSID")
+        nets = (cl._call(f"{base}/networks", {"limit": "200"}, timeout=25, key=key) or {}).get("data") or []
+        net = next((n for n in nets if n.get("id") == prev.get("network_id") and n.get("vlanId") == want["vlan"]), None) or \
+            next((n for n in nets if n.get("vlanId") == want["vlan"]), None)
+        if prev.get("network_id") and prev.get("made_network") and (not net or net.get("id") != prev["network_id"]):   # VLAN changed: drop ours
+            try:
+                cl.send("DELETE", f"{base}/networks/{urllib.parse.quote(prev['network_id'])}?force=false", key=key)
+            except NetError:
+                pass
+            prev["made_network"] = False
+        if net:
+            made = prev.get("made_network") and net.get("id") == prev.get("network_id")
+        else:
+            net = cl.send("POST", f"{base}/networks", {"management": "UNMANAGED", "name": want["label"][:60], "enabled": True, "vlanId": want["vlan"]}, key=key)
+            made = True
+        body = {"type": "STANDARD", "name": want["ssid"], "enabled": True, "hideName": False, "clientIsolationEnabled": True,
+                "multicastToUnicastConversionEnabled": True, "uapsdEnabled": False, "advertiseDeviceName": False, "arpProxyEnabled": True,
+                "bssTransitionEnabled": True, "bandSteeringEnabled": True, "broadcastingFrequenciesGHz": [2.4, 5],
+                "network": {"type": "SPECIFIC", "networkId": net["id"]}, "securityConfiguration": sec}
+        if mine:
+            cl.send("PUT", f"{base}/wifi/broadcasts/{urllib.parse.quote(mine['id'])}", body, key=key)
+            wid = mine["id"]
+        else:
+            wid = (cl.send("POST", f"{base}/wifi/broadcasts", body, key=key) or {}).get("id")
+        return {"network_id": net["id"], "wifi_id": wid, "made_network": bool(made)}
+
+    def guest_ssid_remove(self, site_id, prev):
+        """Remove the guest SSID (and the VLAN network, if TikManager made it) - nothing else on the site."""
+        cl, key, base, _ = self._integration_site(site_id)
+        if cl.demo:
+            d = self.DEMO_GUEST.get(site_id) or {"networks": {}, "wifi": {}}
+            d["wifi"].pop((prev or {}).get("wifi_id"), None)
+            if (prev or {}).get("made_network"):
+                d["networks"].pop(prev.get("network_id"), None)
+            return
+        for path, on in ((f"wifi/broadcasts/{prev.get('wifi_id')}", prev.get("wifi_id")), (f"networks/{prev.get('network_id')}", prev.get("made_network"))):
+            if not on:
+                continue
+            try:
+                cl.send("DELETE", f"{base}/{urllib.parse.quote(path)}?force=false", key=key)
+            except NetError as e:
+                if "HTTP 404" not in str(e):   # already gone is fine
+                    raise
 
     # ---- local API keys: for consoles the Site Manager account doesn't own -----------------------------------------
     # The Site Manager cloud connector gates on console ownership (a 403 "not the owner of this host"), so a console

@@ -1348,3 +1348,4 @@ td.rp-good { color: var(--good); font-weight: 600; } td.rp-warn { color: var(--w
 .gn-design { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); gap: 18px; align-items: start; }
 .gn-preview { width: 100%; height: 560px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
 @media (max-width: 900px) { .gn-design { grid-template-columns: 1fr; } }
+.gn-unifi { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }

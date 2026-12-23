@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.17 - 2026-12-22
+
+- **Guest networks on UniFi access points.** A guest network with a VLAN can now also be broadcast from the client's
+  UniFi sites: tick them under the guest VLAN (Router Wizard > Guest network). TikManager adds the guest SSID - with the
+  same password, and client isolation on - to each site, tagged with the guest VLAN, so UniFi guests get the MikroTik's
+  guest network: its subnet, firewall, speed limits, splash page and Front desk.
+  - It uses the site's existing network for that VLAN if there is one, otherwise makes a VLAN-only one. Removing the
+    guest network (or unticking a site) takes off the SSID, and the VLAN network only if TikManager made it.
+  - A site that already has a Wi-Fi with that name is left alone and says so. A site that can't be changed shows
+    UniFi's answer, and is tried again every few minutes.
+  - Needs UniFi Network 10 or newer on the console. A console your UniFi account doesn't own needs a local API key
+    (Admin > Integrations > UniFi & UISP). The switches between the access points and the MikroTik must carry the VLAN.
+
 ## 4.42.0-beta.16 - 2026-12-22
 
 - **Guest networks (Router Wizard > Guest network).** Set up guest Wi-Fi on a client's MikroTiks (all of them, new ones

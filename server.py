@@ -189,7 +189,7 @@ wgbuilds = WgBuilds(db, poller.client, backups)   # Router Wizard > WireGuard Bu
 ipsecbuilds = IpsecBuilds(db, poller.client, backups, backups.vault)   # Router Wizard > IPsec Tunnel: MikroTik to any-brand far end
 mplsbuilds = MplsBuilds(db, poller.client, backups)   # Router Wizard > MPLS (VPLS): experimental L2 pseudowire between two routers
 mplscores = MplsCores(db, poller.client, backups)   # Router Wizard > MPLS Core: experimental OSPF+LDP backbone across routers
-scanacc = ScanAccess(db, poller.client, KEY, derive)
+scanacc = ScanAccess(db, poller.client, KEY, derive)   # Router Wizard > Scanner access: read-only REST login for ConnectSecure & co
 GUEST_PREVIEWS = {}   # token -> (expires, html): splash page previews for the designer (Router Wizard > Guest network)
 
 
@@ -198,7 +198,6 @@ def guest_page_url(gid, name):
     return f"{settings.public_url.rstrip('/')}/guest-pages/{gid}/{derive(KEY, f'guest-pages:{gid}')}/{name}"
 
 
-guestnets = GuestNets(db, poller.client, backups.vault, guest_page_url)   # Router Wizard > Guest network + the Front desk page   # Router Wizard > Scanner access: read-only REST login for ConnectSecure & co
 logfwd = LogForwards(db, poller.client)   # Router Wizard > Log forwarding: router logs to a client's SIEM / MDR
 dualwanbuilds = DualWanBuilds(db, poller.client, backups)   # Router Wizard > Dual-WAN: experimental failover between two WAN uplinks
 routingbuilds = routingbuild.RoutingBuilds(db, poller.client, backups, backups.vault, protect=settings.wg_network,   # Router Wizard > BGP / OSPF / Route Filter (experimental)
@@ -226,6 +225,7 @@ alerts.remote = remote   # unusual remote-access connections (new address, a key
 offsite = OffsiteBackup(db, settings, integ)   # backups to your own FTPS / FTP / WebDAV storage
 alerts.offsite = offsite
 unifi = Ubnt(db, backups.vault, settings)   # UniFi + UISP connections: sites and devices, each site assigned to a client
+guestnets = GuestNets(db, poller.client, backups.vault, guest_page_url, unifi, NetError)   # Router Wizard > Guest network (+ UniFi SSIDs) + the Front desk page
 alerts.unifi = unifi
 ipreqs = IpRequests(db, ipam, None, settings.public_url)   # IP address requests (mailer set once it exists, below)
 ipam.unifi = unifi   # IPAM sync also places a client's UniFi / UISP devices by their LAN IP
@@ -2573,6 +2573,11 @@ class Handler(BaseHTTPRequestHandler):
             self.require(tech=True)
             return self.json({"items": [guestnets.public(r) for r in db.q("SELECT * FROM guest_networks ORDER BY id")],
                               "sessions": guestnet.SESSIONS, "defaults": guestnet.DEFAULT_SPLASH})
+        if path == "/api/guest-networks/unifi-sites":   # a client's UniFi sites that can broadcast its guest SSID
+            self.require(tech=True)
+            org = int(q.get("org_id") or 0)
+            return self.json({"sites": [{"id": x["id"], "name": x["name"], "console": x["console"], "has_gateway": x["has_gateway"], "devices": x["devices"]}
+                                        for x in unifi.sites("s.org_id=? AND a.kind='unifi'", (org,))]})
         if m := re.fullmatch(r"/api/guest-networks/preview/([A-Za-z0-9_-]{20,})", path):   # the designer's preview frame
             self.require(tech=True)
             hit = GUEST_PREVIEWS.get(m.group(1))

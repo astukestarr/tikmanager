@@ -243,6 +243,7 @@ CREATE TABLE IF NOT EXISTS guest_networks (          -- Router Wizard > Guest ne
   user_down INTEGER, user_up INTEGER, total_down INTEGER, total_up INTEGER,   -- Mbit/s, 0 = no limit
   splash TEXT,                                       -- JSON design of the splash page (guestnet.render)
   all_routers INTEGER NOT NULL DEFAULT 1, device_ids TEXT,
+  unifi_sites TEXT, unifi_state TEXT,                -- UniFi sites (net_sites ids) broadcasting the guest SSID on the guest VLAN; JSON {site: {ok, network_id, wifi_id, made_network, rev}}
   rev INTEGER NOT NULL DEFAULT 1,                    -- bumped on every change; a router whose state has an older rev is re-applied
   state TEXT, status TEXT NOT NULL DEFAULT 'active', -- state: JSON {device_id: {ok, at, error, notes, rev}}; status active / applying / removing
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
@@ -750,6 +751,11 @@ class DB:
                              ("watch", "INTEGER NOT NULL DEFAULT 0"), ("scan", "INTEGER NOT NULL DEFAULT 0"), ("scan_at", "REAL")):
                 if col not in scols:
                     c.execute(f"ALTER TABLE ipam_subnets ADD COLUMN {col} {ddl}")
+        if "guest_networks" in tables:   # 4.42: guest SSID on UniFi access points
+            gcols = {r[1] for r in c.execute("PRAGMA table_info(guest_networks)")}
+            for col in ("unifi_sites", "unifi_state"):
+                if col not in gcols:
+                    c.execute(f"ALTER TABLE guest_networks ADD COLUMN {col} TEXT")
         if "log_forwards" in tables:   # 4.42: encrypted (TLS) log forwarding
             if "check_cert" not in {r[1] for r in c.execute("PRAGMA table_info(log_forwards)")}:
                 c.execute("ALTER TABLE log_forwards ADD COLUMN check_cert INTEGER NOT NULL DEFAULT 1")

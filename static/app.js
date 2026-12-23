@@ -8336,6 +8336,7 @@ function gnStatus(meta, g) {
       <div class="kv"><span>Client</span><span>${esc(g.org)}</span></div>
       <div class="kv"><span>Wi-Fi</span><span>${g.wifi ? `<b>${esc(g.ssid)}</b> - ${g.security === "psk" ? "password" : "open"}, on the router's own radios` : "-"}</span></div>
       <div class="kv"><span>VLAN</span><span>${g.vlan ? `${g.vlan} on ${esc(g.vlan_parent)} - tag it on the ports to the other access points` : "-"}</span></div>
+      ${g.unifi.length ? `<div class="kv"><span>UniFi</span><span>the same SSID on ${g.unifi.length} UniFi site${g.unifi.length === 1 ? "" : "s"}</span></div>` : ""}
       <div class="kv"><span>Guest subnet</span><span class="mono">${esc(g.subnet)}</span></div>
       <div class="kv"><span>DNS</span><span>${g.dns === "router" ? "the router" : esc(g.dns_servers)}</span></div></div><div>
       <div class="kv"><span>Each guest</span><span>${sp(g.user_down)} down, ${sp(g.user_up)} up</span></div>
@@ -8344,7 +8345,10 @@ function gnStatus(meta, g) {
       <div class="kv"><span>Routers</span><span>${g.all_routers ? "all of the client's, new ones too" : `${g.device_ids.length} chosen`}</span></div></div></div></div>
     <div class="card"><h2>Routers</h2>${g.routers.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>State</th>${g.portal === "click" ? "<th>Let through</th>" : ""}</tr></thead><tbody>
       ${g.routers.map((r) => `<tr><td>${esc(r.name)}${r.online ? "" : ` <span class="small muted">(offline)</span>`}</td><td>${gnRouterState(r)}</td>${g.portal === "click" ? `<td>${r.passes || 0}</td>` : ""}</tr>`).join("")}
-      </tbody></table></div>` : `<p class="muted">This client has no approved routers yet.</p>`}</div>`;
+      </tbody></table></div>` : `<p class="muted">This client has no approved routers yet.</p>`}</div>
+    ${g.unifi.length ? `<div class="card"><h2>UniFi access points</h2><div class="table-wrap"><table><thead><tr><th>UniFi site</th><th>Guest SSID</th></tr></thead><tbody>
+      ${g.unifi.map((u) => `<tr><td>${esc(u.name)}</td><td>${u.removing ? `<span class="status warn">${esc(u.error || "being removed")}</span>` : u.ok ? `<span class="status ok">Broadcasting ${esc(g.ssid)} on VLAN ${g.vlan}</span>` : `<span class="status err">${esc(u.error || "not set up yet")}</span>`}</td></tr>`).join("")}
+      </tbody></table></div></div>` : ""}`;
   const say = (t, c = "err") => { $("gnSay").textContent = t; $("gnSay").className = `status ${c}`; };
   const act = async (what, q) => { if (q && !confirm(q)) return; try { await post(`/api/guest-networks/${g.id}/${what}`, {}); go("guestnet", what === "remove" ? "" : String(g.id)); } catch (e) { say(e.message); } };
   $("gnEdit")?.addEventListener("click", () => go("guestnet", `e${g.id}`));
@@ -8356,7 +8360,10 @@ function gnStatus(meta, g) {
 async function gnForm(meta, g) {
   const orgs = await api("/api/orgs");
   if (!orgs.length) { $("main").innerHTML = `<p><a href="#guestnet">← Guest networks</a></p><div class="card"><p class="muted">Add a client first.</p></div>`; return; }
-  const st = { org_id: g ? g.org_id : orgs[0].id, all: g ? !!g.all_routers : true, ids: new Set(g ? g.device_ids : []) };
+  const st = { org_id: g ? g.org_id : orgs[0].id, all: g ? !!g.all_routers : true, ids: new Set(g ? g.device_ids : []), usites: new Set(g ? g.unifi_sites : []) };
+  let usites = [];
+  const loadUsites = async () => { try { usites = (await api(`/api/guest-networks/unifi-sites?org_id=${st.org_id}`)).sites; } catch { usites = []; } };
+  await loadUsites();
   const v = g ? { ...g, password: "", splash: { ...g.splash } } : { name: "Guest Wi-Fi", wifi: 1, ssid: "Guest", security: "psk", password: "", vlan: 0, vlan_parent: "bridge",
     subnet: "10.254.0.0/24", dns: "public", dns_servers: "1.1.1.1,9.9.9.9", portal: "click", session: "1d", user_down: 10, user_up: 3, total_down: 0, total_up: 0, splash: { ...meta.defaults } };
   let cands = [];
@@ -8374,6 +8381,7 @@ async function gnForm(meta, g) {
     v.wifi = $("gnWifi").checked ? 1 : 0;
     if ($("gnSpTitle")) for (const [k, id] of [["title", "gnSpTitle"], ["text", "gnSpText"], ["terms", "gnSpTerms"], ["button", "gnSpBtn"], ["bg", "gnSpBg"], ["accent", "gnSpAcc"]]) v.splash[k] = val(id);
     document.querySelectorAll("[data-gndev]").forEach((c) => c.checked ? st.ids.add(+c.dataset.gndev) : st.ids.delete(+c.dataset.gndev));
+    document.querySelectorAll("[data-gnus]").forEach((c) => c.checked ? st.usites.add(c.dataset.gnus) : st.usites.delete(c.dataset.gnus));
   };
   const draw = () => {
     const click = v.portal === "click", s = v.splash;
@@ -8384,13 +8392,19 @@ async function gnForm(meta, g) {
         <label class="field">Name (for you) <input id="gnName" maxlength="60" value="${esc(v.name)}"></label></div></div>
       <div class="card"><h2>2. Where guests connect</h2>
         <label class="chk"><input type="checkbox" id="gnWifi" ${v.wifi ? "checked" : ""}> A guest Wi-Fi on the router's own radios (hAP, cAP, wAP...)</label>
-        ${v.wifi ? `<div class="grid2"><label class="field">Wi-Fi name (SSID) <input id="gnSsid" maxlength="32" value="${esc(v.ssid)}"></label>
+        ${v.wifi || st.usites.size ? `<div class="grid2"><label class="field">Wi-Fi name (SSID) <input id="gnSsid" maxlength="32" value="${esc(v.ssid)}"></label>
           <label class="field">Security <select id="gnSec"><option value="psk" ${v.security === "psk" ? "selected" : ""}>Password (WPA2 / WPA3)</option><option value="open" ${v.security === "open" ? "selected" : ""}>Open - no password</option></select></label>
           ${v.security === "psk" ? `<label class="field">Wi-Fi password <input id="gnPw" type="password" autocomplete="new-password" maxlength="63" value="${esc(v.password)}" placeholder="${g && g.has_password ? "saved - leave empty to keep it" : "8 to 63 characters"}"></label>` : ""}</div>` : ""}
         <label class="chk"><input type="checkbox" id="gnVlanOn" ${v.vlan ? "checked" : ""}> A guest VLAN, for other access points (UniFi, Aruba...) - their guest SSID tags this VLAN</label>
         ${v.vlan ? `<div class="grid2"><label class="field">VLAN ID <input id="gnVlan" type="number" min="2" max="4094" value="${+v.vlan || ""}"></label>
           <label class="field">On the router's interface <input id="gnParent" maxlength="40" value="${esc(v.vlan_parent || "bridge")}"></label></div>
-          <p class="small muted">Usually the LAN bridge. If the bridge has VLAN filtering on, the VLAN is added to its VLAN table - tag it on the ports to the access points (the router's Ports tab).</p>` : ""}
+          <p class="small muted">Usually the LAN bridge. If the bridge has VLAN filtering on, the VLAN is added to its VLAN table - tag it on the ports to the access points (the router's Ports tab).</p>
+          ${usites.length ? `<div class="gn-unifi"><b>Also broadcast it from UniFi access points</b>
+            <p class="small muted">TikManager adds the guest SSID (with client isolation) to the UniFi sites you tick, tagged with this VLAN, so UniFi guests use this guest network -
+              its subnet, firewall, speed limits, splash page and Front desk. The switches between the access points and the router must carry the VLAN.
+              It needs UniFi Network 10 or newer; a console your UniFi account doesn't own needs a local API key (Admin &gt; Integrations).</p>
+            ${usites.map((x) => `<label class="chk"><input type="checkbox" data-gnus="${esc(x.id)}" ${st.usites.has(x.id) ? "checked" : ""}> ${esc(x.name)}
+              <span class="small muted">${esc(x.console || "")}${x.has_gateway ? " · has a UniFi gateway: the VLAN must reach the MikroTik" : ""}</span></label>`).join("")}</div>` : ""}` : ""}
         <p class="small muted">Routers without radios of their own, or whose radios CAPsMAN manages, need the VLAN.</p></div>
       <div class="card"><h2>3. Guest addresses</h2><div class="grid2">
         <label class="field">Guest subnet <input id="gnSubnet" class="mono" maxlength="18" value="${esc(v.subnet)}"></label>
@@ -8424,13 +8438,14 @@ async function gnForm(meta, g) {
         <p class="small muted">Each router gets the same guest network: its own subnet behind that router's internet connection.</p></div>
       <div class="actions"><button class="btn primary" type="button" id="gnSave">${g ? "Save and apply" : "Create and apply"}</button><span class="status" id="gnSay"></span></div>`;
     const redraw = () => { keep(); draw(); };
-    $("gnOrg")?.addEventListener("change", async (e) => { keep(); st.org_id = +e.target.value; st.ids.clear(); await loadCands(); draw(); });
+    $("gnOrg")?.addEventListener("change", async (e) => { keep(); st.org_id = +e.target.value; st.ids.clear(); st.usites.clear(); await loadCands(); await loadUsites(); draw(); });
     $("gnWifi").addEventListener("change", redraw);
     $("gnSec")?.addEventListener("change", (e) => { keep(); v.security = e.target.value; draw(); });
     $("gnVlanOn").addEventListener("change", (e) => { keep(); v.vlan = e.target.checked ? (v.vlan || 20) : 0; draw(); });
     $("gnDns").addEventListener("change", (e) => { keep(); v.dns = e.target.value; draw(); });
     $("gnPortal").addEventListener("change", (e) => { keep(); v.portal = e.target.value; draw(); });
     $("gnAll").addEventListener("change", (e) => { keep(); st.all = e.target.checked; draw(); });
+    document.querySelectorAll("[data-gnus]").forEach((c) => c.addEventListener("change", redraw));
     ["gnSpTitle", "gnSpText", "gnSpTerms", "gnSpBtn", "gnSpBg", "gnSpAcc"].forEach((id) => $(id)?.addEventListener("input", () => { keep(); refreshPreview(); }));
     $("gnSpNoLogo")?.addEventListener("click", () => { keep(); v.splash.logo = ""; draw(); });
     $("gnSpLogo")?.addEventListener("change", (e) => {
@@ -8442,7 +8457,8 @@ async function gnForm(meta, g) {
     $("gnSave").addEventListener("click", async () => {
       keep(); const say = $("gnSay"); say.textContent = "Saving…"; say.className = "status";
       try {
-        const r = await post("/api/guest-networks", { ...v, id: g ? g.id : null, org_id: st.org_id, all_routers: st.all, device_ids: [...st.ids] });
+        const r = await post("/api/guest-networks", { ...v, id: g ? g.id : null, org_id: st.org_id, all_routers: st.all, device_ids: [...st.ids],
+          unifi_sites: v.vlan ? [...st.usites] : [] });
         go("guestnet", String(r.id));
       } catch (e) { say.textContent = e.message; say.className = "status err"; }
     });

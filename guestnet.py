@@ -14,6 +14,10 @@ permission (client role, or a technician) see the devices on the guest network n
 (a hotspot IP binding of type "bypassed") for a while or until removed. Passes are kept here (table guest_passes) and
 put back whenever the network is re-applied; expired ones are taken off by the sweep.
 
+UniFi access points: a guest network with a VLAN can also be broadcast from the client's UniFi sites (ubnt.guest_ssid):
+the same SSID, with client isolation, tagged with the guest VLAN - so UniFi guests land on the MikroTik's guest network
+(subnet, firewall, speed limits, splash page and front desk all apply). The switches in between must carry the VLAN.
+
 The guest Wi-Fi password is sealed with the vault; the API only says whether one is set.
 """
 import html
@@ -111,8 +115,9 @@ def maker(mac, name):
 
 
 class GuestNets:
-    def __init__(self, db, client_for, vault, page_url):
+    def __init__(self, db, client_for, vault, page_url, unifi=None, net_error=Exception):
         self.db, self.client_for, self.vault, self.page_url = db, client_for, vault, page_url
+        self.unifi, self.net_error = unifi, net_error
         self.busy = set()
         self.lock = threading.Lock()
 
@@ -132,12 +137,20 @@ class GuestNets:
         parent = _clean(b.get("vlan_parent") or "bridge", 40)
         if vlan and not IFNAME.fullmatch(parent):
             raise GuestError("The VLAN's interface must be an interface name such as bridge or ether2.")
+        usites = sorted({str(x) for x in (b.get("unifi_sites") or [])})
+        if usites:
+            ok = {r["id"] for r in self.db.q(f"SELECT s.id FROM net_sites s JOIN net_accounts a ON a.id=s.account_id WHERE a.kind='unifi' AND s.org_id=? "
+                                             f"AND s.id IN ({','.join('?' * len(usites))})", (org, *usites))}
+            if ok != set(usites):
+                raise GuestError("Every UniFi site must be one of this client's UniFi sites.")
+            if not vlan:
+                raise GuestError("UniFi access points carry the guest network on its VLAN - turn on the guest VLAN.")
         ssid = _clean(b.get("ssid"), 32)
-        if wifi and not ssid:
+        if (wifi or usites) and not ssid:
             raise GuestError("Give the guest Wi-Fi a name (SSID).")
         security = "psk" if b.get("security") == "psk" else "open"
         pw = str(b.get("password") or "")
-        if security == "psk" and wifi:
+        if security == "psk" and (wifi or usites):
             if pw and not (8 <= len(pw) <= 63 and all(32 <= ord(c) < 127 for c in pw)):
                 raise GuestError("The Wi-Fi password must be 8-63 ordinary characters (letters, digits, punctuation).")
             if not pw and not has_psk:
@@ -188,10 +201,10 @@ class GuestNets:
             raise GuestError("Pick the routers for the guest network, or All of this client's routers.")
         return {"org_id": org, "name": name, "wifi": int(wifi), "ssid": ssid, "security": security, "password": pw, "vlan": vlan,
                 "vlan_parent": parent, "subnet": str(net), "dns": dns, "dns_servers": ",".join(servers), "portal": portal, "session": session,
-                **speeds, "splash": json.dumps(splash), "all_routers": int(every), "device_ids": json.dumps(ids)}
+                **speeds, "splash": json.dumps(splash), "all_routers": int(every), "device_ids": json.dumps(ids), "unifi_sites": json.dumps(usites)}
 
     COLS = ("name", "wifi", "ssid", "security", "vlan", "vlan_parent", "subnet", "dns", "dns_servers", "portal", "session", "user_down", "user_up",
-            "total_down", "total_up", "splash", "all_routers", "device_ids")
+            "total_down", "total_up", "splash", "all_routers", "device_ids", "unifi_sites")
 
     def save(self, gid, b, user):
         row = self.db.one("SELECT * FROM guest_networks WHERE id=?", (gid,)) if gid else None
@@ -284,6 +297,53 @@ class GuestNets:
         self.db.run("DELETE FROM guest_passes WHERE net_id=? AND device_id=?", (row["id"], dev_id))
         return True
 
+    # --- UniFi access points ----------------------------------------------------------------------------------------
+    def _unifi_set(self, gid, site, st):
+        row = self.db.one("SELECT unifi_state FROM guest_networks WHERE id=?", (gid,))
+        if not row:
+            return
+        cur = json.loads(row["unifi_state"] or "{}")
+        if st is None:
+            cur.pop(site, None)
+        else:
+            cur[site] = st
+        self.db.run("UPDATE guest_networks SET unifi_state=? WHERE id=?", (json.dumps(cur), gid))
+
+    def _unifi_sync(self, row, only_stale=False):
+        """Put the guest SSID on each chosen UniFi site; take it off sites no longer chosen."""
+        if not self.unifi:
+            return
+        want = json.loads(row["unifi_sites"] or "[]") if row["status"] != "removing" else []
+        state = json.loads(row["unifi_state"] or "{}")
+        for site in [s for s in state if s not in want]:
+            self._unifi_drop(row, site, state[site])
+        if not want:
+            return
+        cfg = {"label": f"Guest VLAN {row['vlan']} (TikManager)", "ssid": row["ssid"], "security": row["security"], "vlan": row["vlan"],
+               "passphrase": self.vault.open(row["psk"], row["psk_enc"], f"guestnet:{row['id']}").decode() if row["security"] == "psk" and row["psk"] else ""}
+        for site in want:
+            prev = state.get(site) or {}
+            if only_stale and prev.get("ok") and prev.get("rev") == row["rev"]:
+                continue
+            try:
+                made = self.unifi.guest_ssid(site, cfg, prev)
+                self._unifi_set(row["id"], site, {**made, "ok": True, "error": None, "at": time.time(), "rev": row["rev"]})
+            except (self.net_error, ValueError) as e:
+                self._unifi_set(row["id"], site, {**{k: prev.get(k) for k in ("network_id", "wifi_id", "made_network")}, "ok": False,
+                                                  "error": str(e)[:300], "at": time.time()})
+
+    def _unifi_drop(self, row, site, prev):
+        try:
+            self.unifi.guest_ssid_remove(site, prev or {})
+            self._unifi_set(row["id"], site, None)
+            return True
+        except (self.net_error, ValueError) as e:
+            if "gone" in str(e):   # the site (or its connection) was deleted: nothing left to remove
+                self._unifi_set(row["id"], site, None)
+                return True
+            self._unifi_set(row["id"], site, {**(prev or {}), "ok": False, "removing": True, "error": f"couldn't remove: {e}"[:300], "at": time.time()})
+            return False
+
     def _run(self, gid, fn):
         with self.lock:
             if gid in self.busy:
@@ -310,6 +370,7 @@ class GuestNets:
                     self._remove_from(row, int(dev), router_error)
             for d in want.values():
                 self._apply_one(row, d, router_error)
+            self._unifi_sync(row)
             self.db.run("UPDATE guest_networks SET status='active', last_applied=? WHERE id=?", (time.time(), gid))
             self.db.audit(user, "guest network applied", row["name"], org_id=row["org_id"], detail=f"{len(want)} router(s)")
         self.db.run("UPDATE guest_networks SET status='applying' WHERE id=?", (gid,))
@@ -320,6 +381,8 @@ class GuestNets:
         def run():
             row = self.db.one("SELECT * FROM guest_networks WHERE id=?", (gid,))
             left = [int(dev) for dev in json.loads(row["state"] or "{}") if not self._remove_from(row, int(dev), router_error)]
+            if self.unifi:
+                left += [s for s, st in json.loads(row["unifi_state"] or "{}").items() if not self._unifi_drop(row, s, st)]
             if not left:
                 self.db.run("DELETE FROM guest_networks WHERE id=?", (gid,))
             else:
@@ -349,7 +412,10 @@ class GuestNets:
             want = {d["id"]: d for d in self.targets(row)} if row["status"] == "active" else {}
             todo = [d for i, d in want.items() if d["online"] and not ((state.get(str(i)) or {}).get("ok") and (state.get(str(i)) or {}).get("rev") == row["rev"])]
             gone = [int(i) for i in state if int(i) not in want]
-            if not todo and not gone and row["status"] == "active":
+            ustate = json.loads(row["unifi_state"] or "{}")
+            uwant = json.loads(row["unifi_sites"] or "[]") if row["status"] == "active" else []
+            ustale = any(not (ustate.get(s) or {}).get("ok") or (ustate.get(s) or {}).get("rev") != row["rev"] for s in uwant) or any(s not in uwant for s in ustate)
+            if not todo and not gone and not ustale and row["status"] == "active":
                 continue
 
             def run(row=row, todo=todo, gone=gone):
@@ -357,8 +423,9 @@ class GuestNets:
                     self._remove_from(row, dev, router_error)
                 for d in todo:
                     self._apply_one(row, d, router_error)
-                left = self.db.one("SELECT state FROM guest_networks WHERE id=?", (row["id"],))
-                if row["status"] == "removing" and left and not json.loads(left["state"] or "{}"):
+                self._unifi_sync(row, only_stale=True)
+                left = self.db.one("SELECT state, unifi_state FROM guest_networks WHERE id=?", (row["id"],))
+                if row["status"] == "removing" and left and not json.loads(left["state"] or "{}") and not json.loads(left["unifi_state"] or "{}"):
                     self.db.run("DELETE FROM guest_networks WHERE id=?", (row["id"],))
             self._run(row["id"], run)
 
@@ -458,4 +525,10 @@ class GuestNets:
         org = self.db.one("SELECT name FROM orgs WHERE id=?", (row["org_id"],))
         out["org"] = org["name"] if org else "?"
         out["busy"] = row["id"] in self.busy
+        out["unifi_sites"] = json.loads(row["unifi_sites"] or "[]")
+        ust = json.loads(row["unifi_state"] or "{}")
+        snames = {s["id"]: s["name"] for s in self.db.q("SELECT id, name FROM net_sites WHERE org_id=?", (row["org_id"],))}
+        keep = ("ok", "error", "at", "removing")
+        out["unifi"] = [{"id": s, "name": snames.get(s, s), **{k: (ust.get(s) or {}).get(k) for k in keep}, **({} if s in ust else {"error": "not set up yet"})}
+                        for s in sorted(set(out["unifi_sites"]) | set(ust), key=lambda s: snames.get(s, s).lower())]
         return out
