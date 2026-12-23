@@ -152,14 +152,16 @@ class Oidc:
         except urllib.error.URLError as e:
             raise AuthError(f"Couldn't reach the OIDC provider: {e.reason}") from None
         c = self._verify(tokens.get("id_token") or "", pending["nonce"])
-        email = str(c.get("email") or c.get("preferred_username") or "").lower()
-        if not email:
-            raise AuthError("The OIDC provider didn't return an email address (add the 'email' scope/claim).")
-        if "email_verified" in c and not c.get("email_verified"):
-            raise AuthError("Your email address isn't verified with the identity provider.")
+        # Only the 'email' claim counts as an address - a username can be anything the person typed. And it's trusted to
+        # find or create a TikManager account only when the provider says it checked it (email_verified): on a provider
+        # where people can sign themselves up, an unchecked address could be anyone's. Someone already linked by their
+        # subject id signs in either way (sso_callback decides).
+        email = str(c.get("email") or "").strip().lower()
         if not c.get("sub"):
             raise AuthError("The OIDC provider didn't say who signed in (no subject in the token).")
-        return {"email": email, "name": c.get("name") or c.get("preferred_username") or email,
+        verified = c.get("email_verified") is True or str(c.get("email_verified")).lower() == "true"
+        return {"email": email, "email_verified": bool(email) and verified,
+                "name": c.get("name") or c.get("preferred_username") or email,
                 "sub": str(c["sub"]), "provider": "oidc"}, pending["return_to"]
 
     def _verify(self, idt: str, nonce: str) -> dict:

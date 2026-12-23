@@ -5478,7 +5478,23 @@ class Handler(BaseHTTPRequestHandler):
         admins = {x.strip().lower() for x in settings.tech_admins.split(",") if x.strip()}
         domains = {x.strip().lower().lstrip("@") for x in settings.tech_domains.split(",") if x.strip()}
         # the account is tied to the IdP's permanent subject id: a renamed/reused email never inherits the account
-        user = db.one("SELECT * FROM users WHERE sso_provider=? AND entra_oid=?", (provider, sub)) or db.one("SELECT * FROM users WHERE email=?", (email,))
+        user = db.one("SELECT * FROM users WHERE sso_provider=? AND entra_oid=?", (provider, sub))
+        if user:
+            email = user["email"]
+        else:
+            # Not linked yet: the address decides which account (or whether a technician account is made). From a
+            # general OIDC provider that's only trusted when the provider verified it - otherwise anyone who can
+            # register there as admin@yourcompany could take that account. (Microsoft: addresses are the tenant's own.)
+            if provider == "oidc" and not who.get("email_verified"):
+                why = "no email address" if not email else "an email address it hasn't verified"
+                db.audit(email, "sign-in refused (oidc: unverified email)", ip=self.client_ip())
+                secev.record("tikmanager", "login_failed", email, self.client_ip(), "oidc", f"the provider sent {why}")
+                return self.send(403, ("<!doctype html><title>TikManager</title><meta name=viewport content='width=device-width'>"
+                                       f"<p>Your sign-in provider sent {html.escape(why)}, so TikManager can't tell which account is "
+                                       "yours. Ask whoever runs it to mark your email address as verified (and to include the "
+                                       "<b>email</b> scope), then try again.</p><p><a href='/login'>Back</a></p>").encode(),
+                                 "text/html; charset=utf-8")
+            user = db.one("SELECT * FROM users WHERE email=?", (email,)) if email else None
         # Client (customer) users may use SSO only when it's turned on for clients and the account is set up for it.
         if user and user["kind"] == "client":
             client_ok = (provider == "microsoft" and settings.client_ms_mode in ("guest", "multi")) or \
@@ -5508,6 +5524,7 @@ class Handler(BaseHTTPRequestHandler):
                                  "Reset sign-in for it on Admin > Technicians.")
         if user and not user["entra_oid"]:
             db.run("UPDATE users SET entra_oid=?, sso_provider=? WHERE id=?", (sub, provider, user["id"]))
+            db.audit(email, f"account linked to its {provider} sign-in (first sign-in)", ip=self.client_ip())
         if not user:
             if email not in admins and email.split("@")[-1] not in domains:
                 db.audit(email, "sign-in refused (not a technician)", ip=self.client_ip())

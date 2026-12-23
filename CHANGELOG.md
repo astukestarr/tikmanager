@@ -3,6 +3,22 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.41.0-beta.3 - 2026-12-22
+
+A security fix for sign-in through an OIDC provider (Pocket ID, Authentik, Keycloak, Okta and the like). Microsoft
+sign-in isn't affected.
+
+- **TikManager only trusts an email address the provider has verified.** An OIDC sign-in that isn't linked to a
+  TikManager account yet is matched to one by its email address, and a staff-domain address can create a technician
+  account. Until now, an unverified address - or a user name that looked like one - was enough. On a provider where
+  people can register themselves, someone could have signed up as your administrator's address and signed in as them.
+  Now the provider has to send the **email** claim with **email_verified** true.
+- **People who already sign in through your provider aren't affected** - once linked, an account is recognised by its
+  permanent id at the provider, not its address.
+- **Before upgrading,** if your provider doesn't verify addresses by default, mark the addresses of anyone who hasn't
+  signed in to TikManager yet as verified there (in Pocket ID: edit the user and tick *Email verified*). They're told
+  what to ask for if theirs isn't.
+
 ## 4.41.0-beta.2 - 2026-12-22
 
 A security fix. There's nothing you need to do after upgrading.
