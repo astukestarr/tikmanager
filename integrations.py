@@ -57,6 +57,26 @@ def norm(name):
     return " ".join(w for w in n.split() if w not in ("inc", "llc", "ltd", "co", "corp", "corporation", "company", "the", "pc", "pllc"))
 
 
+# Where each integration sends its saved secrets: change any "to" field and the "secrets" must be typed again
+# (Integrations._same_destination). Integrations that only talk to one fixed service (Teams, GitHub, IPinfo,
+# Cloudflare) aren't listed. Encryption passphrases never leave the server, so they aren't either.
+_STORE = ("host", "port", "url", "s3_endpoint", "s3_region", "s3_bucket", "az_account", "az_endpoint")
+_STORE_SECRETS = ("password", "s3_secret_key", "az_sas", "az_key", "g_sa_json")
+DESTINATION = {
+    "cw": {"to": ("site",), "secrets": ("private_key",)},
+    "itg": {"to": ("region",), "secrets": ("api_key",)},
+    "mail": {"to": ("provider", "host", "port", "tenant_id", "client_id"), "secrets": ("client_secret", "password")},
+    "offsite": {"to": ("kind",) + _STORE, "secrets": _STORE_SECRETS},
+    "archive": {"to": ("dest",) + _STORE, "secrets": _STORE_SECRETS},
+}
+SECRET_NAMES = {"private_key": "private key", "api_key": "API key", "client_secret": "client secret", "password": "password",
+                "s3_secret_key": "S3 secret key", "az_sas": "SAS token", "az_key": "storage key",
+                "g_sa_json": "service account key"}
+PLACE_NAMES = {"site": "site", "region": "region", "provider": "how it sends", "host": "server", "port": "port",
+               "tenant_id": "tenant", "client_id": "app (client) id", "url": "address", "s3_endpoint": "S3 endpoint",
+               "s3_region": "S3 region", "s3_bucket": "bucket", "az_account": "storage account", "az_endpoint": "Azure endpoint"}
+
+
 class Integrations:
     def __init__(self, db, vault, s):
         self.db, self.vault, self.s = db, vault, s
@@ -99,12 +119,16 @@ class Integrations:
 
     def save(self, kind, data):
         c = self._raw(kind)
+        before = self.config(kind)   # what it connects to now (with defaults), to spot a changed destination
+        entered = set()
         for k, secret in FIELDS[kind].items():
             if k not in data:
                 continue
             v = str(data.get(k) or "").strip()[:8000 if k == "g_sa_json" else 4000 if k in ("show_types", "webhook") else 300]
             if secret and not v:
                 continue   # blank = keep the saved secret
+            if secret:
+                entered.add(k)
             c[k] = v
         for k in data.get("clear") or []:
             if k in FIELDS[kind]:
@@ -113,6 +137,7 @@ class Integrations:
             c["site"] = re.sub(r"^https?://", "", c["site"]).strip("/")
             if not re.fullmatch(r"[A-Za-z0-9.-]+", c["site"]):
                 raise ValueError("The site is a host name like api-na.myconnectwise.net.")
+        self._same_destination(kind, before, c, entered)
         if kind == "teams" and c.get("webhook") and c["webhook"] != "demo":
             u = urllib.parse.urlparse(c["webhook"])
             if u.scheme != "https" or not (u.hostname or "").endswith((".logic.azure.com", ".powerplatform.com", ".webhook.office.com")):
@@ -124,6 +149,27 @@ class Integrations:
         blob, enc = self.vault.seal(json.dumps(c).encode(), f"integration:{kind}")
         self.db.set_setting(f"integration_{kind}", json.dumps({"data": base64.b64encode(blob).decode(), "enc": enc}))
         self._cache.clear()
+
+    @staticmethod
+    def _same_destination(kind, before, after, entered):
+        """A saved password or key is only ever sent where it was saved for. Changing where it goes (host, URL, account
+        ...) without typing it again would let anyone who may edit the settings - but can never read the secret - send
+        it to a server of their own, so that's refused."""
+        dest = DESTINATION.get(kind)
+        if not dest:
+            return
+        moved = [k for k in dest["to"] if str(before.get(k) or "").strip().lower() != str(after.get(k) or "").strip().lower()]
+        if not moved:
+            return
+        kept = [k for k in dest["secrets"] if before.get(k) and after.get(k) and k not in entered]
+        if kept and moved[0] in ("kind", "dest"):   # another kind of storage: the old service's secrets are no use to it
+            for k in kept:
+                after.pop(k, None)
+        elif kept:
+            names = " and ".join(SECRET_NAMES.get(k, k) for k in kept)
+            where = ", ".join(PLACE_NAMES.get(k, k) for k in moved)
+            raise ValueError(f"You changed where this connects ({where}) - type the {names} again. A saved "
+                             "secret is never sent to a new address.")
 
     # --- HTTP -------------------------------------------------------------------------------------------------
     @staticmethod

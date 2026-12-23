@@ -3,6 +3,22 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.41.0-beta.2 - 2026-12-22
+
+A security fix. There's nothing you need to do after upgrading.
+
+- **Saved passwords and keys only go where they were saved for.** Integration settings never show a saved secret, but
+  until now someone who could edit them could point an integration at a server of their own, leave the secret blank,
+  and TikManager would send the saved one there. Now, if you change where an integration connects, you're asked to
+  type its secret again:
+  - **Email (SMTP or Microsoft 365):** the server, port, tenant or app id.
+  - **ConnectWise:** the site. **IT Glue:** the region.
+  - **Off-site backup and log archive:** the server, address, S3 endpoint/region/bucket or Azure account.
+  - **UISP:** the address.
+  - **Webhooks:** the host. Their saved header values and signing secret have to be typed again (a new path on the
+    same host is fine).
+  Switching an off-site backup or archive to a different kind of storage simply drops the old service's secrets.
+
 ## 4.41.0-beta.1 - 2026-12-22
 
 A street-level map of your locations. There's nothing you need to do after upgrading.

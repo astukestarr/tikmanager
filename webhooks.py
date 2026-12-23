@@ -51,6 +51,11 @@ def resolve(url: str):
     return u, infos[0][4][0]
 
 
+def _dest(url):
+    """scheme://host:port of a webhook URL, lower case."""
+    u = urllib.parse.urlparse(str(url or ""))
+    return f"{u.scheme}://{(u.hostname or '').lower()}:{u.port or ''}"
+
 def check_url(url: str) -> str:
     resolve(url)
     return url.strip()
@@ -150,6 +155,7 @@ class Webhooks:
             if not url:
                 raise WebhookError("Paste the webhook URL.")
         check_url(url)
+        moved = bool(old.get("url")) and _dest(old["url"]) != _dest(url)   # saved header values / secret go only where they were saved for
         headers = dict(old.get("headers") or {})
         if "headers" in b:   # "Name: value" lines; a line "Name:" with no value keeps the saved value
             new = {}
@@ -162,13 +168,21 @@ class Webhooks:
                     raise WebhookError(f"Not a header name: {k}")
                 if "\n" in v or "\r" in v:
                     raise WebhookError("Header values can't contain line breaks.")
+                if not v and headers.get(k) and moved:
+                    raise WebhookError(f"You changed the webhook's address - type the {k} header's value again. "
+                                       "Saved values are never sent to a new address.")
                 new[k] = v[:1000] or headers.get(k, "")
             headers = new
+        elif moved and headers:
+            raise WebhookError("You changed the webhook's address - type its headers again. Saved values are never sent to a new address.")
         secret = old.get("secret", "")
         if b.get("secret_clear"):
             secret = ""
         elif str(b.get("secret") or ""):
             secret = str(b["secret"])[:200]
+        elif secret and moved:
+            raise WebhookError("You changed the webhook's address - type the signing secret again (or clear it). "
+                               "A saved secret is never sent to a new address.")
         kinds = [k for k in b.get("kinds") or [] if k in kinds_known]
         method = b.get("method") if b.get("method") in ("POST", "PUT", "GET") else "POST"
         body = str(b.get("body") or "")[:4000]

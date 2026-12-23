@@ -57,6 +57,11 @@ def plain(v, n=80):
 KINDS = {"unifi": "UniFi", "uisp": "UISP"}
 
 
+def _host(url):
+    """scheme://host:port of a URL, lower case - what decides where a request (and its token) goes."""
+    u = urllib.parse.urlparse(str(url or ""))
+    return f"{u.scheme}://{(u.hostname or '').lower()}:{u.port or ''}"
+
 class NetError(Exception):
     pass
 
@@ -374,6 +379,9 @@ class Ubnt:
         if not sec.get("key"):
             raise ValueError("Paste the API key." if kind == "unifi" else "Paste the UISP API token.")
         url = UispClient.check_url(url) if kind == "uisp" else None
+        if old and not key and old["kind"] == "uisp" and _host(old["url"]) != _host(url):
+            # the saved token only ever goes where it was saved for - not to a new address someone typed
+            raise ValueError("You changed the UISP address - paste the API token again. A saved token is never sent to a new address.")
         if kind == "uisp" and not (self.s.dev and sec["key"] == "demo"):
             uc = UispClient(url, sec["key"])
             uc.public_ip()   # refuse localhost / LAN / link-local addresses before saving anything
