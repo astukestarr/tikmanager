@@ -2604,6 +2604,15 @@ class Handler(BaseHTTPRequestHandler):
             where, args = self.org_scope(s, column="g.org_id")
             rows = db.q(f"SELECT g.* FROM guest_networks g WHERE g.portal='click' AND g.status='active' AND {where} ORDER BY g.name", args)
             return self.json({"items": [guestnets.public(r, full=False) for r in rows], "hours": guestnet.PASS_HOURS})
+        if m := re.fullmatch(r"/api/guest-networks/(\d+)/sign", path):   # printable sign: Wi-Fi name, password, QR code
+            s = self.require()
+            row = self._front_desk_net(s, int(m.group(1)), write=True)   # it shows the password: Front desk staff, or technicians who manage configurations
+            try:
+                page = guestnets.sign(row, q.get("layout") or "page", q.get("password") != "0")
+            except GuestError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "guest Wi-Fi sign opened", row["ssid"], self.client_ip(), detail=row["name"], org_id=row["org_id"])
+            return self.send(200, page.encode(), "text/html; charset=utf-8", headers=(("Cache-Control", "no-store"),))
         if m := re.fullmatch(r"/api/front-desk/(\d+)/(\d+)/hosts", path):
             s = self.require()
             row = self._front_desk_net(s, int(m.group(1)))

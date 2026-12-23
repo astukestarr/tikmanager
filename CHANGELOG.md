@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.19 - 2026-12-22
+
+- **Printable guest Wi-Fi sign.** A guest network's page and the Front desk page have **Print a sign**: a page with the
+  Wi-Fi name, the password and a QR code - guests point their phone's camera at it and join, no typing. Pick one big sign
+  (wall, door, reception) or four cards to cut out (rooms, tables, desk stands), and whether to print the password as
+  well (for laptops and devices without a camera). The sign uses the splash page's colour and logo.
+  - It's the one place TikManager shows a guest Wi-Fi password, so only Front desk staff and technicians allowed to
+    change router configuration can open it, and each time it's opened goes in the audit log.
+  - When you change the password, print new signs.
+
 ## 4.42.0-beta.18 - 2026-12-22
 
 - **Splash page library.** In the guest network's splash page designer, **Choose a design** opens ready-made designs

@@ -1,0 +1,33 @@
+/* printable guest Wi-Fi sign (guestnet.GuestNets.sign) */
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.4 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #111827; background: #e5e7eb; }
+.bar { display: flex; gap: 14px; align-items: center; padding: 10px 16px; background: #111827; color: #e5e7eb; font-size: 13px; }
+.bar button { font: inherit; font-weight: 600; padding: 6px 16px; border: 0; border-radius: 6px; cursor: pointer; }
+main { margin: 20px auto; background: #fff; width: 8.27in; min-height: 10.6in; padding: .45in; }
+.sign { position: relative; text-align: center; border: 2px solid #d1d5db; border-radius: 18px; padding: .5in .45in .4in; overflow: hidden; break-inside: avoid; }
+.band { position: absolute; left: 0; top: 0; width: 100%; height: 14px; }
+.logo { max-height: 1in; max-width: 60%; margin: 0 auto 10px; display: block; }
+h1 { font-size: 40px; margin: 6px 0 18px; letter-spacing: -.01em; }
+.qr svg { width: 3.3in; height: 3.3in; }
+.cred { margin: 12px auto 0; max-width: 90%; }
+.cred span { display: block; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: #6b7280; }
+.cred b { display: block; font-size: 30px; word-break: break-all; }
+.cred b.pw { font-family: Consolas, "DejaVu Sans Mono", monospace; letter-spacing: .04em; }
+ol { text-align: left; display: inline-block; margin: 22px auto 0; padding-left: 1.3em; font-size: 17px; color: #374151; }
+ol li { margin: 4px 0; }
+/* four cards to cut out */
+.l-cards main { display: grid; grid-template-columns: 1fr 1fr; gap: .3in; align-content: start; }
+.l-cards .sign { border-style: dashed; padding: .3in .2in .2in; border-radius: 12px; }
+.l-cards h1 { font-size: 22px; margin: 4px 0 8px; }
+.l-cards .logo { max-height: .5in; margin-bottom: 4px; }
+.l-cards .qr svg { width: 1.9in; height: 1.9in; }
+.l-cards .cred b { font-size: 17px; }
+.l-cards .cred span { font-size: 10px; }
+.l-cards ol { font-size: 11.5px; margin-top: 10px; }
+@media print {
+  @page { margin: .4in; }
+  body { background: #fff; }
+  .noprint { display: none; }
+  main { margin: 0; width: auto; min-height: 0; padding: 0; }
+  .band, .sign { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

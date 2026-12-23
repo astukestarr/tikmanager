@@ -18,7 +18,9 @@ UniFi access points: a guest network with a VLAN can also be broadcast from the 
 the same SSID, with client isolation, tagged with the guest VLAN - so UniFi guests land on the MikroTik's guest network
 (subnet, firewall, speed limits, splash page and front desk all apply). The switches in between must carry the VLAN.
 
-The guest Wi-Fi password is sealed with the vault; the API only says whether one is set.
+The guest Wi-Fi password is sealed with the vault; the API only says whether one is set. The one place it's shown is
+the printable sign (sign(): the name, the password and a QR code phones join with), because that's what the sign is for -
+opening one is audit-logged.
 """
 import html
 import ipaddress
@@ -27,6 +29,8 @@ import re
 import threading
 import time
 import traceback
+
+import qrgen
 
 TUNNEL = ipaddress.ip_network("10.77.0.0/16")   # TikManager's own tunnel range
 SESSIONS = {"1h": "1 hour", "4h": "4 hours", "1d": "1 day", "7d": "7 days"}
@@ -513,12 +517,49 @@ class GuestNets:
         self.db.run("DELETE FROM guest_passes WHERE id=?", (pid,))
         return p
 
+    # --- the printable sign -------------------------------------------------------------------------------------------
+    LAYOUTS = {"page": 1, "cards": 4}   # one big sign, or four cards to cut out (desks, table tents, room folders)
+
+    def sign(self, row, layout="page", show_password=True):
+        """A printable page: the Wi-Fi name, the password and a QR code phones' cameras join with (no typing)."""
+        if not row["ssid"] or not (row["wifi"] or json.loads(row["unifi_sites"] or "[]")):
+            raise GuestError("This guest network has no Wi-Fi name that TikManager broadcasts, so there's nothing to put on a sign.")
+        pw = self.vault.open(row["psk"], row["psk_enc"], f"guestnet:{row['id']}").decode() if row["security"] == "psk" and row["psk"] else ""
+        sp = {**DEFAULT_SPLASH, **json.loads(row["splash"] or "{}")}
+        accent = sp["accent"] if COLOR.fullmatch(str(sp.get("accent") or "")) else DEFAULT_SPLASH["accent"]
+        logo = sp.get("logo") if LOGO.fullmatch(str(sp.get("logo") or "")) else ""
+        e = html.escape
+        qr = qrgen.svg(qrgen.wifi(row["ssid"], pw), px=10, title=f"QR code to join {row['ssid']}")
+        steps = ["Open your phone's camera and point it at the code", "Tap the Wi-Fi notice to join"]
+        if row["portal"] == "click":
+            steps.append(f"On the page that opens, tick the box and tap {sp['button'] or 'Connect'}")
+        if pw and show_password:
+            cred = f'<div class="cred"><span>Password</span><b class="pw">{e(pw)}</b></div>'
+        elif pw:
+            cred = '<div class="cred"><span>Password</span><b>Scan the code, or ask at the desk</b></div>'
+        else:
+            cred = '<div class="cred"><span>Password</span><b>None needed</b></div>'
+        card = (f'<section class="sign">'
+                f'<svg class="band" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="4" fill="{accent}"/></svg>'
+                + (f'<img class="logo" src="{e(logo)}" alt="">' if logo else "")
+                + f'<h1>Free guest Wi-Fi</h1><div class="qr">{qr}</div>'
+                f'<div class="cred"><span>Network</span><b>{e(row["ssid"])}</b></div>{cred}'
+                f'<ol>{"".join(f"<li>{e(s)}</li>" for s in steps)}</ol></section>')
+        n = self.LAYOUTS.get(layout, 1)
+        return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+                f'<meta name="robots" content="noindex"><title>Guest Wi-Fi sign - {e(row["ssid"])}</title>'
+                f'<link rel="stylesheet" href="/sign.css"><script src="/report.js" defer></script></head>'
+                f'<body class="l-{"cards" if n > 1 else "page"}"><div class="bar noprint"><button id="printBtn" type="button">Print</button>'
+                f'<span>Tip: print at 100% (no "fit to page") so the QR code stays sharp. Anyone who sees this sign can join the network.</span></div>'
+                f'<main>{card * n}</main></body></html>')
+
     # --- for the API ------------------------------------------------------------------------------------------------
     def public(self, row, full=True):
         out = {k: row[k] for k in ("id", "org_id", "name", "wifi", "ssid", "security", "vlan", "vlan_parent", "subnet", "dns", "dns_servers", "portal",
                                    "session", "user_down", "user_up", "total_down", "total_up", "all_routers", "status", "last_applied")}
         out["device_ids"] = json.loads(row["device_ids"] or "[]")
         out["has_password"] = bool(row["psk"])
+        out["signable"] = bool(row["ssid"] and (row["wifi"] or json.loads(row["unifi_sites"] or "[]")))   # a printable sign makes sense
         if full:
             out["splash"] = {**DEFAULT_SPLASH, **json.loads(row["splash"] or "{}")}
         state = json.loads(row["state"] or "{}")

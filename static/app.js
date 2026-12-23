@@ -8330,6 +8330,7 @@ function gnStatus(meta, g) {
   $("main").innerHTML = `<p><a href="#guestnet">← Guest networks</a></p>
     <div class="row"><h1>${esc(g.name)}</h1><span class="spacer"></span>
       ${g.portal === "click" ? `<a class="btn" href="#frontdesk">Front desk</a>` : ""}
+      ${g.signable && can("config") && g.status !== "removing" ? `<button class="btn" type="button" id="gnSign">Print a sign</button>` : ""}
       ${isTech() && g.status !== "removing" ? `<button class="btn" type="button" id="gnEdit">Edit</button><button class="btn" type="button" id="gnApply">Apply again</button><button class="btn danger" type="button" id="gnDel">Remove</button>` : ""}</div>
     <p class="status" id="gnSay"></p>
     <div class="card"><div class="grid2"><div>
@@ -8352,6 +8353,7 @@ function gnStatus(meta, g) {
   const say = (t, c = "err") => { $("gnSay").textContent = t; $("gnSay").className = `status ${c}`; };
   const act = async (what, q) => { if (q && !confirm(q)) return; try { await post(`/api/guest-networks/${g.id}/${what}`, {}); go("guestnet", what === "remove" ? "" : String(g.id)); } catch (e) { say(e.message); } };
   $("gnEdit")?.addEventListener("click", () => go("guestnet", `e${g.id}`));
+  $("gnSign")?.addEventListener("click", () => signDialog(g));
   $("gnApply")?.addEventListener("click", () => act("apply"));
   $("gnDel")?.addEventListener("click", () => act("remove", "Remove this guest network from all its routers? Guests are disconnected, and everything TikManager added for it is taken off."));
   clearTimeout(window._gnT);
@@ -8530,6 +8532,24 @@ function splashShare(design) {
 }
 
 // ===== Front desk (guestnet.py): let game consoles / TVs through a guest network's splash page =====================
+// printable guest Wi-Fi sign (guestnet.GuestNets.sign): network name, password, a QR code phones join with
+function signDialog(g) {
+  dialog(`<h2>Print a guest Wi-Fi sign</h2>
+    <p class="muted">For <b>${esc(g.ssid)}</b>: the network name${g.security === "psk" ? ", its password" : ""} and a QR code - guests point their phone's camera at it to join, no typing.
+      It opens in a new tab, ready to print.</p>
+    <label class="field">Layout <select id="sgLayout"><option value="page">One big sign (a wall, a door, the reception desk)</option>
+      <option value="cards">Four cards to cut out (rooms, tables, desk stands)</option></select></label>
+    ${g.security === "psk" ? `<label class="chk"><input type="checkbox" id="sgPw" checked> Print the password as well (for devices without a camera)</label>` : ""}
+    <p class="small muted">Anyone who sees the sign can join. When the password changes, print new signs. Opening a sign is recorded in the audit log.</p>
+    <div class="actions"><a class="btn primary" id="sgGo" target="_blank" rel="noopener noreferrer">Open the sign</a><button class="btn" type="button" data-close>Cancel</button></div>`);
+  const url = () => `/api/guest-networks/${g.id}/sign?layout=${encodeURIComponent($("sgLayout").value)}${$("sgPw") && !$("sgPw").checked ? "&password=0" : ""}`;
+  const set = () => { $("sgGo").href = url(); };
+  set();
+  $("sgLayout").addEventListener("change", set);
+  $("sgPw")?.addEventListener("change", set);
+  $("sgGo").addEventListener("click", () => setTimeout(() => $("dlg").close(), 0));
+}
+
 async function frontDeskPage(arg) {
   const d = await api("/api/front-desk");
   const write = isTech() ? can("config") : clientCan("frontdesk");
@@ -8538,7 +8558,8 @@ async function frontDeskPage(arg) {
   const cur = pairs.find((p) => p.g.id === gid && p.r.id === rid) || pairs[0];
   $("main").innerHTML = `<div class="row"><h1>Front desk</h1><span class="spacer"></span>
       ${pairs.length > 1 ? `<label class="field inline">Guest network <select id="fdPick">${pairs.map((p) => `<option value="${p.g.id}-${p.r.id}" ${p === cur ? "selected" : ""}>${esc(p.g.name)} · ${esc(p.r.name)}${isTech() ? ` (${esc(p.g.org)})` : ""}</option>`).join("")}</select></label>` : ""}
-      ${cur ? `<button class="btn" type="button" id="fdRefresh">Refresh</button>` : ""}</div>
+      ${cur ? `<button class="btn" type="button" id="fdRefresh">Refresh</button>` : ""}
+      ${cur && write && cur.g.signable ? `<button class="btn" type="button" id="fdSign">Print a Wi-Fi sign</button>` : ""}</div>
     <p class="muted">Game consoles, smart TVs and streaming sticks can't click through the guest Wi-Fi's welcome page. Find the device below (it shows as
       <b>Waiting at the welcome page</b>) and click <b>Let through</b>. Not in the list? Ask for its MAC address - on an Xbox: Settings &gt; General &gt;
       Network settings &gt; Advanced settings; on a PlayStation: Settings &gt; Network &gt; Connection status - and add it by hand.</p>
@@ -8550,6 +8571,7 @@ async function frontDeskPage(arg) {
   if (!cur) return;
   $("fdPick")?.addEventListener("change", (e) => go("frontdesk", e.target.value));
   $("fdRefresh").addEventListener("click", () => load());
+  $("fdSign")?.addEventListener("click", () => signDialog(cur.g));
   const say = (t, c = "err") => { const s = $("fdSay") || $("fdHosts"); if ($("fdSay")) { s.textContent = t; s.className = `status ${c}`; } };
   const when = (t) => t ? new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
   const add = async (mac, label, hours) => {
