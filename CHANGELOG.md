@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.22 - 2026-12-23
+
+- **Fixed: "Something went wrong on the server" when approving a router** (since 4.42.0-beta.16). The same mistake also
+  broke adding a client, importing a ConnectWise company as a new client, replacing the adoption command, saving scripts,
+  router groups and scheduled tasks, importing a community script, scheduling RouterOS upgrades, and adding a passkey.
+  Routers left under Waiting for approval can be approved after upgrading; there's no need to run the command on them again.
+- **Approving a router now says what went wrong** if it can't be added to TikManager's WireGuard, and leaves the router
+  waiting so you can try again.
+- **Fixed: routers reached directly (without the WireGuard tunnel) couldn't be approved** - TikManager said they hadn't
+  registered yet.
+- **Fixed: a new router could be given a tunnel address an Ubuntu gateway already uses.** A router already waiting with
+  such an address isn't approved; TikManager says to reject it and run the adoption command on it again.
+
 ## 4.42.0-beta.21 - 2026-12-23
 
 - **Guest Wi-Fi usage.** Every 5 minutes TikManager reads from each router how many guests are on a guest network and how

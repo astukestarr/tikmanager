@@ -14,6 +14,7 @@ import mimetypes
 import socket
 import hmac
 import secrets
+import subprocess
 import re
 import threading
 import time
@@ -3649,10 +3650,21 @@ class Handler(BaseHTTPRequestHandler):
             org = db.one("SELECT * FROM orgs WHERE id=?", (int(b.get("org_id") or 0),))
             if not org:
                 raise HttpError(400, "Pick the client this router belongs to.")
-            if not d["wg_pubkey"]:
+            direct = d["conn_mode"] == "direct"   # reached over your own overlay: no WireGuard key, no peer to add
+            if not (d["tunnel_ip"] if direct else d["wg_pubkey"]):
                 raise HttpError(400, "This router hasn't registered yet.")
             name = str(b.get("name") or "").strip()[:80]
-            wg.add_peer(d["wg_pubkey"], d["tunnel_ip"])
+            if not direct:
+                gw = db.one("SELECT name FROM gateways WHERE tunnel_ip=?", (d["tunnel_ip"],))
+                if gw:   # adding this peer would take the address away from the gateway (WireGuard gives it to the last one)
+                    raise HttpError(409, f"This router was given {d['tunnel_ip']}, which the gateway {gw['name']} already uses. "
+                                         "Reject it and run the adoption command on the router again to get a new address.")
+                try:
+                    wg.add_peer(d["wg_pubkey"], d["tunnel_ip"])
+                except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
+                    traceback.print_exc()
+                    raise HttpError(500, f"Couldn't add this router to TikManager's WireGuard: {str(e).rstrip('. ')}. "
+                                         "Nothing was changed; the router is still waiting for approval.") from None
             db.run("""UPDATE devices SET org_id=?, state='adopted', adopted_at=COALESCE(adopted_at, ?), last_poll=NULL,
                       name=CASE WHEN ?<>'' THEN ? ELSE name END, name_custom=CASE WHEN ?<>'' AND ?<>COALESCE(identity, '') THEN 1 ELSE name_custom END,
                       site=? WHERE id=?""",
@@ -5006,13 +5018,12 @@ class Handler(BaseHTTPRequestHandler):
                                         "security": "open", "subnet": "10.254.0.0/24", "all_routers": 1})
             except (GuestError, TypeError, ValueError) as e:
                 raise HttpError(400, str(e)) from None
-            now = time.time()
-            for k in [k for k, (exp, _) in GUEST_PREVIEWS.items() if exp < now]:
+            for k in [k for k, (exp, _) in GUEST_PREVIEWS.items() if exp < now()]:   # (never assign `now` here: it would hide now() in all of route_post)
                 GUEST_PREVIEWS.pop(k, None)
             if len(GUEST_PREVIEWS) > 200:
                 GUEST_PREVIEWS.clear()
             tok = secrets.token_urlsafe(18)
-            GUEST_PREVIEWS[tok] = (now + 300, guestnet.preview(json.loads(v["splash"])))
+            GUEST_PREVIEWS[tok] = (now() + 300, guestnet.preview(json.loads(v["splash"])))
             return self.json({"url": f"/api/guest-networks/preview/{tok}"})
         if m := re.fullmatch(r"/api/guest-networks/(\d+)/rotate", path):   # a new guest Wi-Fi password now (and e-mail it, like the schedule)
             s = self.require(tech=True, write=True)
@@ -6584,7 +6595,8 @@ class Handler(BaseHTTPRequestHandler):
             return db.one("SELECT * FROM devices WHERE id=?", (d["id"],))
         if db.one("SELECT COUNT(*) AS n FROM devices WHERE state='pending'")["n"] >= 500:
             raise HttpError(429, "Too many routers are waiting for approval.")
-        used = {r["tunnel_ip"] for r in db.q("SELECT tunnel_ip FROM devices WHERE tunnel_ip IS NOT NULL")}
+        used = {r["tunnel_ip"] for r in db.q("SELECT tunnel_ip FROM devices WHERE tunnel_ip IS NOT NULL "
+                                             "UNION SELECT tunnel_ip FROM gateways WHERE tunnel_ip IS NOT NULL")}   # gateways share the network
         did = db.run("""INSERT INTO devices (org_id, name, name_custom, identity, model, serial, version, wg_pubkey, tunnel_ip, state,
                         public_ip, first_seen, created_at, created_by, api_port) VALUES (NULL,?,0,?,?,?,?,?,?,'pending',?,?,?,'router',?)""",
                      (identity or serial or "New router", identity, model, serial, version, pubkey, wg.next_ip(used), ip, now(), now(), api_port))
