@@ -151,11 +151,25 @@ def yes(v):
     return str(v).lower() in ("true", "yes")
 
 
-def discovery_everywhere(inv):
-    """Neighbor discovery on every interface - the internet link included ('all', or RouterOS's own default '!dynamic',
-    which still covers ether1). Not read (older inventory) = not flagged."""
+def discovery_everywhere(inv, d=None):
+    """Neighbor discovery on the internet link: set to every interface ('all', or RouterOS's own default '!dynamic',
+    which still covers ether1), or - whatever the setting says (a LAN list that also holds the internet link) - the
+    router has actually seen neighbours on one of its internet links (d = its devices row). Not read = not flagged."""
     disc = (inv.get("/ip/neighbor/discovery-settings") or [None])[0]
-    return bool(disc) and str(disc.get("discover-interface-list") or "") in ("all", "!dynamic")
+    if disc and str(disc.get("discover-interface-list") or "") in ("all", "!dynamic"):
+        return True
+    return bool(d) and bool(wan_neighbors(d))
+
+
+def wan_neighbors(d):
+    """Neighbours a router saw on its internet links (Discovered's 'internet side'), from its devices row."""
+    from poller import Poller   # here, not at the top: poller pulls in the router client
+    try:
+        wan = {i.get("name") for i in Poller.isp_links(json.loads(d.get("interfaces") or "[]"), json.loads(d.get("isp_ifaces") or "null"))}
+        seen = json.loads(d.get("neighbors") or "[]")
+    except (ValueError, TypeError):
+        return []
+    return [n for n in seen if isinstance(n, dict) and (n.get("interface") or "").split(",")[0] in wan]
 
 
 def _ports(v):
@@ -319,10 +333,13 @@ def build(rows, metrics, flaps, now=None):
             mac = (inv.get("/tool/mac-server") or [{}])[0]
             if str(mac.get("allowed-interface-list") or "") == "all":
                 add(d, "low", "Exposure", "MAC Telnet on every interface", "Layer-2 management reachable from any port.", "/tool mac-server set allowed-interface-list=LAN", "macsrv_lan")
-            if discovery_everywhere(inv):
+            if discovery_everywhere(inv, d):
+                seen = len(wan_neighbors(d))
                 add(d, "medium", "Exposure", "Announces itself on the internet link",
-                    "Neighbor discovery (MNDP / LLDP / CDP) runs on every interface, so other routers on the ISP's network see this router's "
-                    "identity, model, RouterOS version, MAC and address.", "/ip neighbor discovery-settings set discover-interface-list=LAN", "discovery_lan")
+                    "Neighbor discovery (MNDP / LLDP / CDP) runs on the internet link, so other routers on the ISP's network see this router's "
+                    "identity, model, RouterOS version, MAC and address" + (f" - it already sees {seen} of theirs there." if seen else "."),
+                    "/ip neighbor discovery-settings set discover-interface-list=LAN (and check the LAN interface list doesn't hold the "
+                    "internet link)", "discovery_lan")
             if (inv.get("/snmp") or [{}])[0].get("enabled") in ("true", "yes"):
                 add(d, "low", "Exposure", "SNMP enabled", "Check it isn't using the 'public' community and is limited to your monitoring.", "/snmp community: set addresses= and a private name.")
         # --- encryption and VPN technologies -----------------------------------------------------------------------------

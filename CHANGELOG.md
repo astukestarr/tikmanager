@@ -3,6 +3,13 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.27 - 2026-12-23
+
+- **"Announces itself on the internet link" finds more routers, and is easier to find.** The finding is on
+  **Monitoring > Router health** (the Discovered page pointed somewhere else). Besides routers whose neighbor discovery
+  is set to every interface, it now also flags any router that has actually seen other routers on its internet link -
+  for example one whose LAN interface list also holds the internet link - and says how many it sees there.
+
 ## 4.42.0-beta.26 - 2026-12-23
 
 - Housekeeping only - nothing changes on your server: the release keys file keeps Unix line endings on Windows copies of

@@ -6985,7 +6985,7 @@ async function discoveredPage() {
     <p class="small muted">Routers only see neighbours on their own networks, and only devices that announce themselves (IP &gt; Neighbors &gt;
       Discovery Settings on both ends). Neighbours behind another router or on a port with discovery turned off won't show.
       Devices seen only on a router's internet link (or announcing a public address) are other people's routers on the ISP's network, so
-      they're hidden - and your routers can be seen the same way: Performance &amp; Security flags routers that announce themselves on
+      they're hidden - and your routers can be seen the same way: Monitoring &gt; Router health flags routers that announce themselves on
       their internet link, with a one-click fix.</p>`;
   const draw = () => {
     const q = discView.q.toLowerCase();
