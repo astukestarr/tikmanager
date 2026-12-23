@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.4 - 2026-12-22
+
+- **Logging on each router** (a router's Logs tab, new section at the top), read from the router when you open it:
+  - **Where its logs go** - kept on the router, TikManager, each security service, and any other log server someone
+    set up by hand (marked "set up outside TikManager") - with which topics go to each and the log identifier.
+  - **Lines kept on the router** - change how many lines the router's own log keeps (it loses them on a reboot;
+    TikManager keeps 14 days of what it's sent).
+  - **Security services (SIEM / MDR)** - the client's log destinations, whether this router sends to each, and
+    **Send from this router too** / **Stop sending from this router**; **Send this router's logs to a security
+    service…** opens the Log forwarding wizard with the client and router already picked.
+  - **Firewall logging** - how many firewall rules (filter, NAT, raw, mangle) have Log turned on, since firewall lines
+    only exist for those, with a link to the Firewall tab.
+
 ## 4.42.0-beta.3 - 2026-12-22
 
 - **Log forwarding** (Router Wizard, new): send router logs to a client's security service - Arctic Wolf, Huntress,

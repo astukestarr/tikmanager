@@ -2144,6 +2144,28 @@ class RouterOS:
             if a.get("name") == name:
                 self._req("DELETE", f"/system/logging/action/{a['.id']}", timeout=20)
 
+    LOG_ACTION_FIELDS = ("name", "target", "remote", "remote-port", "src-address", "remote-log-format", "remote-protocol", "bsd-syslog",
+                         "syslog-facility", "memory-lines", "disk-file-name", "disk-lines-per-file", "disk-file-count", "default")
+
+    def logging_overview(self):
+        """The router's whole logging setup for its Logs tab: every action (where logs go), every rule (which topics feed
+        which action) and how many firewall rules have log=yes. Read-only, whitelisted fields."""
+        acts = [{k: a.get(k) for k in self.LOG_ACTION_FIELDS if a.get(k) is not None} for a in self.get("/system/logging/action") or []]
+        rules = [{"topics": r.get("topics", ""), "action": r.get("action", ""), "prefix": r.get("prefix") or "", "disabled": r.get("disabled") == "true"}
+                 for r in self.get("/system/logging") or []]
+        fw = {}
+        for sec, menu in (("filter", "/ip/firewall/filter"), ("nat", "/ip/firewall/nat"), ("raw", "/ip/firewall/raw"), ("mangle", "/ip/firewall/mangle")):
+            rows = self.optional(lambda menu=menu: self.get(f"{menu}?.proplist=log,disabled"), []) or []
+            fw[sec] = {"rules": len(rows), "logged": sum(1 for r in rows if r.get("log") == "true" and r.get("disabled") != "true")}
+        return {"actions": acts, "rules": rules, "firewall": fw}
+
+    def set_memory_lines(self, n):
+        for a in self.get("/system/logging/action") or []:
+            if a.get("name") == "memory":
+                self._req("PATCH", f"/system/logging/action/{a['.id']}", {"memory-lines": str(int(n))}, timeout=20)
+                return
+        raise RouterError("this router has no 'memory' logging action")
+
     def logfwd_test(self, text):
         self._req("POST", "/execute", {"script": f':log warning "{text.replace(chr(34), "")}"'}, timeout=20)
 
@@ -3099,6 +3121,28 @@ class SimRouter:
 
     def logfwd_test(self, text):
         self._sim().setdefault("logfwd_tests", []).append(text)
+
+    def logging_overview(self):
+        st = self._sim()
+        acts = [{"name": "memory", "target": "memory", "memory-lines": str(st.get("memory_lines", 1000)), "default": "true"},
+                {"name": "disk", "target": "disk", "default": "true"}, {"name": "echo", "target": "echo", "default": "true"},
+                {"name": "remote", "target": "remote", "remote": "0.0.0.0", "remote-port": "514", "default": "true"},
+                {"name": "tikmanager", "target": "remote", "remote": "10.77.0.1", "remote-port": "5514"}]
+        rules = [{"topics": t, "action": "memory", "prefix": "", "disabled": False} for t in ("info", "error", "warning", "critical")]
+        rules += [{"topics": t, "action": "tikmanager", "prefix": "", "disabled": False} for t in self.log_forwarding()]
+        for name, c in (st.get("logfwd") or {}).items():
+            acts.append({"name": name, "target": "remote", "remote": c["remote"], "remote-port": str(c["port"]),
+                         "remote-log-format": "cef" if c["format"].startswith("cef") else "syslog"})
+            rules += [{"topics": t, "action": name, "prefix": c.get("prefix", ""), "disabled": False} for t in c["topics"] if t not in ("wifi", "caps", "pptp")]
+        if self.id % 2:   # some routers carry a syslog setup someone made by hand
+            acts.append({"name": "oldsyslog", "target": "remote", "remote": "192.168.88.250", "remote-port": "514", "bsd-syslog": "true"})
+            rules.append({"topics": "warning", "action": "oldsyslog", "prefix": "", "disabled": False})
+        secs = self._fw()["fw"]
+        fw = {s: {"rules": len(secs[s]), "logged": sum(1 for r in secs[s] if r.get("log") == "true")} for s in ("filter", "nat", "raw", "mangle") if s in secs}
+        return {"actions": acts, "rules": rules, "firewall": fw}
+
+    def set_memory_lines(self, n):
+        self._sim()["memory_lines"] = int(n)
 
     def dualwan_status(self, tag, pri_ids, sec_ids):
         return "primary" if (self._sim().get("dualwan") or {}).get(tag) else "down"

@@ -1168,7 +1168,7 @@ async function router(id) {
           <p class="small muted" id="wlAt">Reading the radios...</p></div><div id="wlBody"></div>`
         : `<div class="card"><h2>Wireless</h2><p class="muted">The router is offline - wireless information is read live from it.</p></div>`) : ""}
       ${adopted && tab === "firewall" ? `<div class="card" id="fwCard"><h2>Firewall &amp; NAT</h2><p class="muted small">Reading the rules...</p></div>` : ""}
-      ${adopted && tab === "logs" ? `${canWrite() ? `<div class="card" id="rLogFwd"></div>` : ""}<div class="card" id="rLogs"></div>` : ""}
+      ${adopted && tab === "logs" ? `<div class="card" id="rLogSetup"></div>${canWrite() ? `<div class="card" id="rLogFwd"></div>` : ""}<div class="card" id="rLogs"></div>` : ""}
       ${adopted && tab === "ports" ? `<div id="ptRoot"><div class="card"><h2>Ports</h2><p class="muted small">Reading the ports…</p></div></div>` : ""}
       ${adopted && tab === "backups" ? `<div class="card" id="bkCard"><h2>Configuration backups</h2><p class="muted">Loading…</p></div>` : ""}
       ${adopted && tab === "flows" ? `<div id="flRoot"><div class="card"><h2>Flows</h2><p class="muted small">Loading…</p></div></div>` : ""}
@@ -1287,7 +1287,7 @@ async function router(id) {
   if ($("uptimeCard")) loadUptime(d);
   if ($("consoleCard")) consoleTab(d);
   if ($("wlCard")) loadWireless(d);
-  if ($("rLogFwd")) logForwarding(d);
+  if ($("rLogFwd") || $("rLogSetup")) logForwarding(d);
   if ($("rLogs")) logViewer($("rLogs"), { device_id: d.id });
   if ($("ptRoot")) portsTab(d);
   if ($("mSave")) {
@@ -6008,12 +6008,71 @@ async function logsPage() {
 }
 // Which RouterOS log topics this router forwards to TikManager. "info" is the firehose on a busy router, so admins can
 // drop it here without re-running the adoption command; the change is applied to the router live.
+// The router's own logging setup (Logs tab): where its logs go, security services it sends to, firewall rules that log
+function logSetup(d, r) {
+  const el = $("rLogSetup");
+  if (!el) return;
+  const w = canWrite(), o = r.overview;
+  const dests = Object.fromEntries(r.destinations.map((x) => [x.action, x]));
+  const where = (a) => {
+    if (a.name === "tikmanager") return ["TikManager", "this server - shown below and on the Logs page"];
+    if (dests[a.name]) { const x = dests[a.name]; return [x.product, `<a href="#logfwd/${x.id}">${esc(x.name)}</a>${x.name.includes(a.remote || "-") ? "" : ` · <span class="mono">${esc(a.remote || "")}</span>`} <span class="mono small">port ${esc(a["remote-port"] || "")}</span>`, true]; }
+    if (a.target === "memory") return ["Kept on the router", `the last ${esc(a["memory-lines"] || "1000")} lines (RouterOS Log)`, true];
+    if (a.target === "disk") return ["Saved on the router's disk", esc(a["disk-file-name"] || "log"), true];
+    if (a.target === "echo") return ["Console", "shown on the router's terminal", true];
+    if (a.target === "remote") return ["Another log server", `<span class="mono">${esc(a.remote || "")}:${esc(a["remote-port"] || "514")}</span> <span class="pill">set up outside TikManager</span>`, true];
+    return [a.target, esc(a.name), true];
+  };
+  const fed = (name) => o.rules.filter((x) => x.action === name);
+  const shown = o ? o.actions.filter((a) => fed(a.name).length || (a.target === "remote" && a.remote && a.remote !== "0.0.0.0")) : [];
+  const fw = o ? o.firewall : null;
+  const fwLine = fw ? ["filter", "nat", "raw", "mangle"].filter((s) => fw[s] && fw[s].rules).map((s) => `${s}: <b>${fw[s].logged}</b> of ${fw[s].rules}`).join(" · ") : "";
+  const mem = o ? o.actions.find((a) => a.name === "memory") : null;
+  el.innerHTML = `<div class="row"><h2>Logging on this router</h2><span class="spacer"></span>${r.online ? `<button class="btn small" type="button" id="lsReload">Read again</button>` : ""}</div>
+    ${!r.online ? `<p class="small muted">The router is offline - its logging setup shows when it's back.</p>`
+      : !o ? `<p class="small status err">Couldn't read the router's logging setup${r.overview_error ? `: ${esc(r.overview_error)}` : ""}.</p>`
+      : `<p class="small muted">Everything this router logs and where it goes, read from the router just now.</p>
+      <div class="table-wrap"><table><thead><tr><th>Goes to</th><th></th><th>Which logs</th></tr></thead><tbody>
+      ${shown.map((a) => { const [k, v] = where(a), rl = fed(a.name), pre = [...new Set(rl.map((x) => x.prefix).filter(Boolean))];
+        return `<tr><td><b>${esc(k)}</b></td><td class="small">${v}${pre.length ? `<div class="small muted">identifier <span class="mono">${esc(pre.join(", "))}</span></div>` : ""}</td>
+          <td class="small mono">${rl.length ? rl.map((x) => `${esc(x.topics)}${x.disabled ? " (off)" : ""}`).join(", ") : `<span class="muted">nothing sent</span>`}</td></tr>`; }).join("")}
+      </tbody></table></div>
+      ${mem && w ? `<div class="row small"><label class="field inline">Lines kept on the router <input id="lsMem" type="number" min="100" max="65535" value="${esc(mem["memory-lines"] || "1000")}"></label>
+        <button class="btn small" type="button" id="lsMemSave">Save</button><span class="status" id="lsMemSay"></span></div>
+        <p class="small muted">The router's own log (Winbox / WebFig Log) keeps this many lines in memory and loses them on a reboot - TikManager keeps 14 days of what it's sent.</p>` : ""}`}
+    <h3>Security services (SIEM / MDR)</h3>
+    ${r.destinations.length ? `<div class="table-wrap"><table><tbody>${r.destinations.map((x) => `<tr><td><a href="#logfwd/${x.id}"><b>${esc(x.name)}</b></a><div class="small muted">${esc(x.product)} · <span class="mono">${esc(x.host)}:${x.port}</span></div></td>
+      <td>${!x.included ? `<span class="muted small">not sent from this router</span>` : x.state && x.state.ok ? `<span class="status ok">Sending</span>` : `<span class="status ${x.state && x.state.pending ? "warn" : "err"}">${esc((x.state && x.state.error) || "being set up")}</span>`}
+        ${x.status === "disabled" ? ` <span class="pill">off</span>` : ""}</td>
+      <td>${w && x.status !== "disabled" ? x.all_routers ? `<span class="small muted">all of the client's routers</span>` : x.included ? `<button class="btn small" type="button" data-lsdrop="${x.id}">Stop sending from this router</button>` : `<button class="btn small" type="button" data-lsadd="${x.id}">Send from this router too</button>` : ""}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="small muted">This router doesn't send logs to a security service (Arctic Wolf, Huntress, CrowdStrike ...).</p>`}
+    ${w ? `<div class="row"><button class="btn" type="button" id="lsNew">Send this router's logs to a security service…</button><span class="status" id="lsSay"></span></div>` : ""}
+    ${o ? `<h3>Firewall logging</h3><p class="small">Rules with <b>Log</b> turned on: ${fwLine || "no firewall rules"}.</p>
+      <p class="small muted">Firewall lines only exist for rules with Log on - turn it on for the drop rules you want a security service to see${d.online ? `, on the <a href="#" id="lsFw">Firewall tab</a>` : ""}.</p>` : ""}`;
+  const say = (m, ok) => { const s = $("lsSay"); if (s) { s.textContent = m; s.className = `status ${ok ? "ok" : "err"}`; } };
+  $("lsReload")?.addEventListener("click", () => logForwarding(d));
+  $("lsFw")?.addEventListener("click", (e) => { e.preventDefault(); rView.rtab = "firewall"; router(d.id); });
+  $("lsNew")?.addEventListener("click", () => { sessionStorage.setItem("lfPrefill", JSON.stringify({ org_id: d.org_id, device_id: d.id })); go("logfwd", "new"); });
+  $("lsMemSave")?.addEventListener("click", async () => {
+    const s = $("lsMemSay");
+    try { await post(`/api/devices/${d.id}/logging/memory`, { lines: +$("lsMem").value }); s.textContent = "Saved."; s.className = "status ok"; }
+    catch (e) { s.textContent = e.message; s.className = "status err"; }
+  });
+  el.querySelectorAll("[data-lsadd],[data-lsdrop]").forEach((b) => b.addEventListener("click", async () => {
+    const add = !!b.dataset.lsadd;
+    try { await post(`/api/log-forwards/${b.dataset.lsadd || b.dataset.lsdrop}/${add ? "add" : "drop"}-router`, { device_id: d.id });
+      say(add ? "Setting it up on this router…" : "Removing it from this router…", true); setTimeout(() => logForwarding(d), 2500); }
+    catch (e) { say(e.message); }
+  }));
+}
 async function logForwarding(d) {
   const el = $("rLogFwd");
-  if (!el) return;
-  el.innerHTML = `<div class="row"><h2>Forwarded to TikManager</h2></div><p class="small muted">Loading…</p>`;
+  if ($("rLogSetup")) $("rLogSetup").innerHTML = `<div class="row"><h2>Logging on this router</h2></div><p class="small muted">Reading the router…</p>`;
+  if (el) el.innerHTML = `<div class="row"><h2>Forwarded to TikManager</h2></div><p class="small muted">Loading…</p>`;
   let r;
-  try { r = await api(`/api/devices/${d.id}/logging`); } catch { if ($("rLogFwd")) el.innerHTML = ""; return; }
+  try { r = await api(`/api/devices/${d.id}/logging?full=1`); } catch { if (el) el.innerHTML = ""; if ($("rLogSetup")) $("rLogSetup").innerHTML = ""; return; }
+  logSetup(d, r);
+  if (!el) return;
   const sel = new Set(r.topics || r.default || []);
   el.innerHTML = `<div class="row"><h2>Forwarded to TikManager</h2></div>
     <p class="small muted">Which RouterOS log topics this router sends up the tunnel. <b>info</b> is high-volume on a busy router
@@ -8036,6 +8095,9 @@ async function logFwdForm(meta, f) {
   if (!orgs.length) { $("main").innerHTML = `<p><a href="#logfwd">← Log forwarding</a></p><div class="card"><p class="muted">Add a client first.</p></div>`; return; }
   const st = { org_id: f ? f.org_id : orgs[0].id, product: f ? f.product : "arcticwolf", all: f ? !!f.all_routers : true,
     ids: new Set(f ? f.device_ids : []), groups: new Set(f ? f.groups : meta.default_groups) };
+  const pre = !f && JSON.parse(sessionStorage.getItem("lfPrefill") || "null");   // "Send this router's logs to ..." on a router's Logs tab
+  sessionStorage.removeItem("lfPrefill");
+  if (pre && orgs.some((o) => o.id === pre.org_id)) { st.org_id = pre.org_id; st.all = false; st.ids.add(pre.device_id); }
   let cands = [];
   const loadCands = async () => { try { cands = (await api(`/api/dualwan-candidates?org_id=${st.org_id}`)).candidates; } catch { cands = []; } };
   await loadCands();

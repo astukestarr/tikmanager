@@ -1328,3 +1328,5 @@ pre.cfg .rw-hit { background: var(--accent-soft); font-weight: 700; }
 
 /* Log forwarding wizard: router and log-kind checklists */
 .lf-routers, .lf-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 16px; margin: 8px 0; }
+.field.inline { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+.field.inline input { width: 110px; }

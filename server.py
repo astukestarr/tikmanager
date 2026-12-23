@@ -2041,7 +2041,20 @@ class Handler(BaseHTTPRequestHandler):
                     cur = poller.client(d).log_forwarding()
                 except RouterError:
                     cur = None
-            return self.json({"topics": cur, "online": bool(d["online"]),
+            over, err = None, None
+            if d["online"] and q.get("full"):
+                try:
+                    over = poller.client(d).logging_overview()
+                except RouterError as e:
+                    err = str(e)[:200]
+            dests = []
+            for r in db.q("SELECT f.*, o.name AS org FROM log_forwards f JOIN orgs o ON o.id = f.org_id WHERE f.org_id=? ORDER BY f.name", (d["org_id"],)):
+                st = json.loads(r["state"] or "{}").get(str(d["id"]))
+                on = r["status"] != "disabled" and (r["all_routers"] or d["id"] in json.loads(r["device_ids"] or "[]"))
+                dests.append({"id": r["id"], "name": r["name"], "product": logforward.PRODUCTS.get(r["product"], ("?",))[0], "host": r["host"], "port": r["port"],
+                              "status": r["status"], "all_routers": bool(r["all_routers"]), "included": bool(on), "state": st,
+                              "action": logforward.action_name(r["id"])})
+            return self.json({"topics": cur, "online": bool(d["online"]), "overview": over, "overview_error": err, "destinations": dests,
                               "default": adoption.log_topics(settings), "choices": ["info", "warning", "error", "critical"]})
         if m := re.fullmatch(r"/api/devices/(\d+)/flows(\.csv)?", path):   # router page > Flows (pilot)
             s = self.require(tech=True)
@@ -3971,6 +3984,23 @@ class Handler(BaseHTTPRequestHandler):
             db.audit(s["email"], f"log forwarding set: {shown}", d["name"], self.client_ip(), org_id=d["org_id"])
             db.event(d["id"], d["org_id"], "log forwarding", f"{s['email']} set forwarded log topics to {shown}.")
             return self.json({"ok": True, "topics": applied})
+        if m := re.fullmatch(r"/api/devices/(\d+)/logging/memory", path):   # Logs tab: how many lines the router keeps itself
+            s = self.require(tech=True, write=True, perm="config")
+            d = self.device_for(s, m.group(1))
+            try:
+                n = int(self.body().get("lines"))
+            except (TypeError, ValueError):
+                n = 0
+            if not 100 <= n <= 65535:
+                raise HttpError(400, "Lines kept must be 100 - 65535.")
+            if not d["online"]:
+                raise HttpError(400, "The router is offline.")
+            try:
+                poller.client(d).set_memory_lines(n)
+            except RouterError as e:
+                raise HttpError(502, str(e)) from None
+            db.audit(s["email"], f"log lines kept on router set to {n}", d["name"], self.client_ip(), org_id=d["org_id"])
+            return self.json({"ok": True})
         if m := re.fullmatch(r"/api/devices/(\d+)/tls-trust", path):   # {fp}: trust the router's new HTTPS certificate (the one shown)
             s = self.require(tech=True, perm="config")
             d = self.device_for(s, m.group(1))
@@ -4610,6 +4640,26 @@ class Handler(BaseHTTPRequestHandler):
             if not logfwd.apply(fid, s["email"]):
                 raise HttpError(409, "This destination is busy - wait for the current change to finish.")
             return self.json({"ok": True, "id": fid})
+        if m := re.fullmatch(r"/api/log-forwards/(\d+)/(add|drop)-router", path):   # from a router's Logs tab
+            s = self.require(tech=True, write=True)
+            r = db.one("SELECT * FROM log_forwards WHERE id=?", (m.group(1),))
+            if not r:
+                raise HttpError(404, "Destination not found.")
+            d = self.device_for(s, self.body().get("device_id"))
+            if d["org_id"] != r["org_id"]:
+                raise HttpError(400, "That router belongs to another client.")
+            if r["all_routers"]:
+                raise HttpError(400, "This destination already covers all of the client's routers - edit it to pick routers instead.")
+            ids = set(json.loads(r["device_ids"] or "[]"))
+            ids = ids | {d["id"]} if m.group(2) == "add" else ids - {d["id"]}
+            if not ids:
+                raise HttpError(400, "That's the destination's only router - turn the destination off or delete it instead.")
+            db.run("UPDATE log_forwards SET device_ids=?, status='active', updated_at=? WHERE id=?", (json.dumps(sorted(ids)), time.time(), r["id"]))
+            db.audit(s["email"], f"log forwarding router {'added' if m.group(2) == 'add' else 'removed'}", r["name"], self.client_ip(),
+                     org_id=r["org_id"], detail=d["name"])
+            if not logfwd.apply(r["id"], s["email"]):
+                raise HttpError(409, "This destination is busy - try again in a minute.")
+            return self.json({"ok": True})
         if m := re.fullmatch(r"/api/log-forwards/(\d+)/(apply|disable|delete|test)", path):
             s = self.require(tech=True, write=True)
             r = db.one("SELECT * FROM log_forwards WHERE id=?", (m.group(1),))
