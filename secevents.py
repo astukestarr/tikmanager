@@ -56,6 +56,7 @@ class SecurityEvents:
         self._limited = {}   # (kind, ip) -> last recorded, so a flood of refused requests is one event per 5 minutes
         self._devmap, self._devmap_at = {}, 0
         self._rate = {}   # device -> (minute, lines kept) - a misbehaving router can't flood the database
+        self._own = {}   # device -> (addresses TikManager reaches it from, when worked out)
         self.winbox_who = None   # set by server.py: (device_id, router user) -> (technician, exact) for lines from the Winbox relay
         self.lock = threading.Lock()
 
@@ -100,8 +101,12 @@ class SecurityEvents:
             return
         self._rate[dev] = (m, n + 1)
         kind, user, ip, via, detail = got
-        if kind == "login_ok" and user == "tikmanager" and via in ("rest-api", "api", "api-ssl"):
-            return   # TikManager's own polling
+        if kind == "login_ok" and user == "tikmanager":
+            if not ip or ip in self.own_ips(dev):
+                return   # TikManager's own polling (once a minute per router)
+            # TikManager's own router login used from somewhere else: its password has been copied off the router or this
+            # server - kept, and flagged in summary() (an alert)
+            detail = (detail + " - " if detail else "") + "not from TikManager"
         if kind == "login_ok" and via == "local":
             ip = "console"
         if ip == getattr(self.s, "wg_server_ip", "") and user != "tikmanager" and self.winbox_who:   # through TikManager's Winbox relay
@@ -111,6 +116,27 @@ class SecurityEvents:
                 detail = f"{note} - {detail}" if detail else note
                 via = via or "winbox"
         self.record("router", kind, user, ip, via, detail, device_id=dev)
+
+    def own_ips(self, dev):
+        """The addresses a router sees TikManager's own logins come from: the WireGuard server address, and (for a
+        router reached over your own network) whichever local address this server uses to reach it."""
+        now = time.time()
+        got = self._own.get(dev)
+        if got and now - got[1] < 600:
+            return got[0]
+        ips = {getattr(self.s, "wg_server_ip", "") or ""}
+        row = self.db.one("SELECT tunnel_ip FROM devices WHERE id=?", (dev,)) if dev else None
+        if row and row["tunnel_ip"]:
+            try:   # a UDP "connect" sends nothing - it only picks the route and so the source address
+                fam = socket.AF_INET6 if ":" in row["tunnel_ip"] else socket.AF_INET
+                with socket.socket(fam, socket.SOCK_DGRAM) as s:
+                    s.connect((row["tunnel_ip"], 9))
+                    ips.add(s.getsockname()[0])
+            except OSError:
+                pass
+        ips.discard("")
+        self._own[dev] = (ips, now)
+        return ips
 
     def syslog_loop(self):
         host = "127.0.0.1" if getattr(self.s, "dev", False) else self.s.wg_server_ip
@@ -206,6 +232,12 @@ class SecurityEvents:
             if len(before) >= 5:
                 flags.append({"level": "bad", "ip": r["ip"], "key": f"success:{r['source']}:{r['device_id']}:{r['user']}:{r['ip']}", "text": f"{r['user'] or 'someone'} signed in to {where(r)} from {r['ip'] or 'an unknown address'} "
                                                                      f"after {len(before)} failed attempts in the hour before - check it was really them"})
+        for r in rows:   # TikManager's own router user signing in from anywhere but TikManager (record_router keeps only those)
+            if r["source"] == "router" and r["kind"] == "login_ok" and r["user"] == "tikmanager":
+                flags.append({"level": "bad", "ip": r["ip"], "key": f"tmlogin:{r['device_id']}:{r['ip']}",
+                              "text": f"TikManager's own user signed in to {where(r)} from {r['ip'] or 'an unknown address'} via {r['via'] or 'unknown'} "
+                                      "- that wasn't TikManager. That user only accepts TikManager's address, so someone changed it on the router and "
+                                      "has its password: check who has that address and what changed (Logs), then Re-run adoption to put the limit back"})
         tm = {}
         for r in fails:
             if r["source"] == "router" and r["user"] == "tikmanager":

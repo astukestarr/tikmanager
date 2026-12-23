@@ -3,6 +3,29 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.1 - 2026-12-22
+
+Keep track of API keys - the ones other systems use to reach TikManager, and the ones TikManager uses to reach other
+services. There's nothing you need to do after upgrading.
+
+- **Keys & expiry** (Admin, new tab): every key, token and secret TikManager uses to reach another service -
+  ConnectWise, IT Glue, Teams, GitHub, IPinfo, Cloudflare, email, off-site backup and log archive storage, UniFi / UISP,
+  and the Microsoft or OIDC sign-in secret - with when it was made and when it expires. Where the service can say, the
+  dates are read once a day by themselves: GitHub tokens, Cloudflare tokens, Azure SAS tokens, and Microsoft app
+  secrets (if the app has the Microsoft Graph permission Application.Read.All - otherwise enter the date). For the rest,
+  enter the dates when you make the key (**Set dates**). A new alert, **A key or secret expires soon**, warns you 30 days
+  ahead (change it in the alert settings). Replacing a key clears its dates; the keys themselves are never shown.
+- **TikManager's API keys** (Admin > API access) now:
+  - **expire** - new keys last a year by default (30 days to 2 years, or never); renew one with Edit > Expires and it
+    keeps the same token. Existing keys don't expire until you set it.
+  - can be **limited to the addresses** that use them (your Prometheus or RMM server). From anywhere else the key is
+    refused, even if it's been copied.
+  - raise an alert (**API key used from a new address, refused, or about to expire**) when a key without an address
+    limit is used from an address it hasn't been used from before, when a key is refused, and a week before one expires.
+- **TikManager's own router login is watched.** The router user TikManager signs in with only accepts TikManager's
+  address. If a router's log shows that user signing in from anywhere else (an API call, Winbox ...), it's recorded on
+  the Security page and raises a Security alert - someone has its password and has changed it on the router.
+
 ## 4.41.0-beta.4 - 2026-12-22
 
 The last of the smaller security fixes from the review. There's nothing you need to do after upgrading.

@@ -2544,15 +2544,15 @@ async function editUserDialog(u, orgs) {
 }
 
 // --- Admin: branding, technicians, system ---------------------------------------------------------------------
-const ADMIN_TABS = [["branding", "Branding"], ["techs", "Technicians"], ["integrations", "Integrations"], ["api", "API access"], ["collectors", "Collectors"], ["security", "Updates & Security"], ["system", "Settings"]];
-const adminTabOk = (k) => ({ branding: can("settings"), techs: can("techs") || isTech(), integrations: can("integrations"), api: can("settings"), collectors: can("settings"), security: can("settings"), system: can("settings") || can("alerts") })[k];
+const ADMIN_TABS = [["branding", "Branding"], ["techs", "Technicians"], ["integrations", "Integrations"], ["keys", "Keys & expiry"], ["api", "API access"], ["collectors", "Collectors"], ["security", "Updates & Security"], ["system", "Settings"]];
+const adminTabOk = (k) => ({ branding: can("settings"), techs: can("techs") || isTech(), integrations: can("integrations"), keys: can("integrations"), api: can("settings"), collectors: can("settings"), security: can("settings"), system: can("settings") || can("alerts") })[k];
 async function admin(tab) {
   tab = tab && adminTabOk(tab) ? tab : (ADMIN_TABS.find(([k]) => adminTabOk(k)) || ["techs"])[0];
   $("main").innerHTML = `<h1>Admin</h1><div class="tabs" role="tablist">
       ${ADMIN_TABS.filter(([k]) => adminTabOk(k)).map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" class="${k === tab ? "active" : ""}">${l}</button>`).join("")}
     </div><div id="adminBody"></div>`;
   document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => admin(b.dataset.tab)));
-  const tabs = { branding: adminBranding, techs: adminTechs, integrations: adminIntegrations, api: adminApi, collectors: adminCollectors, security: adminSecurity, system: adminSystem };
+  const tabs = { branding: adminBranding, techs: adminTechs, integrations: adminIntegrations, keys: adminKeys, api: adminApi, collectors: adminCollectors, security: adminSecurity, system: adminSystem };
   await (tabs[tab] || adminBranding)();
 }
 
@@ -3485,6 +3485,62 @@ async function lcAdminCard() {
   }));
 }
 
+// --- Admin > Keys & expiry: when the keys and secrets TikManager uses elsewhere run out (credexpiry.py) -------------
+async function adminKeys(d) {
+  d = d || await api("/api/admin/credentials");
+  const day = (t) => t ? new Date(t * 1000).toLocaleDateString() : "";
+  const state = (c) => {
+    if (c.never) return `<span class="pill up-done">never expires</span>`;
+    if (c.expires == null) return `<span class="pill">unknown</span>`;
+    if (c.days_left < 0) return `<span class="pill up-failed">expired</span>`;
+    if (c.days_left <= d.alert_days) return `<span class="pill up-run">${c.days_left} day${c.days_left === 1 ? "" : "s"} left</span>`;
+    return `<span class="pill up-done">${c.days_left} days left</span>`;
+  };
+  $("adminBody").innerHTML = `<div class="card"><div class="row"><h2>Keys &amp; expiry</h2><span class="spacer"></span>
+      <button class="btn" type="button" id="crCheck">Read dates from the services now</button></div>
+    <p class="muted">Every key, token and secret TikManager uses to reach another service, and when it runs out - so a ConnectWise key or a
+      Microsoft app secret doesn't quietly stop working one morning. Where the service can say (GitHub, Cloudflare, Azure SAS tokens, and
+      Microsoft app secrets when the app may read itself), the dates are read by themselves once a day; for the rest, enter them when you
+      make the key. You get an alert ${esc(String(d.alert_days))} days before one expires (Admin &gt; Settings &gt; Alerts). Replacing a
+      key clears its dates. The keys themselves are never shown here.</p><span class="status" id="crStatus"></span></div>
+    <div class="card">${d.creds.length ? `<div class="table-wrap"><table><thead><tr><th>Key</th><th>Made</th><th>Expires</th><th></th><th>Where it's from</th><th></th></tr></thead><tbody>
+      ${d.creds.map((c) => `<tr>
+        <td><b>${esc(c.what)}</b><div class="small muted">${esc(c.where)}</div>${c.note ? `<div class="small">${esc(c.note)}</div>` : ""}</td>
+        <td class="small nowrap">${day(c.created) || `<span class="muted">-</span>`}</td>
+        <td class="small nowrap">${c.never ? "never" : day(c.expires) || `<span class="muted">not known</span>`}</td>
+        <td>${state(c)}</td>
+        <td class="small">${c.source === "auto" ? `read from the service ${c.checked_at ? ago(c.checked_at) : ""}` : c.source === "manual" ? "entered by you" : c.auto ? "not read yet" : "the service can't say - enter it"}
+          ${c.error ? `<div class="small status err">${esc(c.error)}</div>` : ""}</td>
+        <td><button class="btn small" type="button" data-credit="${esc(c.id)}">${c.source === "manual" || !c.auto ? "Set dates" : "Override"}</button></td>
+      </tr>`).join("")}</tbody></table></div>` : `<p class="muted">TikManager isn't holding any keys for other services yet - they appear here as you set up integrations.</p>`}</div>`;
+  const msg = (m, ok) => { const e = $("crStatus"); if (e) { e.textContent = m; e.className = `status ${ok ? "ok" : "err"}`; } };
+  $("crCheck").addEventListener("click", async () => {
+    msg("Reading…", true);
+    try { const r = await post("/api/admin/credentials/check", {}); await adminKeys({ ...d, creds: r.creds }); msg(`Read ${r.read} date${r.read === 1 ? "" : "s"} from the services.`, true); }
+    catch (e) { msg(e.message); }
+  });
+  document.querySelectorAll("[data-credit]").forEach((b) => b.addEventListener("click", () => credDialog(d.creds.find((c) => c.id === b.dataset.credit), d)));
+}
+function credDialog(c, d) {
+  const iso = (t) => t ? new Date(t * 1000).toISOString().slice(0, 10) : "";
+  dialog(`<h2>${esc(c.what)}</h2>
+    <p class="small muted">When this key was made and when it runs out - usually shown where you made it (e.g. ConnectWise: My Account &gt; API Keys;
+      Microsoft Entra: App registrations &gt; Certificates &amp; secrets).${c.auto ? " TikManager reads this one by itself; a date you enter here is replaced at the next successful read." : ""}</p>
+    <div class="grid2"><label class="field">Made <input type="date" id="crMade" value="${iso(c.created)}"></label>
+      <label class="field">Expires <input type="date" id="crExp" value="${iso(c.expires)}"></label></div>
+    <label class="chk"><input type="checkbox" id="crNever" ${c.never ? "checked" : ""}> It never expires</label>
+    <label class="field">Note <input id="crNote" maxlength="200" value="${esc(c.note || "")}" placeholder="e.g. made under the svc-tikmanager account"></label>
+    <div class="actions"><button class="btn primary" type="button" id="crSave">Save</button><button class="btn" type="button" data-close>Cancel</button><span class="status" id="crDlg"></span></div>`);
+  const sync = () => { $("crExp").disabled = $("crNever").checked; };
+  $("crNever").addEventListener("change", sync); sync();
+  $("crSave").addEventListener("click", async () => {
+    try {
+      const r = await post(`/api/admin/credentials/${c.id}`, { created: $("crMade").value, expires: $("crExp").value, never: $("crNever").checked, note: $("crNote").value });
+      $("dlg").close(); adminKeys({ ...d, creds: r.creds });
+    } catch (e) { $("crDlg").textContent = e.message; $("crDlg").className = "status err"; }
+  });
+}
+
 // --- Admin > API access: read-only tokens so other systems can pull TikManager data over /api/v1 --------------------
 async function adminApi() {
   const d = await api("/api/admin/api-keys");
@@ -3513,12 +3569,14 @@ async function adminApi() {
         host's <code class="mono">{$TIKMANAGER.TOKEN}</code> macro to the key. It finds routers, interfaces and IPAM subnets by itself, with triggers for
         a router offline, high CPU, a restart and a subnet over 90% full.</p>
       <a class="btn" href="/api/admin/zabbix-template" download>Download the Zabbix template</a></div>
-    <div class="card">${d.keys.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Token</th><th>Scopes</th><th>Status</th><th>Last used</th><th>Calls</th><th></th></tr></thead><tbody>
+    <div class="card">${d.keys.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Token</th><th>Scopes</th><th>Status</th><th>Expires</th><th>Allowed from</th><th>Last used</th><th>Calls</th><th></th></tr></thead><tbody>
       ${d.keys.map((k) => `<tr>
-        <td><b>${esc(k.name)}</b></td>
+        <td><b>${esc(k.name)}</b>${k.denied_at && Date.now() / 1000 - k.denied_at < 7 * 86400 ? `<div class="small status err">Refused ${esc(k.denied_why === "expired" ? "after it expired" : "from an address not allowed")}: <span class="mono">${esc(k.denied_ip || "")}</span> · ${ago(k.denied_at)}</div>` : ""}</td>
         <td class="small mono">${esc(k.prefix)}</td>
         <td class="small">${k.scopes.length === scopeList.length ? "all" : k.scopes.map((x) => esc(x)).join(", ")}</td>
-        <td>${k.enabled ? `<span class="pill up-done">enabled</span>` : `<span class="pill up-run">disabled</span>`}</td>
+        <td>${k.expired ? `<span class="pill up-failed">expired</span>` : k.enabled ? `<span class="pill up-done">enabled</span>` : `<span class="pill up-run">disabled</span>`}</td>
+        <td class="small nowrap">${k.expires ? `${esc(new Date(k.expires * 1000).toLocaleDateString())}${!k.expired && k.expires - Date.now() / 1000 < 7 * 86400 ? ` <span class="pill up-run">soon</span>` : ""}` : `<span class="muted">never</span>`}</td>
+        <td class="small mono">${k.allow_ips.length ? k.allow_ips.map((x) => esc(x)).join("<br>") : `<span class="muted">anywhere</span>`}</td>
         <td class="small">${k.last_used ? ago(k.last_used) : "<span class='muted'>never</span>"}${k.last_ip ? `<div class="small muted mono">${esc(k.last_ip)}</div>` : ""}</td>
         <td class="small">${k.calls || 0}</td>
         <td class="nowrap"><button class="btn small" type="button" data-akedit="${k.id}">Edit</button>
@@ -3539,8 +3597,17 @@ async function adminApi() {
 function akDialog(k, scopes) {
   const entries = Object.entries(scopes);
   const checked = (s) => !k || k.scopes.includes(s);
+  const expOpts = [[30, "30 days"], [90, "90 days"], [180, "6 months"], [365, "1 year"], [730, "2 years"], ["never", "Never (not recommended)"]];
+  const expNow = k ? (k.expires ? (k.expired ? "Expired " : "Expires ") + new Date(k.expires * 1000).toLocaleDateString() : "Never expires") : "";
   dialog(`<h2>${k ? "Edit API key" : "New API key"}</h2>
     <label class="field">Name <input id="akName" maxlength="100" value="${esc(k?.name || "")}" placeholder="e.g. Grafana, RMM sync"></label>
+    <label class="field">Expires <select id="akExp">${k ? `<option value="">Keep: ${esc(expNow)}</option>` : ""}
+      ${expOpts.map(([v, l]) => `<option value="${v}" ${!k && v === 365 ? "selected" : ""}>${k && v !== "never" ? "Renew for " + esc(l) : esc(l)}</option>`).join("")}</select></label>
+    <p class="small muted">A key that runs out stops working; you get an alert a week before. Renewing keeps the same token.</p>
+    <label class="field">Allowed from <textarea id="akIps" rows="3" class="mono" placeholder="Anywhere - or e.g. 203.0.113.10 (your Prometheus server) or 198.51.100.0/24">${esc((k?.allow_ips || []).join("\n"))}</textarea></label>
+    <p class="small muted">The addresses or networks the system using this key connects from, one per line (as TikManager sees them - the
+      key's <b>Last used</b> address). From anywhere else the key is refused, even if it's been copied. Empty = any address; then you get an
+      alert when it's used from a new one.</p>
     <h3>Scopes</h3><p class="small muted">What this key may read. Leave all ticked for full read access.</p>
     <div class="ak-scopes">${entries.map(([id, label]) => `<label class="chk"><input type="checkbox" class="akScope" value="${id}" ${checked(id) ? "checked" : ""}> <b>${esc(id)}</b> — ${esc(label)}</label>`).join("")}</div>
     <div class="actions"><button class="btn primary" type="button" id="akSave">${k ? "Save" : "Create key"}</button><button class="btn" type="button" data-close>Cancel</button><span class="status" id="akDlgStatus"></span></div>`);
@@ -3549,7 +3616,9 @@ function akDialog(k, scopes) {
     const sel = [...document.querySelectorAll(".akScope:checked")].map((x) => x.value);
     const st = $("akDlgStatus"); st.textContent = "Saving…"; st.className = "status";
     try {
-      const r = await post(k ? `/api/admin/api-keys/${k.id}` : "/api/admin/api-keys", { name, scopes: sel });
+      const body = { name, scopes: sel, allow_ips: $("akIps").value };
+      if ($("akExp").value) body.expires_days = $("akExp").value;
+      const r = await post(k ? `/api/admin/api-keys/${k.id}` : "/api/admin/api-keys", body);
       $("dlg").close();
       if (r.token) akShowToken(r.token, r.key.name);
       admin("api");

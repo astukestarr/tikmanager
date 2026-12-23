@@ -404,9 +404,21 @@ CREATE TABLE IF NOT EXISTS api_keys (                 -- outbound read API token
   token_hash TEXT NOT NULL UNIQUE,                    -- SHA-256 of the token; the token itself is shown once, never stored
   scopes TEXT NOT NULL DEFAULT '[]',                  -- JSON list from apikeys.SCOPES; what this key may read
   enabled INTEGER NOT NULL DEFAULT 1,
-  created_by TEXT, created_at REAL NOT NULL, last_used REAL, last_ip TEXT, calls INTEGER NOT NULL DEFAULT 0
+  created_by TEXT, created_at REAL NOT NULL, last_used REAL, last_ip TEXT, calls INTEGER NOT NULL DEFAULT 0,
+  expires REAL,                                       -- stops working after this (NULL = never)
+  allow_ips TEXT NOT NULL DEFAULT '',                 -- addresses / networks it may be used from, one per line ('' = anywhere)
+  ips_seen TEXT NOT NULL DEFAULT '[]',                -- JSON: addresses it has been used from (newest last, at most 20)
+  new_ip TEXT, new_ip_at REAL,                        -- the last first-time address (an alert for an hour)
+  denied_ip TEXT, denied_at REAL, denied_why TEXT     -- the last refused use: expired, or from an address not allowed
 );
 CREATE INDEX IF NOT EXISTS api_keys_hash ON api_keys(token_hash);
+CREATE TABLE IF NOT EXISTS cred_dates (               -- when the keys TikManager uses elsewhere were made / expire (credexpiry.py)
+  id TEXT PRIMARY KEY,                                -- which credential: 'cw:private_key', 'signin:entra', 'netacct:3' ...
+  fp TEXT,                                            -- short SHA-256 of the value: a replaced key doesn't keep the old one's dates
+  created REAL, expires REAL, never INTEGER NOT NULL DEFAULT 0,
+  source TEXT,                                        -- 'auto' (read from the service) / 'manual' (entered)
+  checked_at REAL, error TEXT, note TEXT
+);
 CREATE TABLE IF NOT EXISTS collectors (               -- Auvik-style network collectors (collectors.py): a per-client agent
   id INTEGER PRIMARY KEY,                             --   installed on a box at the site, scans the LAN and reports to IPAM
   org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,   -- the client this collector reports for (key is org-bound)
@@ -672,6 +684,12 @@ class DB:
                              ("watch", "INTEGER NOT NULL DEFAULT 0"), ("scan", "INTEGER NOT NULL DEFAULT 0"), ("scan_at", "REAL")):
                 if col not in scols:
                     c.execute(f"ALTER TABLE ipam_subnets ADD COLUMN {col} {ddl}")
+        if "api_keys" in tables:   # 4.42: expiry, allowed addresses, new-address and refused-use alerts
+            kcols = {r[1] for r in c.execute("PRAGMA table_info(api_keys)")}
+            for col, ddl in (("expires", "REAL"), ("allow_ips", "TEXT NOT NULL DEFAULT ''"), ("ips_seen", "TEXT NOT NULL DEFAULT '[]'"),
+                             ("new_ip", "TEXT"), ("new_ip_at", "REAL"), ("denied_ip", "TEXT"), ("denied_at", "REAL"), ("denied_why", "TEXT")):
+                if col not in kcols:
+                    c.execute(f"ALTER TABLE api_keys ADD COLUMN {col} {ddl}")
         if "ipam_addresses" in tables:   # 4.40: the switch port an address's MAC is on
             acols = {r[1] for r in c.execute("PRAGMA table_info(ipam_addresses)")}
             for col, ddl in (("port", "TEXT"), ("port_device_id", "INTEGER"), ("port_vid", "INTEGER"), ("port_at", "REAL")):

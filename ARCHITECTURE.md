@@ -80,6 +80,7 @@ renamed `available-from` in 7.2x) is built at run time with `:parse` instead of 
 | `appsettings.py` | Admin > Settings values stored in the DB (override the settings file; secret encrypted) |
 | `security.py` | scrypt passwords, TOTP, sessions, rate limiting, key derivation |
 | `metrics.py` | Prometheus text format at `/api/v1/metrics` (API key scope `metrics`) rendered from what the poller stored - no router calls; `zabbix_template()` = a Zabbix 6.0 template (HTTP agent + dependent items + low-level discovery, fixed uuid5s so re-imports update in place) |
+| `credexpiry.py` | Admin > Keys & expiry: every key/secret TikManager holds for other services (fingerprinted, never stored twice or shown) with made / expires dates - read once a day from GitHub, Cloudflare, Azure SAS and Microsoft Graph where they can say, otherwise entered; feeds the `credential` alert |
 | `maptiles.py` | Street-map squares for the Locations globe: fetched from OpenStreetMap (or an admin-chosen HTTPS tile service on a public address) and cached in `data/maptiles` for 30 days (trimmed past 400 MB), so the browser only loads from TikManager; only z/x/y leave the server |
 | `webauthn.py` | passkeys (WebAuthn): minimal CBOR decoder, COSE keys (ES256 / EdDSA / RS256) via python3-cryptography, one-time 5-minute challenges, checks origin = public URL, RP ID hash, user present + verified, signature and sign counter; table `passkeys` keeps only public keys |
 | `entra.py` | Microsoft Entra OIDC sign-in (PKCE) for technicians |

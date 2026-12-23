@@ -96,7 +96,8 @@ import whatsnew
 from f2b import F2b
 from remoteaccess import RemoteAccess, RaError
 from tasks import PLACEHOLDERS, Tasks, next_run
-from apikeys import ApiKeys, SCOPES as API_SCOPES
+from apikeys import ApiKeys, KeyRefused, SCOPES as API_SCOPES
+from credexpiry import CredExpiry
 import metrics as prom   # Prometheus /api/v1/metrics + the Zabbix template
 from collectors import Collectors
 from gateways import Gateways
@@ -229,6 +230,9 @@ alerts.checks = checks
 isps = ISPs(db, settings, geo, wg, lambda: integ.config("cloudflare").get("token", ""))   # which ISP each router's links use; outages
 alerts.isps = isps   # technician roles and their permissions (Admin > Technicians > Roles)   # the bell: release notes and notices, acknowledged per person   # Flows pilot: Traffic Flow (IPFIX) over the tunnel
 apikeys = ApiKeys(db)                  # Admin > API access: tokens that let other systems pull data over /api/v1
+alerts.apikeys = apikeys               # a key used from a new address, refused, or about to expire
+creds = CredExpiry(db, integ, unifi, settings)   # Admin > Keys & expiry: when the keys TikManager uses elsewhere run out
+alerts.creds = creds
 collectors = Collectors(db, backups.vault)   # Admin > Collectors: on-site agents that scan a client's LAN and report to IPAM
 gateways = Gateways(db, wg, backups.vault, poller.client, backups)   # Devices > Gateways: onsite Linux boxes managed over WireGuard
 mods = Mods(ROOT, settings.data_dir)   # downloadable look-and-feel packages (static/mods built-ins + data/mods imports) for the app / PWA
@@ -1104,7 +1108,11 @@ class Handler(BaseHTTPRequestHandler):
     def route_api_v1(self, path, q):
         """The outbound, read-only API (apikeys.py). Bearer-token auth, per-key rate limit, scoped to what the key allows.
         Every endpoint here is a GET and returns a generic shape - it never exposes TikManager-internal columns wholesale."""
-        key = apikeys.verify(self.headers.get("Authorization"), self.client_ip())
+        try:
+            key = apikeys.verify(self.headers.get("Authorization"), self.client_ip())
+        except KeyRefused as e:
+            secev.record("tikmanager", "api_key_refused", "", self.client_ip(), "API key", str(e), throttle=True)
+            raise HttpError(403, str(e)) from None
         if not key:
             raise HttpError(401, "Missing or invalid API token. Send header 'Authorization: Bearer <token>'.")
         if not api_limit.allow(f"k{key['id']}"):
@@ -1671,6 +1679,9 @@ class Handler(BaseHTTPRequestHandler):
             from alerts import KINDS as ALERT_KINDS
             return self.json({"hooks": alerts.webhooks.public(), "formats": WEBHOOK_FORMATS, "placeholders": WEBHOOK_PLACEHOLDERS,
                               "kinds": {k: v[0] for k, v in ALERT_KINDS.items()}})
+        if path == "/api/admin/credentials":   # the keys TikManager uses elsewhere, with when they expire (never their values)
+            self.require(tech=True, perm="integrations")
+            return self.json({"creds": creds.list(), "alert_days": alerts.settings()["kinds"].get("credential", {}).get("days", 30)})
         if path == "/api/admin/api-keys":   # outbound read API tokens (administrators)
             self.require(tech=True, admin=True)
             return self.json({"keys": apikeys.list(), "scopes": API_SCOPES, "public_url": settings.public_url})
@@ -5055,11 +5066,26 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(400, str(e)) from None
             db.audit(s["email"], "webhook saved", h["name"], self.client_ip(), detail=h["format"])
             return self.json({"ok": True, "id": h["id"]})
+        if path == "/api/admin/credentials/check":   # read expiry dates from the services now
+            s = self.require(tech=True, perm="integrations")
+            n = creds.check_all(force=True)
+            return self.json({"ok": True, "read": n, "creds": creds.list()})
+        if m := re.fullmatch(r"/api/admin/credentials/([a-z]+:[a-z0-9_]+)", path):   # dates for a key the service can't tell us about
+            s = self.require(tech=True, perm="integrations")
+            b = self.body()
+            try:
+                what = creds.set_manual(m.group(1), b.get("created"), b.get("expires"), bool(b.get("never")), b.get("note"))
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "key expiry date set", what, self.client_ip(),
+                     detail="never expires" if b.get("never") else f"expires {b.get('expires') or 'unknown'}")
+            return self.json({"ok": True, "creds": creds.list()})
         if path == "/api/admin/api-keys":   # create an outbound read API token (administrators); the token is shown once
             s = self.require(tech=True, admin=True)
             b = self.body()
             try:
-                row, token = apikeys.create(b.get("name"), b.get("scopes"), s["email"])
+                row, token = apikeys.create(b.get("name"), b.get("scopes"), s["email"],
+                                            b.get("expires_days", 365), b.get("allow_ips", ""))
             except ValueError as e:
                 raise HttpError(400, str(e)) from None
             db.audit(s["email"], "API key created", row["name"], self.client_ip(), detail=",".join(row["scopes"]))
@@ -5068,7 +5094,8 @@ class Handler(BaseHTTPRequestHandler):
             s = self.require(tech=True, admin=True)
             b = self.body()
             try:
-                row = apikeys.update(int(m.group(1)), name=b.get("name"), scopes=b.get("scopes"), enabled=b.get("enabled"))
+                row = apikeys.update(int(m.group(1)), name=b.get("name"), scopes=b.get("scopes"), enabled=b.get("enabled"),
+                                     expires_days=b.get("expires_days"), allow_ips=b.get("allow_ips"))
             except ValueError as e:
                 raise HttpError(400, str(e)) from None
             if not row:
@@ -6022,6 +6049,7 @@ def main():
     upgrades.start()
     tasks.start()
     updates.start()
+    creds.start()
     integ.start(settings.public_url)
     if settings.managed_vpn:   # off: no background checks of managed VPNs either (nothing touches those routers)
         vpns.start()

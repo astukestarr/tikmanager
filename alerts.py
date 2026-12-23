@@ -55,6 +55,8 @@ KINDS = {   # kind -> (label, on by default, threshold name, default threshold)
     "ospf": ("OSPF neighbor drops 3 times in an hour, or is down (one that was connected is gone, or is stuck connecting)", True, "minutes", 3),
     "isp_outage": ("Possible ISP outage (several routers on the same ISP lost that link or went offline together - Network > ISPs)", True, None, None),
     "critical": ("Critical check down (a router can't reach an address it must - Monitoring > Critical checks)", True, "minutes", 2),
+    "credential": ("A key or secret TikManager uses elsewhere (ConnectWise, Microsoft, GitHub ...) expires soon or has expired - Admin > Keys & expiry", True, "days", 30),
+    "api_key": ("API key used from a new address, refused (expired or from an address it isn't allowed), or about to expire", True, None, None),
     "remote_access": ("Remote access: someone connected from a new address, or their key was used from two places (clears after an hour)", True, None, None),
     "ipam_full": ("IPAM: a subnet passes its alert threshold (set on the subnet, 80% by default), or a DHCP pool passes this", False, "percent", 90),
     "ipam_new": ("IPAM: a new device, or a known address with a different MAC, on a subnet set to Watch (clears after an hour)", True, None, None),
@@ -199,6 +201,14 @@ class Alerts:
                         out[f"vrrp:{d['id']}:{v.get('name')}"] = ("vrrp", d["id"], d["org_id"], short(f"{label(d)}: VRRP '{v.get('name')}' {why}"),
                             f"The VRRP instance '{v.get('name')}' on {label(d)} (interface {v.get('interface')}, VRID {v.get('vrid')}) {why}. "
                             "Gateway failover isn't protecting this network until it's healthy again.")
+        creds = getattr(self, "creds", None)
+        if k.get("credential", {}).get("on") and creds:
+            for cid, title, detail in creds.expiring(k["credential"]["days"]):
+                out[f"cred:{cid}"] = ("credential", None, None, short(title), detail)
+        keys = getattr(self, "apikeys", None)
+        if k.get("api_key", {}).get("on") and keys:
+            for kid, what, title, detail in keys.flagged(now):
+                out[f"apikey:{kid}:{what}"] = ("api_key", None, None, short(title), detail)
         remote = getattr(self, "remote", None)
         if k.get("remote_access", {}).get("on") and remote:
             for f in remote.flagged(now - 3600):
