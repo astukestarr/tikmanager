@@ -3,6 +3,12 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.26 - 2026-12-23
+
+- Housekeeping only - nothing changes on your server: the release keys file keeps Unix line endings on Windows copies of
+  the code (so copying code to a server from Windows can't break the signature check), and the made-up data for
+  simulated routers in dev mode uses a neutral user name.
+
 ## 4.42.0-beta.25 - 2026-12-23
 
 - **Discovered: other people's routers are hidden, and you can ignore any device.** Routers seen only on one of your
