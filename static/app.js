@@ -8429,7 +8429,8 @@ async function gnForm(meta, g) {
             <label class="field">Logo <input id="gnSpLogo" type="file" accept="image/png,image/jpeg"></label>
             <label class="field">Background <input id="gnSpBg" type="color" value="${esc(s.bg)}"></label>
             <label class="field">Button colour <input id="gnSpAcc" type="color" value="${esc(s.accent)}"></label></div>
-          ${s.logo ? `<button class="btn small" type="button" id="gnSpNoLogo">Remove the logo</button>` : ""}
+          <div class="actions"><button class="btn small" type="button" id="gnSpLib">Choose a design…</button><button class="btn small" type="button" id="gnSpShare">Share this design…</button>
+            ${s.logo ? `<button class="btn small" type="button" id="gnSpNoLogo">Remove the logo</button>` : ""}</div>
           <p class="small muted">Game consoles and smart TVs can't click a page - staff let them on from the <b>Front desk</b> page.</p></div>
           <div><div class="small muted">What guests see</div><iframe id="gnFrame" class="gn-preview" title="Splash page preview"></iframe><div class="small status err" id="gnPvSay"></div></div></div>` : ""}</div>
       <div class="card"><h2>6. Which routers</h2>
@@ -8448,6 +8449,8 @@ async function gnForm(meta, g) {
     document.querySelectorAll("[data-gnus]").forEach((c) => c.addEventListener("change", redraw));
     ["gnSpTitle", "gnSpText", "gnSpTerms", "gnSpBtn", "gnSpBg", "gnSpAcc"].forEach((id) => $(id)?.addEventListener("input", () => { keep(); refreshPreview(); }));
     $("gnSpNoLogo")?.addEventListener("click", () => { keep(); v.splash.logo = ""; draw(); });
+    $("gnSpLib")?.addEventListener("click", () => { keep(); splashPicker((d) => { v.splash = { ...d, logo: v.splash.logo }; draw(); }); });
+    $("gnSpShare")?.addEventListener("click", () => { keep(); splashShare(v.splash); });
     $("gnSpLogo")?.addEventListener("change", (e) => {
       const f = e.target.files[0]; if (!f) return;
       if (!/^image\/(png|jpeg)$/.test(f.type) || f.size > 200000) { $("gnPvSay").textContent = "Pick a PNG or JPEG picture under 200 KB."; return; }
@@ -8464,6 +8467,66 @@ async function gnForm(meta, g) {
     });
   };
   draw();
+}
+
+// splash page library (splashlib.py): built-in designs + the community library; using one keeps your logo
+async function splashPicker(use) {
+  dialog(`<h2>Choose a design</h2><p class="muted">Loading…</p>`);
+  $("dlg").classList.add("wide");
+  let d;
+  try { d = await api("/api/splash-library"); } catch (e) { dialog(`<h2>Choose a design</h2><p class="status err">${esc(e.message)}</p>`); return; }
+  const all = [...d.builtin.map((x) => ({ ...x, src: "Built in" })), ...d.community.map((x) => ({ ...x, src: x.author ? `Community · ${x.author}` : "Community" }))];
+  let pick = all[0];
+  const draw = () => {
+    dialog(`<h2>Choose a design</h2>
+      <p class="small muted">Text and colours only - your logo stays. ${d.url ? `Community designs come from <a href="${esc(safeUrl(d.url))}" target="_blank" rel="noopener noreferrer">${esc(d.repo)}</a>; share yours with <b>Share this design</b>.` : ""}
+        ${d.error ? `<span class="status warn">Couldn't read the community library: ${esc(d.error)}</span>` : ""}</p>
+      <div class="gn-design"><div class="sp-list">${all.map((x, i) => `<button type="button" class="sp-item ${x === pick ? "on" : ""}" data-sp="${i}">
+          <span class="sp-sw" data-bg="${esc(x.design.bg)}" data-acc="${esc(x.design.accent)}"><i></i></span>
+          <span><b>${esc(x.name)}</b><span class="small muted"> · ${esc(x.src)}</span><br><span class="small muted">${esc(x.description)}</span></span></button>`).join("")}
+        ${d.community.length ? "" : `<p class="small muted">No community designs yet${d.error ? "" : " - be the first to share one"}.</p>`}</div>
+        <div><iframe id="spFrame" class="gn-preview" title="Design preview"></iframe></div></div>
+      <div class="actions"><button class="btn primary" type="button" id="spUse">Use this design</button><button class="btn" type="button" data-close>Cancel</button></div>`);
+    $("dlg").classList.add("wide");
+    document.querySelectorAll(".sp-sw").forEach((el) => { el.style.background = el.dataset.bg; el.firstElementChild.style.background = el.dataset.acc; });
+    document.querySelectorAll("[data-sp]").forEach((b) => b.addEventListener("click", () => { pick = all[+b.dataset.sp]; draw(); }));
+    $("spUse").addEventListener("click", () => { $("dlg").close(); use({ ...pick.design }); });
+    post("/api/guest-networks/preview", { splash: pick.design }).then((r) => { if ($("spFrame")) $("spFrame").src = r.url; }).catch(() => {});
+  };
+  draw();
+}
+function splashShare(design) {
+  let confirmed = false;
+  dialog(`<h2>Share this design</h2>
+    <p class="muted">Proposes the design to the community library as a pull request - its owner reviews it before anyone else gets it. Only the text and
+      colours are shared, never the logo. Take out anything about a particular client first.</p>
+    <label class="field">Name <input id="ssName" maxlength="80" placeholder="e.g. Hotel - warm"></label>
+    <label class="field">When to use it <input id="ssDesc" maxlength="300" placeholder="e.g. Hotels and guest houses; asks guests to see the front desk for TVs"></label>
+    <label class="field">Tags <input id="ssTags" maxlength="120" placeholder="hotel, hospitality"></label>
+    <div id="ssFind"></div>
+    <div class="actions"><button class="btn primary" type="button" id="ssGo">Share</button><button class="btn" type="button" data-close>Cancel</button><span class="status" id="ssSay"></span></div>`);
+  let shown = "";
+  $("ssGo").addEventListener("click", async () => {
+    const say = $("ssSay"), body = { name: $("ssName").value, description: $("ssDesc").value, tags: $("ssTags").value, design };
+    $("ssGo").disabled = true; say.textContent = "Checking…"; say.className = "status";
+    try {
+      const f = (await post("/api/splash-library/scan", body)).findings;
+      const key = JSON.stringify(f);
+      if (f.length && (!confirmed || key !== shown)) {   // new findings need a fresh tick
+        if (key !== shown) confirmed = false;
+        shown = key;
+        $("ssFind").innerHTML = `<div class="lib-warn"><b>This looks private - change it in the designer, or tick the box if it's fine to share:</b>
+          <ul class="small">${f.map((x) => `<li>${esc(x.text)} - <span class="mono">${esc(x.code)}</span></li>`).join("")}</ul>
+          <label class="chk"><input type="checkbox" id="ssOk" ${confirmed ? "checked" : ""}> It's fine to share these</label></div>`;
+        $("ssOk").addEventListener("change", () => { confirmed = $("ssOk").checked; });
+        if (!confirmed) { say.textContent = "Check the lines above first."; say.className = "status err"; $("ssGo").disabled = false; return; }
+      }
+      say.textContent = "Opening a pull request on GitHub…";
+      const r = await post("/api/splash-library/share", { ...body, confirmed });
+      dialog(`<h2>Shared - thank you</h2><p>The library's owner reviews it before anyone else gets it.${r.url ? ` <a href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer">See the pull request</a>.` : ""}</p>
+        <div class="actions"><button class="btn primary" type="button" data-close>Done</button></div>`);
+    } catch (e) { $("ssGo").disabled = false; say.textContent = e.message; say.className = "status err"; }
+  });
 }
 
 // ===== Front desk (guestnet.py): let game consoles / TVs through a guest network's splash page =====================

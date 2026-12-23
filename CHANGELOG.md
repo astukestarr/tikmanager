@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.18 - 2026-12-22
+
+- **Splash page library.** In the guest network's splash page designer, **Choose a design** opens ready-made designs
+  with a live preview: built-in ones (plain, hotel, café, waiting room, office visitors, school / event, dark) and the
+  community's, from the same GitHub library as community scripts (Admin > Integrations > GitHub, folder `splash/`).
+  Using one replaces the text and colours and keeps your logo.
+  - **Share this design** proposes yours to the community library as a pull request, so the library's owner reviews it
+    first. Only text and colours are shared - never the logo. Client names, e-mail addresses, phone numbers and public
+    IP addresses in the text are pointed out first and must be changed or confirmed. Sharing needs the GitHub token on
+    Admin > Integrations.
+  - A community design can only fill in the designer's fields, which are checked and escaped like your own, so it
+    can't add anything else to a guest's page.
+
 ## 4.42.0-beta.17 - 2026-12-22
 
 - **Guest networks on UniFi access points.** A guest network with a VLAN can now also be broadcast from the client's

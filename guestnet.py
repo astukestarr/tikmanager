@@ -61,6 +61,20 @@ def _t(s):
     return html.escape(s).replace("$", "&#36;")
 
 
+def clean_splash(sp, logo=True):
+    """A splash design with only the known fields, each checked - for the designer and for designs from the community
+    library (which can't carry anything else into the page; render() escapes the text). logo=False drops the logo."""
+    sp = sp if isinstance(sp, dict) else {}
+    out = {k: _clean(sp.get(k, DEFAULT_SPLASH[k]), n) for k, n in (("title", 80), ("text", 600), ("terms", 3000), ("button", 30))}
+    for k in ("bg", "accent"):
+        out[k] = sp.get(k) if COLOR.fullmatch(str(sp.get(k) or "")) else DEFAULT_SPLASH[k]
+    pic = str(sp.get("logo") or "") if logo else ""
+    if pic and (not LOGO.fullmatch(pic) or len(pic) > 300_000):
+        raise GuestError("The logo must be a PNG or JPEG picture under about 200 KB.")
+    out["logo"] = pic
+    return out
+
+
 def render(sp, logo=True):
     """The splash page files from a design: {file name: html}. Hotspot variables ($(...)) are filled in by the router."""
     sp = {**DEFAULT_SPLASH, **(sp or {})}
@@ -183,14 +197,7 @@ class GuestNets:
             if not 0 <= v <= 10000:
                 raise GuestError("Speed limits are in Mbit/s, 0 (no limit) to 10000.")
             speeds[k] = v
-        sp = b.get("splash") or {}
-        splash = {k: _clean(sp.get(k, DEFAULT_SPLASH[k]), n) for k, n in (("title", 80), ("text", 600), ("terms", 3000), ("button", 30))}
-        for k in ("bg", "accent"):
-            splash[k] = sp.get(k) if COLOR.fullmatch(str(sp.get(k) or "")) else DEFAULT_SPLASH[k]
-        logo = str(sp.get("logo") or "")
-        if logo and (not LOGO.fullmatch(logo) or len(logo) > 300_000):
-            raise GuestError("The logo must be a PNG or JPEG picture under about 200 KB.")
-        splash["logo"] = logo
+        splash = clean_splash(b.get("splash"))
         every = bool(b.get("all_routers"))
         ids = [] if every else sorted({int(x) for x in (b.get("device_ids") or [])})
         if ids:

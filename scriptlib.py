@@ -230,12 +230,26 @@ class ScriptLibrary:
                 "url": f"https://github.com/{repo}/blob/{lst['branch']}/{path}"}
 
     # --- sharing (pull request) ----------------------------------------------------------------------------
-    def share(self, name, description, tags, routeros, body):
+    def me(self):
         if not self._token():
-            raise LibraryError("Save a GitHub token on Admin > Integrations to share scripts.")
+            raise LibraryError("Save a GitHub token on Admin > Integrations to share to the community library.")
         me = (self._gh("GET", "/user", auth=True) or {}).get("login")
         if not me:
             raise LibraryError("The GitHub token didn't identify a user.")
+        return me
+
+    def share(self, name, description, tags, routeros, body):
+        me = self.me()
+        header = "\n".join([f"# name: {name}", f"# description: {description}", f"# author: {me}",
+                            f"# tags: {', '.join(tags)}", f"# routeros: {routeros}", "# shared from TikManager", ""])
+        return self.open_pr(f"scripts/{slug(name)}.rsc", header + body_without_header(body), name,
+                            f"{description}\n\nRouterOS: {routeros or 'not stated'}\nTags: {', '.join(tags) or 'none'}\n\n"
+                            "Please review before merging - scripts run on routers with full rights.")
+
+    def open_pr(self, path, content, name, about):
+        """Propose one file for the library as a pull request (fork -> branch -> commit -> PR) - the owner reviews it.
+        Used for scripts (scripts/*.rsc) and splash pages (splash/*.json, splashlib.py)."""
+        me = self.me()
         upstream = self._gh("GET", f"/repos/{self.repo}")
         base = upstream.get("default_branch") or "main"
         owner = self.repo.split("/")[0]
@@ -255,13 +269,8 @@ class ScriptLibrary:
             except LibraryError:
                 pass
         sha = self._gh("GET", f"/repos/{target}/git/ref/heads/{urllib.parse.quote(base)}", auth=True)["object"]["sha"]
-        s = slug(name)
-        branch = f"tikmanager/{s}-{int(time.time())}"
+        branch = f"tikmanager/{slug(name)}-{int(time.time())}"
         self._gh("POST", f"/repos/{target}/git/refs", {"ref": f"refs/heads/{branch}", "sha": sha}, auth=True)
-        path = f"scripts/{s}.rsc"
-        header = "\n".join([f"# name: {name}", f"# description: {description}", f"# author: {me}",
-                            f"# tags: {', '.join(tags)}", f"# routeros: {routeros}", "# shared from TikManager", ""])
-        content = header + body_without_header(body)
         put = {"message": f"Add {name}", "content": base64.b64encode(content.encode()).decode(), "branch": branch}
         try:   # replacing an existing script of the same name: GitHub needs its current version
             existing = self._gh("GET", f"/repos/{target}/contents/{path}?ref={urllib.parse.quote(branch)}", auth=True)
@@ -272,7 +281,5 @@ class ScriptLibrary:
         self._gh("PUT", f"/repos/{target}/contents/{path}", put, auth=True)
         head = branch if target == self.repo else f"{target.split('/')[0]}:{branch}"
         pr = self._gh("POST", f"/repos/{self.repo}/pulls", {"title": put["message"], "head": head, "base": base,
-                                                             "body": f"{description}\n\nRouterOS: {routeros or 'not stated'}\n"
-                                                                     f"Tags: {', '.join(tags) or 'none'}\n\nShared from TikManager {__version__}. "
-                                                                     "Please review before merging - scripts run on routers with full rights."}, auth=True)
+                                                             "body": f"{about}\n\nShared from TikManager {__version__}."}, auth=True)
         return pr.get("html_url")

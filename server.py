@@ -112,6 +112,8 @@ import scanaccess
 from scanaccess import ScanAccess, ScanError
 import guestnet
 from guestnet import GuestNets, GuestError
+import splashlib
+from splashlib import SplashLibrary
 from collectors import Collectors
 from gateways import Gateways
 from mods import Mods, SERVED as MOD_TYPES
@@ -218,6 +220,7 @@ secev = SecurityEvents(db, settings)   # sign-in attempts: TikManager, its Ubunt
 routerlogs = RouterLogs(db)   # every router log line, for the Logs page and log alert rules
 secev.logs = routerlogs
 library = ScriptLibrary(db, integ)   # community RouterOS script library on GitHub
+splashes = SplashLibrary(library)   # splash page designs: built in + splash/*.json in the same community library
 alerts = Alerts(db, settings, integ, updates, observatory, secev)   # ConnectWise tickets / Teams when something's wrong
 alerts.reach = reach
 alerts.logs = routerlogs
@@ -2573,6 +2576,15 @@ class Handler(BaseHTTPRequestHandler):
             self.require(tech=True)
             return self.json({"items": [guestnets.public(r) for r in db.q("SELECT * FROM guest_networks ORDER BY id")],
                               "sessions": guestnet.SESSIONS, "defaults": guestnet.DEFAULT_SPLASH})
+        if path == "/api/splash-library":   # designs for the guest network splash page: built in + the community library
+            self.require(tech=True)
+            out = {"builtin": splashlib.BUILTIN, "community": [], "can_share": integ.configured("github")}
+            try:
+                lst = splashes.listing(refresh=q.get("refresh") == "1")
+                out.update(community=lst["items"], repo=lst["repo"], url=lst["url"])
+            except LibraryError as e:
+                out["error"] = str(e)
+            return self.json(out)
         if path == "/api/guest-networks/unifi-sites":   # a client's UniFi sites that can broadcast its guest SSID
             self.require(tech=True)
             org = int(q.get("org_id") or 0)
@@ -4932,6 +4944,35 @@ class Handler(BaseHTTPRequestHandler):
                      + (", password changed" if b.get("password") and row["security"] == "psk" else ""))
             guestnets.apply(gid, s["email"], RouterError)
             return self.json({"ok": True, "id": gid})
+        if path in ("/api/splash-library/scan", "/api/splash-library/share"):   # what looks private / propose a design (a pull request)
+            s = self.require(tech=True, write=True)
+            b = self.body()
+            if path.endswith("/scan"):
+                try:
+                    design = guestnet.clean_splash(b.get("design"), logo=False)
+                except GuestError as e:
+                    raise HttpError(400, str(e)) from None
+                names = [o["name"] for o in db.q("SELECT name FROM orgs")]
+                return self.json({"findings": splashlib.scan(design, names) + splashlib.scan({"text": f"{b.get('name') or ''}\n{b.get('description') or ''}"}, names)})
+            name = re.sub(r"[\x00-\x1f]", " ", str(b.get("name") or "")).strip()[:80]
+            desc = re.sub(r"[\x00-\x1f]", " ", str(b.get("description") or "")).strip()[:300]
+            tags = [re.sub(r"[^a-z0-9 -]", "", t.lower()).strip()[:30] for t in str(b.get("tags") or "").split(",") if t.strip()][:8]
+            if not name or not desc:
+                raise HttpError(400, "Give it a name and a description so others know when to use it.")
+            try:
+                design = guestnet.clean_splash(b.get("design"), logo=False)
+            except GuestError as e:
+                raise HttpError(400, str(e)) from None
+            names = [o["name"] for o in db.q("SELECT name FROM orgs")]
+            findings = splashlib.scan(design, names) + splashlib.scan({"text": f"{name}\n{desc}"}, names)
+            if findings and not b.get("confirmed"):
+                return self.json({"ok": False, "error": "Something in it looks private - fix it, or confirm it's fine to share.", "findings": findings}, 409)
+            try:
+                url = splashes.share(name, desc, tags, design)
+            except LibraryError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "splash design shared", name, self.client_ip(), detail=url or "")
+            return self.json({"ok": True, "url": url})
         if path == "/api/guest-networks/preview":   # the designer: render a design, view it at the returned address for 5 minutes
             self.require(tech=True)
             b = self.body(limit=1_000_000)

@@ -1349,3 +1349,8 @@ td.rp-good { color: var(--good); font-weight: 600; } td.rp-warn { color: var(--w
 .gn-preview { width: 100%; height: 560px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
 @media (max-width: 900px) { .gn-design { grid-template-columns: 1fr; } }
 .gn-unifi { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.sp-list { display: flex; flex-direction: column; gap: 6px; max-height: 560px; overflow: auto; }
+.sp-item { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: inherit; cursor: pointer; }
+.sp-item.on { border-color: var(--accent, #2563eb); box-shadow: 0 0 0 1px var(--accent, #2563eb); }
+.sp-sw { flex: none; width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--border); display: flex; align-items: flex-end; justify-content: center; padding-bottom: 5px; }
+.sp-sw i { display: block; width: 20px; height: 6px; border-radius: 3px; }
