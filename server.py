@@ -100,6 +100,7 @@ from remoteaccess import RemoteAccess, RaError
 from tasks import PLACEHOLDERS, Tasks, next_run
 from apikeys import ApiKeys, KeyRefused, SCOPES as API_SCOPES
 from credexpiry import CredExpiry
+import endpoints
 import metrics as prom   # Prometheus /api/v1/metrics + the Zabbix template
 from collectors import Collectors
 from gateways import Gateways
@@ -1697,6 +1698,10 @@ class Handler(BaseHTTPRequestHandler):
             from alerts import KINDS as ALERT_KINDS
             return self.json({"hooks": alerts.webhooks.public(), "formats": WEBHOOK_FORMATS, "placeholders": WEBHOOK_PLACEHOLDERS,
                               "kinds": {k: v[0] for k, v in ALERT_KINDS.items()}})
+        if path == "/api/admin/connections":   # every system TikManager talks to and every way in, with findings (endpoints.py)
+            self.require(tech=True, admin=True)
+            return self.json(endpoints.build(db, settings, integ, unifi, creds, apikeys, alerts.webhooks,
+                                             {k: v[0] for k, v in logforward.PRODUCTS.items()}))
         if path == "/api/admin/credentials":   # the keys TikManager uses elsewhere, with when they expire (never their values)
             self.require(tech=True, perm="integrations")
             return self.json({"creds": creds.list(), "alert_days": alerts.settings()["kinds"].get("credential", {}).get("days", 30)})

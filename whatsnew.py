@@ -528,6 +528,11 @@ SLIDES_4_41 = [
              "through your TikManager server; turn them off in IPAM > Settings."},
 ]
 SLIDES_4_42 = [
+    {"id": "connections", "title": "Every connection, checked", "img": "connections", "view": None, "who": "tech",
+     "text": "Admin > Connections lists every system TikManager talks to - ConnectWise, IT Glue, Microsoft, UniFi, webhooks, backup "
+             "storage, routers, log destinations - and every way into it, and flags anything that would let a key or password be read "
+             "or stolen on the way: plain HTTP or FTP, a certificate that isn't checked, a key in an address, keys that never expire, "
+             "and API keys usable from anywhere."},
     {"id": "log-forwarding", "title": "Send router logs to the client's SIEM", "img": "log-forwarding", "view": "logfwd", "who": "tech",
      "text": "Router Wizard > Log forwarding sends router logs to a client's security service - Arctic Wolf, Huntress, CrowdStrike, "
              "Fluency, Omniviz or any syslog collector. Pick the routers (or all of the client's, so new ones are added by themselves), "

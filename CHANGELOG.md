@@ -3,6 +3,19 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.5 - 2026-12-22
+
+- **Connections** (Admin, new tab): every system TikManager talks to and every way into it, in one list - the
+  services it signs in to (ConnectWise, IT Glue, GitHub, Cloudflare, IPinfo, email, Microsoft / OIDC sign-in, UniFi /
+  UISP), where alerts go (Teams, webhooks), backup and log archive storage, routers, gateways and log destinations,
+  the public data it downloads, and API keys and collectors that reach it. Each shows where it goes, how (HTTPS,
+  WireGuard, plain HTTP ...), its key and expiry, and what to fix:
+  - **Fix this** - a key or password could be read or stolen on the way: plain HTTP, FTP or unencrypted SMTP, a
+    certificate that isn't checked, routers reached directly over plain HTTP, or an expired key.
+  - **Worth a look** - a key in an address, a key that never expires or whose expiry isn't recorded, an API key usable
+    from any address or never used, router logs sent unencrypted across the internet, a collector that's gone quiet.
+  Built from the saved settings only - nothing is contacted, and keys are never shown.
+
 ## 4.42.0-beta.4 - 2026-12-22
 
 - **Logging on each router** (a router's Logs tab, new section at the top), read from the router when you open it:

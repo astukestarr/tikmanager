@@ -2544,15 +2544,15 @@ async function editUserDialog(u, orgs) {
 }
 
 // --- Admin: branding, technicians, system ---------------------------------------------------------------------
-const ADMIN_TABS = [["branding", "Branding"], ["techs", "Technicians"], ["integrations", "Integrations"], ["keys", "Keys & expiry"], ["api", "API access"], ["collectors", "Collectors"], ["security", "Updates & Security"], ["system", "Settings"]];
-const adminTabOk = (k) => ({ branding: can("settings"), techs: can("techs") || isTech(), integrations: can("integrations"), keys: can("integrations"), api: can("settings"), collectors: can("settings"), security: can("settings"), system: can("settings") || can("alerts") })[k];
+const ADMIN_TABS = [["branding", "Branding"], ["techs", "Technicians"], ["integrations", "Integrations"], ["keys", "Keys & expiry"], ["connections", "Connections"], ["api", "API access"], ["collectors", "Collectors"], ["security", "Updates & Security"], ["system", "Settings"]];
+const adminTabOk = (k) => ({ branding: can("settings"), techs: can("techs") || isTech(), integrations: can("integrations"), keys: can("integrations"), connections: can("settings"), api: can("settings"), collectors: can("settings"), security: can("settings"), system: can("settings") || can("alerts") })[k];
 async function admin(tab) {
   tab = tab && adminTabOk(tab) ? tab : (ADMIN_TABS.find(([k]) => adminTabOk(k)) || ["techs"])[0];
   $("main").innerHTML = `<h1>Admin</h1><div class="tabs" role="tablist">
       ${ADMIN_TABS.filter(([k]) => adminTabOk(k)).map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" class="${k === tab ? "active" : ""}">${l}</button>`).join("")}
     </div><div id="adminBody"></div>`;
   document.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => admin(b.dataset.tab)));
-  const tabs = { branding: adminBranding, techs: adminTechs, integrations: adminIntegrations, keys: adminKeys, api: adminApi, collectors: adminCollectors, security: adminSecurity, system: adminSystem };
+  const tabs = { branding: adminBranding, techs: adminTechs, integrations: adminIntegrations, keys: adminKeys, connections: adminConnections, api: adminApi, collectors: adminCollectors, security: adminSecurity, system: adminSystem };
   await (tabs[tab] || adminBranding)();
 }
 
@@ -3483,6 +3483,33 @@ async function lcAdminCard() {
       setTimeout(lcAdminCard, 4000);
     } catch (e) { $("lcStatus").textContent = e.message; $("lcStatus").className = "status err small"; }
   }));
+}
+
+// --- Admin > Connections: every system TikManager talks to and every way in, with what could go wrong (endpoints.py) ---
+async function adminConnections() {
+  const d = await api("/api/admin/connections");
+  const st = { only: d.summary.bad || d.summary.warn ? "issues" : "all" };
+  const lvl = { bad: ["up-failed", "Fix this"], warn: ["up-run", "Worth a look"], ok: ["up-done", "OK"] };
+  const draw = () => {
+    const shown = d.connections.filter((c) => st.only === "all" || c.level !== "ok");
+    $("adminBody").innerHTML = `<div class="card"><div class="row"><h2>Connections</h2><span class="spacer"></span>
+        <select id="cnOnly" aria-label="Show"><option value="issues" ${st.only === "issues" ? "selected" : ""}>Only what needs a look</option><option value="all" ${st.only === "all" ? "selected" : ""}>Everything</option></select></div>
+      <p class="muted">Every system TikManager talks to, and every way into it, from its saved settings - with anything that would let a key or
+        password be read or stolen on the way (plain HTTP or FTP, a certificate that isn't checked, a key in an address), keys that never expire
+        or whose expiry isn't known, and API keys usable from anywhere. Nothing is contacted to build this; keys are never shown.</p>
+      <div class="row"><span class="pill up-failed">${d.summary.bad} to fix</span> <span class="pill up-run">${d.summary.warn} worth a look</span> <span class="pill up-done">${d.summary.ok} OK</span></div></div>
+      ${d.groups.map((g) => { const rows = shown.filter((c) => c.group === g.id); return rows.length ? `<div class="card"><h2>${esc(g.label)}</h2>
+        <div class="table-wrap"><table><thead><tr><th>Connection</th><th>Where</th><th>How</th><th></th><th>Findings</th></tr></thead><tbody>
+        ${rows.map((c) => `<tr><td><b>${c.link ? `<a href="#${esc(c.link)}">${esc(c.what)}</a>` : esc(c.what)}</b>${c.auth ? `<div class="small muted">${esc(c.auth)}</div>` : ""}</td>
+          <td class="small mono">${esc(c.where || "")}</td><td class="small">${esc(c.how)}</td>
+          <td><span class="pill ${lvl[c.level][0]}">${lvl[c.level][1]}</span></td>
+          <td class="small">${c.findings.filter((f) => f.level !== "ok" || c.level === "ok").map((f) => `<div class="${f.level === "bad" ? "status err" : f.level === "warn" ? "" : "muted"}">${esc(f.text)}</div>`).join("")}
+            ${c.key_id ? `<div><a href="#admin/keys" class="small">Key dates</a></div>` : ""}</td></tr>`).join("")}
+        </tbody></table></div></div>` : ""; }).join("")}
+      ${shown.length ? "" : `<div class="card"><p class="status ok">Nothing needs a look. Choose Everything to see all ${d.connections.length} connections.</p></div>`}`;
+    $("cnOnly").addEventListener("change", (e) => { st.only = e.target.value; draw(); });
+  };
+  draw();
 }
 
 // --- Admin > Keys & expiry: when the keys and secrets TikManager uses elsewhere run out (credexpiry.py) -------------
