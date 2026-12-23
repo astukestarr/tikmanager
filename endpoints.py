@@ -242,6 +242,11 @@ def build(db, settings, integ, unifi, creds, apikeys, webhooks, logfwd_products=
             f.append(("ok", "AI assistants (MCP): what it reads goes to the assistant's AI provider - keep its scopes to what's needed."))
         out.append(_entry("inbound", f"API key - {k['name']}", ", ".join(k["allow_ips"]) or "any address", "HTTPS /api/v1",
                           "read-only: " + ", ".join(k["scopes"]), "", f, "admin/api"))
+    n = db.one("SELECT COUNT(*) AS n FROM guest_networks WHERE portal='click' AND status != 'removing'")["n"]
+    if n:
+        out.append(_entry("inbound", "Guest splash pages (routers download them)", "/guest-pages/...", "HTTP(S), no sign-in",
+                          "a signed address per guest network", "",
+                          [("ok", f"{n} guest network(s) with a splash page. Only the page a guest sees anyway is served, and only at its signed address.")], "guestnet"))
     for r in db.q("SELECT s.*, o.name AS org FROM scan_access s LEFT JOIN orgs o ON o.id=s.org_id WHERE s.status != 'removing'"):
         out.append(_entry("inbound", f"Scanner access - {r['org']}", ", ".join(json.loads(r["sources"] or "[]")), "HTTPS (router REST API)",
                           f"read-only router user '{r['username']}'", "",

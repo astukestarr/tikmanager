@@ -3,6 +3,28 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.16 - 2026-12-22
+
+- **Guest networks (Router Wizard > Guest network).** Set up guest Wi-Fi on a client's MikroTiks (all of them, new ones
+  too, or the ones you pick), the same way on each:
+  - a guest SSID on the router's own radios (open or with a password), and/or a guest VLAN for other access points
+    (UniFi, Aruba...) whose guest SSID tags it. If the bridge filters VLANs, the VLAN is added to its VLAN table;
+  - its own subnet and DHCP, with public DNS servers (or the router's);
+  - guests reach only the internet: not the client's network, not the router, and nothing can connect to them;
+  - speed limits per guest and for all guests together;
+  - optionally a **click-through splash page** you design in TikManager - heading, text, terms of use with an "I agree"
+    box, button, colours and a logo - with a live preview. Guests are online for 1 hour to 7 days, then click again.
+  - A router where the guest subnet overlaps one it already uses, or with no radios of its own, says so and is left
+    alone. **Remove** takes away exactly what was added. The Wi-Fi password is stored encrypted and never shown.
+- **Front desk (Network > Front desk).** Game consoles, smart TVs and streaming sticks can't click a splash page. The
+  Front desk page lists the devices on the guest network now, with a hint of what each is (Xbox, PlayStation, Roku, TV
+  ...). Staff click **Let through**, say what it is (e.g. "Room 12 Xbox") and for how long (4 hours to a week, or until
+  removed); a device that isn't connected yet can be added by its MAC address. Passes end by themselves.
+  - Client users get it with the new client permission **Front desk** - there's a built-in **Front desk** client role
+    for staff who should only see their routers and let devices on. Client admins have it too; technicians need the
+    configuration permission.
+- Admin > Connections lists the splash page address routers download their pages from.
+
 ## 4.42.0-beta.15 - 2026-12-22
 
 - **Scanner access (Router Wizard > Scanner access).** Vulnerability scanners such as ConnectSecure read MikroTik

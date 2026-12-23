@@ -12,6 +12,7 @@ import ipaddress
 import json
 import mimetypes
 import socket
+import hmac
 import secrets
 import re
 import threading
@@ -109,6 +110,8 @@ import metrics as prom   # Prometheus /api/v1/metrics + the Zabbix template
 from mcpserver import Mcp
 import scanaccess
 from scanaccess import ScanAccess, ScanError
+import guestnet
+from guestnet import GuestNets, GuestError
 from collectors import Collectors
 from gateways import Gateways
 from mods import Mods, SERVED as MOD_TYPES
@@ -186,7 +189,16 @@ wgbuilds = WgBuilds(db, poller.client, backups)   # Router Wizard > WireGuard Bu
 ipsecbuilds = IpsecBuilds(db, poller.client, backups, backups.vault)   # Router Wizard > IPsec Tunnel: MikroTik to any-brand far end
 mplsbuilds = MplsBuilds(db, poller.client, backups)   # Router Wizard > MPLS (VPLS): experimental L2 pseudowire between two routers
 mplscores = MplsCores(db, poller.client, backups)   # Router Wizard > MPLS Core: experimental OSPF+LDP backbone across routers
-scanacc = ScanAccess(db, poller.client, KEY, derive)   # Router Wizard > Scanner access: read-only REST login for ConnectSecure & co
+scanacc = ScanAccess(db, poller.client, KEY, derive)
+GUEST_PREVIEWS = {}   # token -> (expires, html): splash page previews for the designer (Router Wizard > Guest network)
+
+
+def guest_page_url(gid, name):
+    """Where a router downloads a guest network's splash page file (unauthenticated - the pages are public anyway)."""
+    return f"{settings.public_url.rstrip('/')}/guest-pages/{gid}/{derive(KEY, f'guest-pages:{gid}')}/{name}"
+
+
+guestnets = GuestNets(db, poller.client, backups.vault, guest_page_url)   # Router Wizard > Guest network + the Front desk page   # Router Wizard > Scanner access: read-only REST login for ConnectSecure & co
 logfwd = LogForwards(db, poller.client)   # Router Wizard > Log forwarding: router logs to a client's SIEM / MDR
 dualwanbuilds = DualWanBuilds(db, poller.client, backups)   # Router Wizard > Dual-WAN: experimental failover between two WAN uplinks
 routingbuilds = routingbuild.RoutingBuilds(db, poller.client, backups, backups.vault, protect=settings.wg_network,   # Router Wizard > BGP / OSPF / Route Filter (experimental)
@@ -454,10 +466,11 @@ class Handler(BaseHTTPRequestHandler):
             local = False
         return local and host in ("localhost", "127.0.0.1", "::1")
 
-    def send(self, status, body: bytes, ctype="application/json", headers=()):
+    def send(self, status, body: bytes, ctype="application/json", headers=(), replace=None):
+        """replace: security headers to send with another value instead (only for the sandboxed splash page preview)."""
         self.send_response(status)
         for k, v in SECURITY_HEADERS.items():
-            self.send_header(k, v)
+            self.send_header(k, (replace or {}).get(k, v))
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         if ctype == "application/json" or ctype.startswith("text/plain"):
@@ -545,6 +558,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def can(self, s, perm):
         return s["kind"] == "tech" and perm in roles.perms(s)
+
+    def _front_desk_ok(self, s, write=False):
+        """Front desk: client users whose role has 'frontdesk'; technicians (letting a device through: the config permission)."""
+        if s["kind"] == "client":
+            if "frontdesk" not in self.client_perms(s):
+                raise HttpError(403, "Your role doesn't include the Front desk.")
+        elif write and "config" not in roles.perms(s):
+            raise HttpError(403, "Your role doesn't allow this - it needs: " + PERM_LABEL["config"] + ".")
+
+    def _front_desk_net(self, s, gid, write=False):
+        self._front_desk_ok(s, write)
+        row = db.one("SELECT * FROM guest_networks WHERE id=?", (gid,))
+        if not row or not self.sees_org(s, row["org_id"]) or row["status"] == "removing":
+            raise HttpError(404, "Not found.")
+        return row
 
     def client_perms(self, s):
         """The client (customer) permission set of a signed-in client user; empty for technicians."""
@@ -1748,6 +1776,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.route_gateway("GET", path, q)
         if path in ("/gateway/install.sh", "/gateway/agent.py"):
             return self._serve_gateway_script(path)
+        if m := re.fullmatch(r"/guest-pages/(\d+)/([A-Za-z0-9]{24})/([a-z]+\.html)", path):   # a router downloading its splash page
+            row = db.one("SELECT splash FROM guest_networks WHERE id=? AND portal='click'", (int(m.group(1)),))
+            if not row or not hmac.compare_digest(m.group(2), derive(KEY, f"guest-pages:{m.group(1)}")):
+                raise HttpError(404, "Not found.")
+            pages = guestnet.render(json.loads(row["splash"] or "{}"))
+            if m.group(3) not in pages:
+                raise HttpError(404, "Not found.")
+            return self.send(200, pages[m.group(3)].encode(), "text/html; charset=utf-8", headers=(("Cache-Control", "no-store"),))
         if path in ("/", "/index.html"):
             if not self.session():
                 return self.redirect("/login")
@@ -2533,6 +2569,34 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({**routingbuild.facts(poller.client(d)), "wan_ip": d["wan_ip"], "networks": json.loads(d["networks"] or "[]")})
             except RouterError as e:
                 raise HttpError(502, f"Couldn't read {d['name']}: {e}") from None
+        if path == "/api/guest-networks":   # Router Wizard > Guest network (technicians)
+            self.require(tech=True)
+            return self.json({"items": [guestnets.public(r) for r in db.q("SELECT * FROM guest_networks ORDER BY id")],
+                              "sessions": guestnet.SESSIONS, "defaults": guestnet.DEFAULT_SPLASH})
+        if m := re.fullmatch(r"/api/guest-networks/preview/([A-Za-z0-9_-]{20,})", path):   # the designer's preview frame
+            self.require(tech=True)
+            hit = GUEST_PREVIEWS.get(m.group(1))
+            if not hit or hit[0] < time.time():
+                raise HttpError(404, "This preview has expired.")
+            return self.send(200, hit[1].encode(), "text/html; charset=utf-8", headers=(("Cache-Control", "no-store"),), replace={
+                "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+                "X-Frame-Options": "SAMEORIGIN"})
+        if path == "/api/front-desk":   # networks with a splash page this user may let devices through
+            s = self.require()
+            self._front_desk_ok(s)
+            where, args = self.org_scope(s, column="g.org_id")
+            rows = db.q(f"SELECT g.* FROM guest_networks g WHERE g.portal='click' AND g.status='active' AND {where} ORDER BY g.name", args)
+            return self.json({"items": [guestnets.public(r, full=False) for r in rows], "hours": guestnet.PASS_HOURS})
+        if m := re.fullmatch(r"/api/front-desk/(\d+)/(\d+)/hosts", path):
+            s = self.require()
+            row = self._front_desk_net(s, int(m.group(1)))
+            try:
+                hosts = guestnets.hosts(row, int(m.group(2)))
+            except GuestError as e:
+                raise HttpError(400, str(e)) from None
+            except RouterError as e:
+                raise HttpError(502, f"Couldn't read the router: {e}") from None
+            return self.json({"hosts": hosts, "passes": [dict(p) for p in guestnets.passes(row["id"], int(m.group(2)))]})
         if path == "/api/scan-access":   # Router Wizard > Scanner access (technicians)
             self.require(tech=True)
             return self.json({"items": [scanacc.public(r) for r in db.q("SELECT * FROM scan_access ORDER BY id")],
@@ -4849,6 +4913,65 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(409, "This setup is busy - wait for the current change to finish.")
             db.audit(s["email"], f"{routingrules.KINDS[b['kind']][0]} wizard {act} started", b["name"], self.client_ip(), org_id=b["org_id"])
             return self.json({"ok": True})
+        if path == "/api/guest-networks":   # create / update a guest network, and apply it to its routers
+            s = self.require(tech=True, write=True)
+            b = self.body(limit=1_000_000)
+            gid = int(b["id"]) if b.get("id") else None
+            try:
+                gid, new = guestnets.save(gid, b, s["email"])
+            except (GuestError, TypeError, ValueError) as e:
+                raise HttpError(400, str(e) or "Invalid guest network settings.") from None
+            row = db.one("SELECT * FROM guest_networks WHERE id=?", (gid,))
+            db.audit(s["email"], "guest network " + ("created" if new else "changed"), row["name"], self.client_ip(), org_id=row["org_id"],
+                     detail=f"{row['subnet']}" + (f", SSID {row['ssid']} ({row['security']})" if row["wifi"] else "") + (f", VLAN {row['vlan']}" if row["vlan"] else "")
+                     + (", password changed" if b.get("password") and row["security"] == "psk" else ""))
+            guestnets.apply(gid, s["email"], RouterError)
+            return self.json({"ok": True, "id": gid})
+        if path == "/api/guest-networks/preview":   # the designer: render a design, view it at the returned address for 5 minutes
+            self.require(tech=True)
+            b = self.body(limit=1_000_000)
+            try:
+                v = guestnets.validate({**b, "org_id": db.one("SELECT id FROM orgs LIMIT 1")["id"], "name": "x", "wifi": 1, "ssid": "x",
+                                        "security": "open", "subnet": "10.254.0.0/24", "all_routers": 1})
+            except (GuestError, TypeError, ValueError) as e:
+                raise HttpError(400, str(e)) from None
+            now = time.time()
+            for k in [k for k, (exp, _) in GUEST_PREVIEWS.items() if exp < now]:
+                GUEST_PREVIEWS.pop(k, None)
+            if len(GUEST_PREVIEWS) > 200:
+                GUEST_PREVIEWS.clear()
+            tok = secrets.token_urlsafe(18)
+            GUEST_PREVIEWS[tok] = (now + 300, guestnet.preview(json.loads(v["splash"])))
+            return self.json({"url": f"/api/guest-networks/preview/{tok}"})
+        if m := re.fullmatch(r"/api/guest-networks/(\d+)/(apply|remove)", path):
+            s = self.require(tech=True, write=True)
+            gid = int(m.group(1))
+            row = db.one("SELECT * FROM guest_networks WHERE id=?", (gid,))
+            if not row:
+                raise HttpError(404, "Not found.")
+            if gid in guestnets.busy:
+                raise HttpError(409, "It's being applied right now - try again in a minute.")
+            (guestnets.remove if m.group(2) == "remove" else guestnets.apply)(gid, s["email"], RouterError)
+            return self.json({"ok": True})
+        if m := re.fullmatch(r"/api/front-desk/(\d+)/pass", path):   # let a device through the splash page
+            s = self.require()
+            row = self._front_desk_net(s, int(m.group(1)), write=True)
+            b = self.body()
+            try:
+                mac = guestnets.add_pass(row, int(b.get("device_id") or 0), b.get("mac"), b.get("label"), b.get("hours"), s["email"], RouterError)
+            except (GuestError, TypeError, ValueError) as e:
+                raise HttpError(400, str(e) or "Invalid request.") from None
+            db.audit(s["email"], "guest pass added", mac, self.client_ip(), org_id=row["org_id"], detail=f"{row['name']}: {b.get('label') or ''}")
+            return self.json({"ok": True})
+        if m := re.fullmatch(r"/api/front-desk/(\d+)/pass/(\d+)/remove", path):
+            s = self.require()
+            row = self._front_desk_net(s, int(m.group(1)), write=True)
+            try:
+                p = guestnets.drop_pass(row, int(m.group(2)), RouterError)
+            except GuestError as e:
+                raise HttpError(400, str(e)) from None
+            db.audit(s["email"], "guest pass removed", p["mac"], self.client_ip(), org_id=row["org_id"], detail=f"{row['name']}: {p['label'] or ''}")
+            return self.json({"ok": True})
         if path == "/api/scan-access":   # create / update scanner access for a client, and apply it; a new one returns its password
             s = self.require(tech=True, write=True)
             b = self.body()
@@ -6434,6 +6557,7 @@ def main():
     dualwanbuilds.start()   # Dual-WAN failover wizard (experimental)
     logfwd.start()
     scanacc.start(RouterError)
+    guestnets.start(RouterError)
     schedules.start()
     threading.Thread(target=direct_https_loop, daemon=True, name="direct-https").start()
     routingbuilds.start()   # BGP / OSPF / Route Filter wizards (experimental)

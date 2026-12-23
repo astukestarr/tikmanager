@@ -54,6 +54,7 @@ CLIENT_PERMS = [
     ("config", "Change router settings through full Winbox - only where that client's Winbox access is set to Full"),
     ("vpn", "Create and change site-to-site VPNs - only where that client's VPN access is on"),
     ("users", "Invite and manage this organization's own users"),
+    ("frontdesk", "Front desk: let game consoles, TVs and similar devices through the guest Wi-Fi's splash page"),
 ]
 CLIENT_PERM_IDS = [p[0] for p in CLIENT_PERMS]
 CLIENT_LABEL = {p[0]: p[1] for p in CLIENT_PERMS}
@@ -62,12 +63,14 @@ CLIENT_BUILTIN = {
                    "about": "Everything their organization is allowed: troubleshoot, full Winbox, VPNs and their own users."},
     CLIENT_VIEWER: {"id": CLIENT_VIEWER, "name": "Viewer", "perms": [], "builtin": True,
                     "about": "Sees their organization's routers and reports; changes nothing."},
+    "frontdesk": {"id": "frontdesk", "name": "Front desk", "perms": ["frontdesk"], "builtin": True,
+                  "about": "A viewer who can also let devices such as game consoles and TVs onto the guest Wi-Fi (Front desk page)."},
 }
 
 # request path -> permission, for routes that ask require() for write / admin access without naming one (first match wins)
 RULES = [(re.compile(p), perm) for p, perm in [
     (r"^/api/devices/\d+/(firewall|ports|restore|mgmt-https|identity|ospf-forget)", "config"),
-    (r"^/api/(health-dash/fix|exceptions|run-script|log-forwards|scan-access)", "config"),
+    (r"^/api/(health-dash/fix|exceptions|run-script|log-forwards|scan-access|guest-networks|front-desk)", "config"),
     (r"^/api/devices/\d+/(approve|location|rename|meta|isp|move|delete)$", "devices"),
     (r"^/api/(geocode|dev/register|unifi/assign)", "devices"),
     (r"^/api/devices/\d+/backup", "backups"),

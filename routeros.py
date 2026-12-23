@@ -32,6 +32,7 @@ MPLS_CORE_TAG = "TikManager MPLS-Core"   # MPLS Core wizard (experimental); each
 BGP_TAG = "TikManager BGP"   # Routing wizards (experimental, routingbuild.py): "TikManager BGP #<id>" ...; the bare tag = the shared BGP instance
 OSPF_TAG = "TikManager OSPF"
 FILTER_TAG = "TikManager Filter"
+GUEST_TAG = "TikManager Guest"   # Guest network wizard (guestnet.py): "TikManager Guest #<id>", objects named tm-guest<id>...
 DUALWAN_TAG = "TikManager Dual-WAN"   # Dual-WAN wizard (experimental); each build's objects carry "TikManager Dual-WAN #<id>"
 
 
@@ -1618,6 +1619,202 @@ class RouterOS:
         # main table (router's own traffic, anything unmarked): primary preferred, secondary backup
         self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": pri["gateway"], "distance": "1", "check-gateway": "ping", "comment": tag})
         self._req("PUT", "/ip/route", {"dst-address": "0.0.0.0/0", "gateway": sec["gateway"], "distance": "2", "check-gateway": "ping", "comment": tag})
+
+    # --- Guest network wizard (guestnet.py) ---------------------------------------------------------------------------
+    PRIVATE_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16")
+
+    def guest_radios(self):
+        """Physical radios a guest SSID can ride on: ('wifi' | 'wireless', name). Virtual / slave interfaces left out."""
+        out = []
+        for base in ("/interface/wifi", "/interface/wifiwave2"):
+            for w in self.optional(lambda b=base: self.get(b), None) or []:
+                if not w.get("master-interface") and w.get("name"):
+                    out.append((base, w["name"]))
+            if out:
+                return out
+        for w in self.optional(lambda: self.get("/interface/wireless"), []) or []:
+            if w.get("interface-type", "") != "virtual" and not w.get("master-interface") and w.get("name"):
+                out.append(("/interface/wireless", w["name"]))
+        return out
+
+    def guest_apply(self, cfg, tag):
+        """Build a guest network on this router (RouterOS 7): its own bridge `tm-guest<id>` with a virtual SSID on each radio
+        and/or a VLAN, its own subnet + DHCP, firewall rules so guests reach only the internet (not the LAN, not the
+        router), a masquerade, per-guest / total speed limits, and optionally a click-through hotspot. Everything carries
+        `tag` or the `tm-guest<id>` name, so guest_clear removes exactly this. Returns notes for the technician."""
+        self.guest_clear(tag, cfg["base"])
+        b, notes = cfg["base"], []
+        import ipaddress
+        want = ipaddress.ip_network(cfg["subnet"])
+        for a in self.get("/ip/address") or []:   # the guest subnet must be new on this router
+            try:
+                n = ipaddress.ip_interface(a.get("address", "")).network
+            except ValueError:
+                continue
+            if n.overlaps(want):
+                raise RouterError(f"the guest subnet {cfg['subnet']} overlaps {a['address']} on {a.get('interface')} - pick another guest subnet")
+        if cfg.get("vlan") and not self.get(f"/interface?name={urllib.parse.quote(cfg['vlan_parent'])}"):
+            raise RouterError(f"this router has no interface named {cfg['vlan_parent']} for the guest VLAN")
+        self._req("PUT", "/interface/bridge", {"name": b, "protocol-mode": "none", "comment": tag})
+        if cfg.get("wifi"):
+            radios = self.guest_radios()
+            if not radios:
+                raise RouterError("this router has no Wi-Fi radios of its own (or they're managed by CAPsMAN) - use a VLAN for external access points")
+            for menu, m in radios:
+                name = f"{b}-{m}"
+                if menu == "/interface/wireless":
+                    if cfg.get("password"):
+                        self._req("PUT", "/interface/wireless/security-profiles", {"name": b, "mode": "dynamic-keys", "authentication-types": "wpa2-psk",
+                                                                                     "wpa2-pre-shared-key": cfg["password"], "comment": tag})
+                    self._req("PUT", menu, {"name": name, "master-interface": m, "mode": "ap-bridge", "ssid": cfg["ssid"], "default-forwarding": "no",
+                                            "security-profile": b if cfg.get("password") else "default", "disabled": "no", "comment": tag})
+                else:
+                    body = {"name": name, "master-interface": m, "configuration.ssid": cfg["ssid"], "datapath.client-isolation": "yes",
+                            "disabled": "no", "comment": tag}
+                    if cfg.get("password"):
+                        body.update({"security.authentication-types": "wpa2-psk,wpa3-psk", "security.passphrase": cfg["password"]})
+                    self._req("PUT", menu, body)
+                self._req("PUT", "/interface/bridge/port", {"bridge": b, "interface": name, "comment": tag})
+            notes.append(f"guest SSID on {', '.join(m for _, m in radios)}")
+        if cfg.get("vlan"):
+            parent, vid = cfg["vlan_parent"], str(cfg["vlan"])
+            vname = f"{b}-vlan{vid}"
+            self._req("PUT", "/interface/vlan", {"name": vname, "interface": parent, "vlan-id": vid, "comment": tag})
+            self._req("PUT", "/interface/bridge/port", {"bridge": b, "interface": vname, "comment": tag})
+            br = next((x for x in self.optional(lambda: self.get("/interface/bridge"), []) or [] if x.get("name") == parent), None)
+            if br and br.get("vlan-filtering") == "true":
+                self._req("PUT", "/interface/bridge/vlan", {"bridge": parent, "tagged": parent, "vlan-ids": vid, "comment": tag})
+                notes.append(f"VLAN {vid} added to {parent}'s VLAN table - tag it on the ports to the access points (Ports tab)")
+        gw, net, pfx = cfg["gateway"], cfg["subnet"], cfg["subnet"].split("/")[1]
+        self._req("PUT", "/ip/address", {"address": f"{gw}/{pfx}", "interface": b, "comment": tag})
+        self._req("PUT", "/ip/pool", {"name": b, "ranges": cfg["pool"], "comment": tag})
+        self._req("PUT", "/ip/dhcp-server", {"name": b, "interface": b, "address-pool": b, "lease-time": cfg.get("lease", "1h"), "disabled": "no", "comment": tag})
+        dns = gw if cfg["dns"] == "router" else ",".join(cfg["dns_servers"])
+        self._req("PUT", "/ip/dhcp-server/network", {"address": net, "gateway": gw, "dns-server": dns, "comment": tag})
+        pl = f"{b}-private"
+        for n in self.PRIVATE_NETS:
+            self._req("PUT", "/ip/firewall/address-list", {"list": pl, "address": n, "comment": tag})
+        first = next((r.get(".id") for r in self.get("/ip/firewall/filter") or [] if r.get("dynamic") != "true"), None)
+        rules = [{"chain": "input", "in-interface": b, "protocol": "udp", "dst-port": "67", "action": "accept"}]
+        if cfg["dns"] == "router":
+            rules += [{"chain": "input", "in-interface": b, "protocol": p, "dst-port": "53", "action": "accept"} for p in ("udp", "tcp")]
+        rules += [{"chain": "input", "in-interface": b, "action": "drop"},                                    # guests can't reach the router
+                  {"chain": "forward", "in-interface": b, "dst-address-list": pl, "action": "drop"},         # ... or any private network
+                  {"chain": "forward", "out-interface": b, "connection-state": "new", "action": "drop"}]     # ... and nothing opens connections to them
+        for r in rules:
+            self._req("PUT", "/ip/firewall/filter", {**r, "comment": tag, **({"place-before": first} if first else {})})
+        first_nat = next((r.get(".id") for r in self.get("/ip/firewall/nat") or [] if r.get("dynamic") != "true"), None)
+        self._req("PUT", "/ip/firewall/nat", {"chain": "srcnat", "src-address": net, "dst-address-list": f"!{pl}", "action": "masquerade", "comment": tag,
+                                              **({"place-before": first_nat} if first_nat else {})})
+        up, down = cfg.get("user_up") or "", cfg.get("user_down") or ""
+        if cfg.get("portal") == "click":
+            pages = self._guest_pages(b, cfg.get("pages") or {}, notes) if cfg.get("pages") else None
+            self._req("PUT", "/ip/hotspot/user/profile", {"name": b, "shared-users": "1", **({"rate-limit": f"{up or 0}/{down or 0}"} if up or down else {})})
+            self._req("PUT", "/ip/hotspot/profile", {"name": b, "hotspot-address": gw, "login-by": "trial", "trial-uptime-limit": cfg.get("session", "1d"),
+                                                      "trial-uptime-reset": "1d", "trial-user-profile": b, "dns-name": "",
+                                                      **({"html-directory": pages} if pages else {})})
+            self._req("PUT", "/ip/hotspot", {"name": b, "interface": b, "address-pool": b, "profile": b, "idle-timeout": "15m", "disabled": "no"})
+            if not pages:
+                files = self.optional(lambda: self.get("/file?.proplist=name"), []) or []
+                if not any(str(f.get("name", "")).endswith("hotspot/login.html") for f in files):
+                    notes.append("the router has no hotspot pages yet - RouterOS shows its built-in page until a splash page is added")
+            for x in cfg.get("bypass") or []:
+                self.guest_bypass(b, x["mac"], x["label"], tag)
+        elif up or down:
+            self._req("PUT", "/queue/type", {"name": f"{b}-up", "kind": "pcq", "pcq-rate": up or "0", "pcq-classifier": "src-address"})
+            self._req("PUT", "/queue/type", {"name": f"{b}-down", "kind": "pcq", "pcq-rate": down or "0", "pcq-classifier": "dst-address"})
+        per_user_queue = cfg.get("portal") != "click" and (up or down)   # with the hotspot, its user profile limits each guest instead
+        if per_user_queue or cfg.get("total_up") or cfg.get("total_down"):
+            q = {"name": b, "target": net, "max-limit": f"{cfg.get('total_up') or 0}/{cfg.get('total_down') or 0}", "comment": tag}
+            if per_user_queue:
+                q["queue"] = f"{b}-up/{b}-down"
+            self._req("PUT", "/queue/simple", q)
+        return notes
+
+    def _guest_pages(self, base, pages, notes):
+        """Put the splash page files in folder `base`: {file name: URL on TikManager} - the router downloads each (so the
+        logo can be in it), else, for a router that can't reach TikManager's address, they're written directly without
+        the logo where RouterOS allows (`/file add contents=`, newer RouterOS 7). Returns the folder (under flash/ on
+        models whose other files are lost on reboot), or None if neither worked."""
+        top = self.optional(lambda: self.get("/file?name=flash"), []) or []
+        folder = f"flash/{base}" if any(f.get("type") == "directory" for f in top) else base
+        try:
+            for name, (url, _) in pages.items():
+                self._req("POST", "/tool/fetch", {"url": url, "dst-path": f"{folder}/{name}", "output": "file"}, timeout=40)
+            return folder
+        except RouterError as e:
+            first = str(e)[:120]
+        try:
+            for name, (_, small) in pages.items():
+                self._req("PUT", "/file", {"name": f"{folder}/{name}", "contents": small}, timeout=15)
+            notes.append(f"the router couldn't download the splash page from TikManager ({first}) - wrote it without the logo")
+            return folder
+        except RouterError:
+            notes.append(f"the router couldn't download the splash page from TikManager ({first}) - guests see RouterOS's built-in page")
+            return None
+
+    def guest_hosts(self, base):
+        """Devices on the guest network now (for the front desk): MAC, address, name from DHCP, and whether each is through
+        the splash page / let through by a pass."""
+        names = {x.get("mac-address", "").upper(): x.get("host-name") or "" for x in self.optional(lambda: self.get("/ip/dhcp-server/lease"), []) or []
+                 if x.get("server") == base}
+        out = []
+        for h in self.optional(lambda: self.get("/ip/hotspot/host"), []) or []:
+            if h.get("server") != base:
+                continue
+            mac = h.get("mac-address", "").upper()
+            out.append({"mac": mac, "ip": h.get("address") or "", "name": names.pop(mac, ""), "authorized": _yes(h.get("authorized")),
+                        "bypassed": _yes(h.get("bypassed")), "idle": h.get("idle-time") or ""})
+        for x in self.optional(lambda: self.get("/ip/dhcp-server/lease"), []) or []:   # on the network but not seen by the hotspot yet
+            mac = x.get("mac-address", "").upper()
+            if x.get("server") == base and x.get("status") == "bound" and mac in names:
+                out.append({"mac": mac, "ip": x.get("address") or "", "name": names[mac], "authorized": False, "bypassed": False, "idle": ""})
+        return out
+
+    def guest_bypass(self, base, mac, label, tag):
+        """Let one device through the splash page (a game console or TV can't click it), by its MAC."""
+        comment = f"{tag} pass: {label}"[:200]
+        old = [r for r in self.optional(lambda: self.get("/ip/hotspot/ip-binding"), []) or [] if r.get("mac-address", "").upper() == mac.upper()]
+        mine = [r for r in old if str(r.get("comment") or "").startswith(f"{tag} pass:")]
+        if old and not mine:
+            raise RouterError(f"{mac} already has a hotspot IP binding on this router that TikManager didn't make")
+        if mine:
+            self._req("PATCH", f"/ip/hotspot/ip-binding/{mine[0]['.id']}", {"type": "bypassed", "server": base, "comment": comment}, timeout=15)
+        else:
+            self._req("PUT", "/ip/hotspot/ip-binding", {"mac-address": mac, "type": "bypassed", "server": base, "comment": comment}, timeout=15)
+
+    def guest_unbypass(self, mac, tag):
+        for r in self.optional(lambda: self.get("/ip/hotspot/ip-binding"), []) or []:
+            if r.get("mac-address", "").upper() == mac.upper() and str(r.get("comment") or "").startswith(f"{tag} pass:"):
+                self._req("DELETE", f"/ip/hotspot/ip-binding/{r['.id']}", timeout=15)
+
+    def guest_clear(self, tag, base):
+        """Remove everything a guest network put on this router: objects with its comment `tag` (passes: "`tag` pass: ..."),
+        or named `base`(-...), and the splash page folder `base`."""
+        mine = lambda r: r.get("comment") == tag or r.get("name") == base or str(r.get("name") or "").startswith(base + "-")
+        for r in self.optional(lambda: self.get("/ip/hotspot/ip-binding"), []) or []:
+            if str(r.get("comment") or "").startswith(f"{tag} pass:"):
+                self.optional(lambda r=r: self._req("DELETE", f"/ip/hotspot/ip-binding/{r['.id']}"))
+        for menu in ("/ip/hotspot", "/ip/hotspot/profile", "/ip/hotspot/user/profile", "/queue/simple", "/queue/type", "/ip/firewall/filter",
+                     "/ip/firewall/nat", "/ip/dhcp-server/network", "/ip/dhcp-server", "/ip/pool", "/ip/address", "/interface/bridge/port",
+                     "/interface/bridge/vlan", "/interface/wifi", "/interface/wifiwave2", "/interface/wireless", "/interface/wireless/security-profiles",
+                     "/interface/vlan", "/interface/bridge"):
+            for r in self.optional(lambda menu=menu: self.get(menu), []) or []:
+                if mine(r) or (menu == "/interface/bridge/port" and r.get("bridge") == base):
+                    self.optional(lambda menu=menu, r=r: self._req("DELETE", f"{menu}/{r['.id']}"))
+        for r in self.optional(lambda: self.get(f"/ip/firewall/address-list?list={urllib.parse.quote(base + '-private')}"), []) or []:
+            self.optional(lambda r=r: self._req("DELETE", f"/ip/firewall/address-list/{r['.id']}"))
+        allf = self.optional(lambda: self.get("/file"), []) or []
+        for folder in (base, f"flash/{base}"):
+            files = sorted((f for f in allf if str(f.get("name") or "").startswith(folder + "/")), key=lambda f: -len(f.get("name", "")))
+            for f in files + [f for f in allf if f.get("name") == folder and f.get("type") == "directory"]:
+                self.optional(lambda f=f: self._req("DELETE", f"/file/{f['.id']}"))
+
+    def guest_status(self, base, portal):
+        """How many guests are on now: hotspot logins (click-through) or bound DHCP leases."""
+        if portal == "click":
+            return len([a for a in self.optional(lambda: self.get("/ip/hotspot/active"), []) or [] if a.get("server") == base])
+        return len([x for x in self.optional(lambda: self.get("/ip/dhcp-server/lease"), []) or [] if x.get("server") == base and x.get("status") == "bound"])
 
     def dualwan_clear(self, tag):
         """Remove every object a Dual-WAN build added (matched by its exact `tag`): routes, mangle rules, NAT rules, and any
@@ -3212,6 +3409,43 @@ class SimRouter:
 
     def scan_clear(self, sources):
         self._sim().pop("scan", None)
+
+    def guest_radios(self):
+        return [("/interface/wifi", "wifi1"), ("/interface/wifi", "wifi2")] if self.board == "hap-ax3" else []
+
+    def guest_apply(self, cfg, tag):
+        time.sleep(0.3)
+        if cfg.get("wifi") and not self.guest_radios():
+            raise RouterError("this router has no Wi-Fi radios of its own (or they're managed by CAPsMAN) - use a VLAN for external access points")
+        self._sim().setdefault("guest", {})[tag] = {k: v for k, v in cfg.items() if k not in ("password", "pages")}
+        for x in cfg.get("bypass") or []:
+            self.guest_bypass(cfg["base"], x["mac"], x["label"], tag)
+        return [f"guest SSID on {', '.join(m for _, m in self.guest_radios())}"] if cfg.get("wifi") else []
+
+    def guest_clear(self, tag, base):
+        (self._sim().get("guest") or {}).pop(tag, None)
+        (self._sim().get("guest_pass") or {}).pop(tag, None)
+
+    def guest_hosts(self, base):
+        rnd = random.Random(self.id * 7 + len(base))
+        passes = {m for t in (self._sim().get("guest_pass") or {}).values() for m in t}
+        kinds = [("Xbox", "XBOX"), ("", ""), ("Galaxy-S24", ""), ("iPhone", ""), ("Roku-Ultra", "ROKU"), ("LivingRoom-TV", "TV"), ("", ""), ("PS5-Console", "")]
+        out = []
+        for i, (name, _) in enumerate(kinds[: 3 + self.id % 5]):
+            mac = "{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}".format(*([0x7C, 0xED, 0x8D] if name == "Xbox" else [rnd.choice([0x02, 0x3C, 0xA4, 0x5E]),
+                                                                       rnd.randrange(256), rnd.randrange(256)]), rnd.randrange(256), rnd.randrange(256), i)
+            out.append({"mac": mac, "ip": f"10.254.{self.id % 200}.{20 + i}", "name": name, "authorized": not name or name.startswith(("Galaxy", "iPhone")),
+                        "bypassed": mac in passes, "idle": f"{rnd.randrange(1, 300)}s"})
+        return out
+
+    def guest_bypass(self, base, mac, label, tag):
+        self._sim().setdefault("guest_pass", {}).setdefault(tag, {})[mac.upper()] = label
+
+    def guest_unbypass(self, mac, tag):
+        (self._sim().get("guest_pass") or {}).get(tag, {}).pop(mac.upper(), None)
+
+    def guest_status(self, base, portal):
+        return random.Random(int(time.time() // 60) + self.id).randint(0, 12)
 
     def logfwd_apply(self, name, cfg):
         time.sleep(0.2)

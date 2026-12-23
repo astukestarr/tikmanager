@@ -1,0 +1,461 @@
+"""Guest networks (Router Wizard > Guest network) and the Front desk page.
+
+A guest network is built the same way on each of a client's chosen MikroTiks (RouterOS.guest_apply): its own bridge
+`tm-guest<id>` with a guest SSID on the router's own radios and/or a VLAN for other access points, its own subnet and
+DHCP, firewall rules so guests reach only the internet (not the LAN, not the router), per-guest and total speed limits,
+and optionally a click-through splash page (RouterOS hotspot, "trial" login) designed here. Everything on the router
+carries the comment `TikManager Guest #<id>` or the `tm-guest<id>` name, so removing it takes away exactly that.
+
+The splash page: TikManager renders it from the design (render()) and each router downloads it from TikManager's public
+address (/guest-pages/<id>/<signature>/<file> - unauthenticated, the files are what any guest sees anyway).
+
+Front desk: game consoles, smart TVs and the like can't click through a splash page. Staff with the Front desk
+permission (client role, or a technician) see the devices on the guest network now and let one through by its MAC
+(a hotspot IP binding of type "bypassed") for a while or until removed. Passes are kept here (table guest_passes) and
+put back whenever the network is re-applied; expired ones are taken off by the sweep.
+
+The guest Wi-Fi password is sealed with the vault; the API only says whether one is set.
+"""
+import html
+import ipaddress
+import json
+import re
+import threading
+import time
+import traceback
+
+TUNNEL = ipaddress.ip_network("10.77.0.0/16")   # TikManager's own tunnel range
+SESSIONS = {"1h": "1 hour", "4h": "4 hours", "1d": "1 day", "7d": "7 days"}
+PASS_HOURS = {4: "4 hours", 24: "1 day", 72: "3 days", 168: "1 week", 0: "Until removed"}
+COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+MAC = re.compile(r"([0-9A-F]{2}:){5}[0-9A-F]{2}")
+IFNAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
+LOGO = re.compile(r"data:image/(png|jpeg);base64,[A-Za-z0-9+/=]+")
+DEFAULT_SPLASH = {"title": "Welcome", "text": "Free Wi-Fi for our guests. Please be considerate - no streaming of large files.",
+                  "terms": "By connecting you agree to use this network lawfully and not to attack, disrupt or misuse it or other "
+                           "people's devices. The network is provided as-is and may be monitored or stopped at any time.",
+                  "button": "Connect", "bg": "#f3f5f8", "accent": "#2563eb", "logo": ""}
+# a hint of what a device is, from its maker's MAC prefix or its name - so the front desk finds the console
+MAKERS = {"Microsoft (Xbox?)": "7C:ED:8D 98:5F:D3 60:45:BD 30:59:B7 C8:3F:26", "Sony (PlayStation?)": "00:D9:D1 70:9E:29 BC:60:A7 F8:46:1C A8:E3:EE 00:04:1F",
+          "Nintendo": "98:B6:E9 04:03:D6 7C:BB:8A E8:4E:CE 00:1F:32 DC:68:EB", "Roku": "B0:A7:37 DC:3A:5E CC:6D:A0 D8:31:34 AC:3A:7A",
+          "Amazon (Fire TV / Echo?)": "F0:27:2D 74:C2:46 44:65:0D 68:37:E9 FC:65:DE", "Apple": "F0:18:98 A4:83:E7 3C:22:FB"}
+OUI = {p: k for k, v in MAKERS.items() for p in v.split()}
+CONSOLE = re.compile(r"xbox|playstation|\bps[345]\b|ps[345]-|nintendo|switch|roku|fire-?tv|chromecast|apple-?tv|\btv\b|-tv|tv-|smart-?tv|bravia|vizio|"
+                     r"samsung-tv|lg-?webos|echo|alexa|sonos", re.I)
+
+
+class GuestError(Exception):
+    pass
+
+
+def _clean(s, n):
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(s or "")).strip()[:n]
+
+
+def _t(s):
+    """Text for a hotspot page: HTML-escaped, and $ escaped too - RouterOS would read "$(...)" as one of its variables."""
+    return html.escape(s).replace("$", "&#36;")
+
+
+def render(sp, logo=True):
+    """The splash page files from a design: {file name: html}. Hotspot variables ($(...)) are filled in by the router."""
+    sp = {**DEFAULT_SPLASH, **(sp or {})}
+    css = (f"*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
+           f"background:{sp['bg']};font:16px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#1f2937;padding:16px}}"
+           f".card{{background:#fff;max-width:420px;width:100%;border-radius:14px;padding:28px 24px;box-shadow:0 6px 24px rgba(0,0,0,.12);text-align:center}}"
+           f".logo{{max-width:220px;max-height:90px;margin:0 auto 12px;display:block}}h1{{font-size:24px;margin:0 0 8px}}"
+           f"p{{margin:0 0 16px;color:#4b5563}}.err{{color:#b91c1c}}details{{text-align:left;font-size:13px;color:#4b5563;margin:0 0 12px}}"
+           f"summary{{cursor:pointer;color:{sp['accent']}}}label{{display:block;text-align:left;font-size:14px;margin:0 0 16px}}"
+           f"button,.btn{{display:inline-block;width:100%;border:0;border-radius:10px;padding:12px;font-size:17px;font-weight:600;"
+           f"background:{sp['accent']};color:#fff;cursor:pointer;text-decoration:none}}")
+    head = (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<title>{_t(sp["title"])}</title><style>{css}</style>')
+    img = f'<img class="logo" src="{sp["logo"]}" alt="">' if logo and sp.get("logo") and LOGO.fullmatch(sp["logo"]) else ""
+    text = "".join(f"<p>{_t(x)}</p>" for x in sp["text"].split("\n") if x.strip())
+    terms = ""
+    if sp["terms"].strip():
+        terms = ('<details><summary>Terms of use</summary>' + "".join(f"<p>{_t(x)}</p>" for x in sp["terms"].split("\n") if x.strip()) +
+                 '</details><label><input type="checkbox" required> I agree to the terms of use</label>')
+    page = lambda body, extra="": f"{head}{extra}</head><body><main class=\"card\">{img}{body}</main></body></html>"
+    return {
+        "login.html": page(f'<h1>{_t(sp["title"])}</h1>{text}$(if error)<p class="err">$(error)</p>$(endif)'
+                           f'<form action="$(link-login-only)" method="get"><input type="hidden" name="dst" value="$(link-orig)">'
+                           f'<input type="hidden" name="username" value="T-$(mac-esc)">{terms}<button type="submit">{_t(sp["button"])}</button></form>'),
+        "alogin.html": page("<h1>You're online</h1><p>Enjoy your stay.</p>", '<meta http-equiv="refresh" content="2; url=$(link-redirect)">'),
+        "rlogin.html": page("<p>One moment…</p>", '<meta http-equiv="refresh" content="0; url=$(link-redirect)">'),
+        "redirect.html": page("<p>One moment…</p>", '<meta http-equiv="refresh" content="0; url=$(link-redirect)">'),
+        "status.html": page("<h1>You're online</h1>$(if session-time-left)<p>Time left: $(session-time-left)</p>$(endif)"
+                            '<a class="btn" href="$(link-logout)">Disconnect</a>'),
+        "logout.html": page("<h1>You're disconnected</h1><p>Thanks for visiting.</p>"
+                            '<a class="btn" href="$(link-login)">Connect again</a>'),
+        "error.html": page('<h1>Something went wrong</h1><p class="err">$(error)</p><a class="btn" href="$(link-login)">Try again</a>'),
+    }
+
+
+def preview(sp):
+    """login.html as a guest sees it, for the designer (hotspot variables taken out)."""
+    s = render(sp)["login.html"]
+    s = re.sub(r"\$\(if error\).*?\$\(endif\)", "", s)
+    return re.sub(r"\$\([a-z-]+\)", "", s).replace('action=""', 'action="#"')
+
+
+def maker(mac, name):
+    if name and CONSOLE.search(name):
+        return "console / TV"
+    m = (mac or "").upper()
+    if m[:8] in OUI:
+        return OUI[m[:8]]
+    if len(m) >= 2 and m[1] in "26AE":
+        return "phone / laptop (private address)"
+    return ""
+
+
+class GuestNets:
+    def __init__(self, db, client_for, vault, page_url):
+        self.db, self.client_for, self.vault, self.page_url = db, client_for, vault, page_url
+        self.busy = set()
+        self.lock = threading.Lock()
+
+    # --- settings ---------------------------------------------------------------------------------------------------
+    def validate(self, b, has_psk=False):
+        org = int(b.get("org_id") or 0)
+        if not self.db.one("SELECT 1 FROM orgs WHERE id=?", (org,)):
+            raise GuestError("Pick a client.")
+        name = _clean(b.get("name"), 60)
+        if not name:
+            raise GuestError("Give the guest network a name (for you - e.g. Lobby guest Wi-Fi).")
+        wifi, vlan = bool(b.get("wifi")), int(b.get("vlan") or 0)
+        if not wifi and not vlan:
+            raise GuestError("Put the guest network on the router's own Wi-Fi, on a VLAN for other access points, or both.")
+        if vlan and not 2 <= vlan <= 4094:
+            raise GuestError("The VLAN ID must be between 2 and 4094.")
+        parent = _clean(b.get("vlan_parent") or "bridge", 40)
+        if vlan and not IFNAME.fullmatch(parent):
+            raise GuestError("The VLAN's interface must be an interface name such as bridge or ether2.")
+        ssid = _clean(b.get("ssid"), 32)
+        if wifi and not ssid:
+            raise GuestError("Give the guest Wi-Fi a name (SSID).")
+        security = "psk" if b.get("security") == "psk" else "open"
+        pw = str(b.get("password") or "")
+        if security == "psk" and wifi:
+            if pw and not (8 <= len(pw) <= 63 and all(32 <= ord(c) < 127 for c in pw)):
+                raise GuestError("The Wi-Fi password must be 8-63 ordinary characters (letters, digits, punctuation).")
+            if not pw and not has_psk:
+                raise GuestError("Type the guest Wi-Fi password (or make the guest Wi-Fi open).")
+        try:
+            net = ipaddress.ip_network(str(b.get("subnet") or "").strip(), strict=True)
+        except ValueError:
+            raise GuestError("The guest subnet must be a network such as 10.254.0.0/24 (the first address goes to the router).") from None
+        if net.version != 4 or not net.is_private or not 16 <= net.prefixlen <= 28 or net.overlaps(TUNNEL):
+            raise GuestError("The guest subnet must be a private IPv4 network between /16 and /28, outside 10.77.0.0/16 (TikManager's tunnels).")
+        dns = "router" if b.get("dns") == "router" else "public"
+        servers = []
+        if dns == "public":
+            for s in re.split(r"[\s,]+", str(b.get("dns_servers") or "1.1.1.1, 9.9.9.9")):
+                if s:
+                    try:
+                        a = ipaddress.IPv4Address(s)
+                    except ValueError:
+                        raise GuestError(f"{s[:40]} isn't a DNS server address.") from None
+                    if a.is_private:
+                        raise GuestError(f"{s}: guests can't reach private addresses - use public DNS servers, or the router.")
+                    servers.append(str(a))
+            if not servers or len(servers) > 3:
+                raise GuestError("Give one to three public DNS servers.")
+        portal = "click" if b.get("portal") == "click" else "none"
+        session = b.get("session") if b.get("session") in SESSIONS else "1d"
+        speeds = {}
+        for k in ("user_down", "user_up", "total_down", "total_up"):
+            v = int(b.get(k) or 0)
+            if not 0 <= v <= 10000:
+                raise GuestError("Speed limits are in Mbit/s, 0 (no limit) to 10000.")
+            speeds[k] = v
+        sp = b.get("splash") or {}
+        splash = {k: _clean(sp.get(k, DEFAULT_SPLASH[k]), n) for k, n in (("title", 80), ("text", 600), ("terms", 3000), ("button", 30))}
+        for k in ("bg", "accent"):
+            splash[k] = sp.get(k) if COLOR.fullmatch(str(sp.get(k) or "")) else DEFAULT_SPLASH[k]
+        logo = str(sp.get("logo") or "")
+        if logo and (not LOGO.fullmatch(logo) or len(logo) > 300_000):
+            raise GuestError("The logo must be a PNG or JPEG picture under about 200 KB.")
+        splash["logo"] = logo
+        every = bool(b.get("all_routers"))
+        ids = [] if every else sorted({int(x) for x in (b.get("device_ids") or [])})
+        if ids:
+            ok = {r["id"] for r in self.db.q(f"SELECT id FROM devices WHERE org_id=? AND state='adopted' AND id IN ({','.join('?' * len(ids))})", (org, *ids))}
+            if ok != set(ids):
+                raise GuestError("Every router must be an approved router of this client.")
+        elif not every:
+            raise GuestError("Pick the routers for the guest network, or All of this client's routers.")
+        return {"org_id": org, "name": name, "wifi": int(wifi), "ssid": ssid, "security": security, "password": pw, "vlan": vlan,
+                "vlan_parent": parent, "subnet": str(net), "dns": dns, "dns_servers": ",".join(servers), "portal": portal, "session": session,
+                **speeds, "splash": json.dumps(splash), "all_routers": int(every), "device_ids": json.dumps(ids)}
+
+    COLS = ("name", "wifi", "ssid", "security", "vlan", "vlan_parent", "subnet", "dns", "dns_servers", "portal", "session", "user_down", "user_up",
+            "total_down", "total_up", "splash", "all_routers", "device_ids")
+
+    def save(self, gid, b, user):
+        row = self.db.one("SELECT * FROM guest_networks WHERE id=?", (gid,)) if gid else None
+        if gid and not row:
+            raise GuestError("This guest network no longer exists.")
+        v = self.validate(b, has_psk=bool(row and row["psk"]))
+        if row and row["org_id"] != v["org_id"]:
+            raise GuestError("A guest network can't move to another client.")
+        if gid in self.busy:
+            raise GuestError("This guest network is being applied right now - try again in a minute.")
+        now = time.time()
+        if row:
+            self.db.run(f"UPDATE guest_networks SET {', '.join(f'{c}=?' for c in self.COLS)}, rev=rev+1, updated_at=? WHERE id=?",
+                        (*[v[c] for c in self.COLS], now, gid))
+        else:
+            gid = self.db.run(f"INSERT INTO guest_networks (org_id, {', '.join(self.COLS)}, rev, status, created_by, created_at, updated_at) "
+                              f"VALUES (?, {', '.join('?' * len(self.COLS))}, 1, 'active', ?, ?, ?)", (v["org_id"], *[v[c] for c in self.COLS], user, now, now))
+        if v["security"] == "psk" and v["password"]:
+            blob, enc = self.vault.seal(v["password"].encode(), f"guestnet:{gid}")
+            self.db.run("UPDATE guest_networks SET psk=?, psk_enc=? WHERE id=?", (blob, enc, gid))
+        elif v["security"] == "open":
+            self.db.run("UPDATE guest_networks SET psk=NULL, psk_enc=NULL WHERE id=?", (gid,))
+        return gid, not row
+
+    def targets(self, row):
+        if row["all_routers"]:
+            return self.db.q("SELECT * FROM devices WHERE org_id=? AND state='adopted' ORDER BY name", (row["org_id"],))
+        ids = json.loads(row["device_ids"] or "[]")
+        if not ids:
+            return []
+        return self.db.q(f"SELECT * FROM devices WHERE org_id=? AND state='adopted' AND id IN ({','.join('?' * len(ids))}) ORDER BY name",
+                         (row["org_id"], *ids))
+
+    @staticmethod
+    def tag(gid):
+        return f"TikManager Guest #{gid}"
+
+    def cfg(self, row, dev_id):
+        net = ipaddress.ip_network(row["subnet"])
+        hosts = list(net.hosts())
+        sp = json.loads(row["splash"] or "{}")
+        small = render(sp, logo=False)
+        mbit = lambda n: f"{n}M" if n else ""
+        return {"base": f"tm-guest{row['id']}", "wifi": bool(row["wifi"]), "ssid": row["ssid"],
+                "password": self.vault.open(row["psk"], row["psk_enc"], f"guestnet:{row['id']}").decode() if row["security"] == "psk" and row["psk"] else "",
+                "vlan": row["vlan"] or 0, "vlan_parent": row["vlan_parent"], "subnet": row["subnet"], "gateway": str(hosts[0]),
+                "pool": f"{hosts[1]}-{hosts[-1]}", "dns": row["dns"], "dns_servers": (row["dns_servers"] or "").split(","), "lease": "1h",
+                "portal": row["portal"], "session": row["session"], "user_up": mbit(row["user_up"]), "user_down": mbit(row["user_down"]),
+                "total_up": mbit(row["total_up"]), "total_down": mbit(row["total_down"]),
+                "pages": {f: (self.page_url(row["id"], f), small[f]) for f in small} if row["portal"] == "click" else {},
+                "bypass": [{"mac": p["mac"], "label": p["label"]} for p in self.passes(row["id"], dev_id)]}
+
+    # --- applying ---------------------------------------------------------------------------------------------------
+    def _set_state(self, gid, dev_id, st):
+        row = self.db.one("SELECT state FROM guest_networks WHERE id=?", (gid,))
+        if not row:
+            return
+        cur = json.loads(row["state"] or "{}")
+        if st is None:
+            cur.pop(str(dev_id), None)
+        else:
+            cur[str(dev_id)] = {**(cur.get(str(dev_id)) or {}), **st}
+        self.db.run("UPDATE guest_networks SET state=? WHERE id=?", (json.dumps(cur), gid))
+
+    def _apply_one(self, row, d, router_error):
+        try:
+            if not d["online"]:
+                raise GuestError("offline - set up when it's back")
+            notes = self.client_for(d).guest_apply(self.cfg(row, d["id"]), self.tag(row["id"])) or []
+            st = {"ok": True, "at": time.time(), "rev": row["rev"], "notes": notes, "error": None, "removing": False}
+            self.db.event(d["id"], d["org_id"], "guest network set", f"{row['name']}: {row['subnet']}" + (f", SSID {row['ssid']}" if row["wifi"] else "")
+                          + (f", VLAN {row['vlan']}" if row["vlan"] else "") + (", click-through page" if row["portal"] == "click" else ""))
+        except (GuestError, router_error) as e:
+            st = {"ok": False, "at": time.time(), "error": str(e)[:300], "pending": not d["online"]}
+        self._set_state(row["id"], d["id"], st)
+        return st
+
+    def _remove_from(self, row, dev_id, router_error):
+        d = self.db.one("SELECT * FROM devices WHERE id=?", (dev_id,))
+        if d and d["online"]:
+            try:
+                self.client_for(d).guest_clear(self.tag(row["id"]), f"tm-guest{row['id']}")
+            except router_error as e:
+                self._set_state(row["id"], dev_id, {"ok": False, "at": time.time(), "error": f"couldn't remove: {e}"[:300], "removing": True})
+                return False
+        elif d:
+            self._set_state(row["id"], dev_id, {"ok": False, "at": time.time(), "error": "offline - removed when it's back", "removing": True})
+            return False
+        self._set_state(row["id"], dev_id, None)
+        self.db.run("DELETE FROM guest_passes WHERE net_id=? AND device_id=?", (row["id"], dev_id))
+        return True
+
+    def _run(self, gid, fn):
+        with self.lock:
+            if gid in self.busy:
+                return False
+            self.busy.add(gid)
+
+        def go():
+            try:
+                fn()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            finally:
+                with self.lock:
+                    self.busy.discard(gid)
+        threading.Thread(target=go, daemon=True, name=f"guestnet-{gid}").start()
+        return True
+
+    def apply(self, gid, user, router_error):
+        def run():
+            row = self.db.one("SELECT * FROM guest_networks WHERE id=?", (gid,))
+            want = {d["id"]: d for d in self.targets(row)}
+            for dev in list(json.loads(row["state"] or "{}")):
+                if int(dev) not in want:
+                    self._remove_from(row, int(dev), router_error)
+            for d in want.values():
+                self._apply_one(row, d, router_error)
+            self.db.run("UPDATE guest_networks SET status='active', last_applied=? WHERE id=?", (time.time(), gid))
+            self.db.audit(user, "guest network applied", row["name"], org_id=row["org_id"], detail=f"{len(want)} router(s)")
+        self.db.run("UPDATE guest_networks SET status='applying' WHERE id=?", (gid,))
+        return self._run(gid, run)
+
+    def remove(self, gid, user, router_error):
+        """Take it off every router; deleted once no router still has it (offline ones: when they're back)."""
+        def run():
+            row = self.db.one("SELECT * FROM guest_networks WHERE id=?", (gid,))
+            left = [int(dev) for dev in json.loads(row["state"] or "{}") if not self._remove_from(row, int(dev), router_error)]
+            if not left:
+                self.db.run("DELETE FROM guest_networks WHERE id=?", (gid,))
+            else:
+                self.db.run("UPDATE guest_networks SET status='removing' WHERE id=?", (gid,))
+            self.db.audit(user, "guest network removed", row["name"], org_id=row["org_id"], detail=f"{len(left)} router(s) left to clean up")
+        self.db.run("UPDATE guest_networks SET status='removing' WHERE id=?", (gid,))
+        return self._run(gid, run)
+
+    def sweep(self, router_error):
+        """Every few minutes: routers that were offline or adopted since, changed settings, removals, expired passes."""
+        now = time.time()
+        for p in self.db.q("SELECT p.*, g.id AS gid FROM guest_passes p JOIN guest_networks g ON g.id=p.net_id WHERE p.expires_at IS NOT NULL AND p.expires_at < ?", (now,)):
+            d = self.db.one("SELECT * FROM devices WHERE id=?", (p["device_id"],))
+            if d and d["online"]:
+                try:
+                    self.client_for(d).guest_unbypass(p["mac"], self.tag(p["gid"]))
+                except router_error:
+                    continue
+                self.db.run("DELETE FROM guest_passes WHERE id=?", (p["id"],))
+                self.db.event(d["id"], d["org_id"], "guest pass ended", f"{p['label'] or p['mac']} ({p['mac']})")
+            elif not d:
+                self.db.run("DELETE FROM guest_passes WHERE id=?", (p["id"],))
+        for row in self.db.q("SELECT * FROM guest_networks WHERE status IN ('active','removing')"):
+            if row["id"] in self.busy:
+                continue
+            state = json.loads(row["state"] or "{}")
+            want = {d["id"]: d for d in self.targets(row)} if row["status"] == "active" else {}
+            todo = [d for i, d in want.items() if d["online"] and not ((state.get(str(i)) or {}).get("ok") and (state.get(str(i)) or {}).get("rev") == row["rev"])]
+            gone = [int(i) for i in state if int(i) not in want]
+            if not todo and not gone and row["status"] == "active":
+                continue
+
+            def run(row=row, todo=todo, gone=gone):
+                for dev in gone:
+                    self._remove_from(row, dev, router_error)
+                for d in todo:
+                    self._apply_one(row, d, router_error)
+                left = self.db.one("SELECT state FROM guest_networks WHERE id=?", (row["id"],))
+                if row["status"] == "removing" and left and not json.loads(left["state"] or "{}"):
+                    self.db.run("DELETE FROM guest_networks WHERE id=?", (row["id"],))
+            self._run(row["id"], run)
+
+    def loop(self, router_error):
+        while True:
+            time.sleep(300)
+            try:
+                self.sweep(router_error)
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+
+    def start(self, router_error):
+        self.db.run("UPDATE guest_networks SET status='active' WHERE status='applying'")
+        threading.Thread(target=self.loop, args=(router_error,), daemon=True, name="guestnet").start()
+
+    # --- front desk -------------------------------------------------------------------------------------------------
+    def passes(self, gid, dev_id=None):
+        if dev_id is None:
+            return self.db.q("SELECT * FROM guest_passes WHERE net_id=? ORDER BY added_at DESC", (gid,))
+        return self.db.q("SELECT * FROM guest_passes WHERE net_id=? AND device_id=? ORDER BY added_at DESC", (gid, dev_id))
+
+    def _router(self, row, dev_id):
+        if row["portal"] != "click":
+            raise GuestError("This guest network has no splash page, so every device is already let on.")
+        if dev_id not in {d["id"] for d in self.targets(row)}:
+            raise GuestError("That router isn't part of this guest network.")
+        d = self.db.one("SELECT * FROM devices WHERE id=?", (dev_id,))
+        if not d["online"]:
+            raise GuestError(f"{d['name']} is offline right now.")
+        return d
+
+    def hosts(self, row, dev_id):
+        d = self._router(row, dev_id)
+        mine = {p["mac"]: p for p in self.passes(row["id"], dev_id)}
+        out = []
+        for h in self.client_for(d).guest_hosts(f"tm-guest{row['id']}"):
+            p = mine.get(h["mac"])
+            out.append({**h, "maker": maker(h["mac"], h["name"]), "pass": {"id": p["id"], "label": p["label"], "expires_at": p["expires_at"],
+                                                                           "added_by": p["added_by"]} if p else None})
+        out.sort(key=lambda h: (h["authorized"] or h["bypassed"], not h["maker"].startswith(("console", "Microsoft", "Sony", "Nintendo", "Roku")), h["name"].lower()))
+        return out
+
+    def add_pass(self, row, dev_id, mac, label, hours, user, router_error):
+        mac = str(mac or "").strip().upper().replace("-", ":")
+        if not MAC.fullmatch(mac):
+            raise GuestError("That isn't a MAC address (like 7C:ED:8D:12:34:56).")
+        label = _clean(label, 60) or "device"
+        hours = int(hours or 0)
+        if hours not in PASS_HOURS:
+            raise GuestError("Pick how long the device may stay on.")
+        if len(self.passes(row["id"], dev_id)) >= 200:
+            raise GuestError("This router already has 200 devices let through - remove some first.")
+        d = self._router(row, dev_id)
+        try:
+            self.client_for(d).guest_bypass(f"tm-guest{row['id']}", mac, label, self.tag(row["id"]))
+        except router_error as e:
+            raise GuestError(f"{d['name']}: {e}") from None
+        self.db.run("DELETE FROM guest_passes WHERE net_id=? AND device_id=? AND mac=?", (row["id"], dev_id, mac))
+        exp = time.time() + hours * 3600 if hours else None
+        self.db.run("INSERT INTO guest_passes (net_id, device_id, mac, label, added_by, added_at, expires_at) VALUES (?,?,?,?,?,?,?)",
+                    (row["id"], dev_id, mac, label, user, time.time(), exp))
+        self.db.event(d["id"], d["org_id"], "guest pass", f"{label} ({mac}) let onto {row['name']} by {user}, {PASS_HOURS[hours].lower()}")
+        return mac
+
+    def drop_pass(self, row, pid, router_error):
+        p = self.db.one("SELECT * FROM guest_passes WHERE id=? AND net_id=?", (pid, row["id"]))
+        if not p:
+            raise GuestError("That pass no longer exists.")
+        d = self.db.one("SELECT * FROM devices WHERE id=?", (p["device_id"],))
+        if d and d["online"]:
+            try:
+                self.client_for(d).guest_unbypass(p["mac"], self.tag(row["id"]))
+            except router_error as e:
+                raise GuestError(f"{d['name']}: {e}") from None
+        elif d:
+            self.db.run("UPDATE guest_passes SET expires_at=? WHERE id=?", (time.time() - 1, pid))   # the sweep takes it off when it's back
+            return p
+        self.db.run("DELETE FROM guest_passes WHERE id=?", (pid,))
+        return p
+
+    # --- for the API ------------------------------------------------------------------------------------------------
+    def public(self, row, full=True):
+        out = {k: row[k] for k in ("id", "org_id", "name", "wifi", "ssid", "security", "vlan", "vlan_parent", "subnet", "dns", "dns_servers", "portal",
+                                   "session", "user_down", "user_up", "total_down", "total_up", "all_routers", "status", "last_applied")}
+        out["device_ids"] = json.loads(row["device_ids"] or "[]")
+        out["has_password"] = bool(row["psk"])
+        if full:
+            out["splash"] = {**DEFAULT_SPLASH, **json.loads(row["splash"] or "{}")}
+        state = json.loads(row["state"] or "{}")
+        names = {d["id"]: d for d in self.db.q("SELECT id, name, online FROM devices WHERE org_id=? AND state='adopted'", (row["org_id"],))}
+        want = {d["id"] for d in self.targets(row)} if row["status"] != "removing" else set()
+        out["routers"] = [{"id": i, "name": names[i]["name"] if i in names else f"router #{i}", "online": bool(names.get(i, {}).get("online")),
+                           "passes": len(self.passes(row["id"], i)), **(state.get(str(i)) or {"ok": False, "error": "not set up yet"})}
+                          for i in sorted(want | {int(k) for k in state}, key=lambda i: names[i]["name"].lower() if i in names else "")]
+        for r in out["routers"]:
+            r.pop("rev", None)
+        org = self.db.one("SELECT name FROM orgs WHERE id=?", (row["org_id"],))
+        out["org"] = org["name"] if org else "?"
+        out["busy"] = row["id"] in self.busy
+        return out

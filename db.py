@@ -234,6 +234,24 @@ CREATE TABLE IF NOT EXISTS log_forwards (            -- Logging wizard (logforwa
   status TEXT NOT NULL DEFAULT 'active',             -- active / applying / disabled
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
 );
+CREATE TABLE IF NOT EXISTS guest_networks (          -- Router Wizard > Guest network (guestnet.py)
+  id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, name TEXT NOT NULL,
+  wifi INTEGER NOT NULL DEFAULT 1, ssid TEXT, security TEXT NOT NULL DEFAULT 'open',
+  psk BLOB, psk_enc TEXT,                            -- the guest Wi-Fi password, sealed with the vault (context guestnet:<id>)
+  vlan INTEGER, vlan_parent TEXT, subnet TEXT NOT NULL, dns TEXT NOT NULL DEFAULT 'public', dns_servers TEXT,
+  portal TEXT NOT NULL DEFAULT 'none', session TEXT,  -- portal: none / click (click-through splash page, RouterOS hotspot trial login)
+  user_down INTEGER, user_up INTEGER, total_down INTEGER, total_up INTEGER,   -- Mbit/s, 0 = no limit
+  splash TEXT,                                       -- JSON design of the splash page (guestnet.render)
+  all_routers INTEGER NOT NULL DEFAULT 1, device_ids TEXT,
+  rev INTEGER NOT NULL DEFAULT 1,                    -- bumped on every change; a router whose state has an older rev is re-applied
+  state TEXT, status TEXT NOT NULL DEFAULT 'active', -- state: JSON {device_id: {ok, at, error, notes, rev}}; status active / applying / removing
+  created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
+);
+CREATE TABLE IF NOT EXISTS guest_passes (            -- Front desk: devices let through a guest network's splash page (by MAC) on one router
+  id INTEGER PRIMARY KEY, net_id INTEGER NOT NULL REFERENCES guest_networks(id) ON DELETE CASCADE,
+  device_id INTEGER NOT NULL, mac TEXT NOT NULL, label TEXT, added_by TEXT, added_at REAL NOT NULL,
+  expires_at REAL                                    -- NULL = until removed
+);
 CREATE TABLE IF NOT EXISTS scan_access (             -- Router Wizard > Scanner access (scanaccess.py): read-only REST login for a scanner
   id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
   product TEXT NOT NULL, sources TEXT NOT NULL,      -- scanner (connectsecure / other), JSON list of the addresses it connects from

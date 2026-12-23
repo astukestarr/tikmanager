@@ -8023,6 +8023,8 @@ const WIZARDS = [
     desc: "Stretch a LAN between two sites over MPLS - an L2 VPLS pseudowire, self-contained or riding an MPLS core." },
   { view: "logfwd", title: "Log forwarding", icon: "security",
     desc: "Send router logs to the client's SIEM or MDR - Arctic Wolf, Huntress, CrowdStrike, Fluency, Omniviz or any syslog collector - from one router or all of them." },
+  { view: "guestnet", title: "Guest network", icon: "network",
+    desc: "Guest Wi-Fi (or a guest VLAN) on a client's routers: its own subnet, guests kept off the LAN, speed limits, and a click-through splash page you design." },
   { view: "scanaccess", title: "Scanner access", icon: "security",
     desc: "Let ConnectSecure (or another vulnerability scanner) read a client's routers: a read-only login, HTTPS open only to the scanner's address." },
   { view: "dualwan", title: "Dual-WAN failover", icon: "network", experimental: true,
@@ -8288,6 +8290,220 @@ async function mplsCoreStatus(core, cands) {
   if (["active", "applying", "failed"].includes(core.status)) window._mcStatusT = setTimeout(async () => {
     if (location.hash === `#mplscore/${core.id}`) { try { const r = await api(`/api/mpls-cores/${core.id}`); if (!mplsCoreEdit) mplsCoreStatus(r.core, r.candidates); } catch (e) { /* keep showing */ } }
   }, 5000);
+}
+
+// ===== Router Wizard > Guest network (guestnet.py) =================================================================
+function gnRouterState(r) {
+  if (r.removing) return `<span class="status warn">${esc(r.error || "being removed")}</span>`;
+  if (r.ok) return `<span class="status ok">Ready</span>${(r.notes || []).map((n) => `<div class="small muted">${esc(n)}</div>`).join("")}`;
+  return `<span class="status ${r.pending ? "warn" : "err"}">${esc(r.error || "not set up yet")}</span>`;
+}
+async function guestNetView(arg) {
+  const meta = await api("/api/guest-networks");
+  if (!arg) return gnList(meta);
+  if (arg === "new") return gnForm(meta, null);
+  const g = meta.items.find((x) => x.id === +String(arg).replace(/^e/, ""));
+  if (!g) return go("guestnet");
+  return String(arg).startsWith("e") ? gnForm(meta, g) : gnStatus(meta, g);
+}
+function gnList(meta) {
+  const rows = meta.items;
+  $("main").innerHTML = `<p><a href="#wizards">← Router Wizard</a></p>
+    <div class="row"><h1>Guest networks</h1><span class="spacer"></span>${isTech() ? `<button class="btn primary" type="button" id="gnNew">New guest network</button>` : ""}</div>
+    <p class="muted">Guest Wi-Fi on a client's MikroTiks - on the router's own radios, or on a VLAN for other access points. Guests get their own subnet and reach only
+      the internet (not the client's network, not the router), with speed limits per guest and in total, and optionally a click-through splash page you design.
+      The <a href="#frontdesk">Front desk</a> page lets staff put game consoles and TVs (which can't click a splash page) online.
+      TikManager removes exactly what it added when you remove a guest network.</p>
+    <div class="card">${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Guest network</th><th>Client</th><th>Guests connect to</th><th>Routers</th></tr></thead><tbody>
+      ${rows.map((g) => { const ok = g.routers.filter((r) => r.ok).length; return `<tr class="click" data-gn="${g.id}"><td><b>${esc(g.name)}</b><div class="small muted mono">${esc(g.subnet)}</div></td>
+        <td>${esc(g.org)}</td><td>${[g.wifi ? `Wi-Fi <b>${esc(g.ssid)}</b>${g.security === "psk" ? " (password)" : " (open)"}` : "", g.vlan ? `VLAN ${g.vlan}` : ""].filter(Boolean).join(" · ")}
+          <div class="small muted">${g.portal === "click" ? "click-through splash page" : "no splash page"}</div></td>
+        <td>${g.status === "removing" ? `<span class="pill">removing…</span>` : g.status === "applying" || g.busy ? `<span class="pill">applying…</span>` : `<span class="status ${ok === g.routers.length ? "ok" : "warn"}">${ok} of ${g.routers.length} ready</span>`}</td></tr>`; }).join("")}
+      </tbody></table></div>` : `<p class="muted">No guest networks yet.${isTech() ? " Click New guest network." : ""}</p>`}</div>`;
+  $("gnNew")?.addEventListener("click", () => go("guestnet", "new"));
+  document.querySelectorAll("[data-gn]").forEach((r) => r.addEventListener("click", () => go("guestnet", r.dataset.gn)));
+  clearTimeout(window._gnT);
+  if (rows.some((g) => g.status !== "active" || g.busy)) window._gnT = setTimeout(() => { if (location.hash === "#guestnet") guestNetView(); }, 3000);
+}
+function gnStatus(meta, g) {
+  const sp = (n) => n ? `${n} Mbit/s` : "no limit";
+  $("main").innerHTML = `<p><a href="#guestnet">← Guest networks</a></p>
+    <div class="row"><h1>${esc(g.name)}</h1><span class="spacer"></span>
+      ${g.portal === "click" ? `<a class="btn" href="#frontdesk">Front desk</a>` : ""}
+      ${isTech() && g.status !== "removing" ? `<button class="btn" type="button" id="gnEdit">Edit</button><button class="btn" type="button" id="gnApply">Apply again</button><button class="btn danger" type="button" id="gnDel">Remove</button>` : ""}</div>
+    <p class="status" id="gnSay"></p>
+    <div class="card"><div class="grid2"><div>
+      <div class="kv"><span>Client</span><span>${esc(g.org)}</span></div>
+      <div class="kv"><span>Wi-Fi</span><span>${g.wifi ? `<b>${esc(g.ssid)}</b> - ${g.security === "psk" ? "password" : "open"}, on the router's own radios` : "-"}</span></div>
+      <div class="kv"><span>VLAN</span><span>${g.vlan ? `${g.vlan} on ${esc(g.vlan_parent)} - tag it on the ports to the other access points` : "-"}</span></div>
+      <div class="kv"><span>Guest subnet</span><span class="mono">${esc(g.subnet)}</span></div>
+      <div class="kv"><span>DNS</span><span>${g.dns === "router" ? "the router" : esc(g.dns_servers)}</span></div></div><div>
+      <div class="kv"><span>Each guest</span><span>${sp(g.user_down)} down, ${sp(g.user_up)} up</span></div>
+      <div class="kv"><span>All guests together</span><span>${sp(g.total_down)} down, ${sp(g.total_up)} up</span></div>
+      <div class="kv"><span>Splash page</span><span>${g.portal === "click" ? `click-through, online for ${esc(meta.sessions[g.session] || g.session)} at a time` : "none - guests go straight online"}</span></div>
+      <div class="kv"><span>Routers</span><span>${g.all_routers ? "all of the client's, new ones too" : `${g.device_ids.length} chosen`}</span></div></div></div></div>
+    <div class="card"><h2>Routers</h2>${g.routers.length ? `<div class="table-wrap"><table><thead><tr><th>Router</th><th>State</th>${g.portal === "click" ? "<th>Let through</th>" : ""}</tr></thead><tbody>
+      ${g.routers.map((r) => `<tr><td>${esc(r.name)}${r.online ? "" : ` <span class="small muted">(offline)</span>`}</td><td>${gnRouterState(r)}</td>${g.portal === "click" ? `<td>${r.passes || 0}</td>` : ""}</tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted">This client has no approved routers yet.</p>`}</div>`;
+  const say = (t, c = "err") => { $("gnSay").textContent = t; $("gnSay").className = `status ${c}`; };
+  const act = async (what, q) => { if (q && !confirm(q)) return; try { await post(`/api/guest-networks/${g.id}/${what}`, {}); go("guestnet", what === "remove" ? "" : String(g.id)); } catch (e) { say(e.message); } };
+  $("gnEdit")?.addEventListener("click", () => go("guestnet", `e${g.id}`));
+  $("gnApply")?.addEventListener("click", () => act("apply"));
+  $("gnDel")?.addEventListener("click", () => act("remove", "Remove this guest network from all its routers? Guests are disconnected, and everything TikManager added for it is taken off."));
+  clearTimeout(window._gnT);
+  if (g.status !== "active" || g.busy) window._gnT = setTimeout(() => { if (location.hash === `#guestnet/${g.id}`) guestNetView(String(g.id)); }, 3000);
+}
+async function gnForm(meta, g) {
+  const orgs = await api("/api/orgs");
+  if (!orgs.length) { $("main").innerHTML = `<p><a href="#guestnet">← Guest networks</a></p><div class="card"><p class="muted">Add a client first.</p></div>`; return; }
+  const st = { org_id: g ? g.org_id : orgs[0].id, all: g ? !!g.all_routers : true, ids: new Set(g ? g.device_ids : []) };
+  const v = g ? { ...g, password: "", splash: { ...g.splash } } : { name: "Guest Wi-Fi", wifi: 1, ssid: "Guest", security: "psk", password: "", vlan: 0, vlan_parent: "bridge",
+    subnet: "10.254.0.0/24", dns: "public", dns_servers: "1.1.1.1,9.9.9.9", portal: "click", session: "1d", user_down: 10, user_up: 3, total_down: 0, total_up: 0, splash: { ...meta.defaults } };
+  let cands = [];
+  const loadCands = async () => { try { cands = (await api(`/api/dualwan-candidates?org_id=${st.org_id}`)).candidates; } catch { cands = []; } };
+  await loadCands();
+  let pvT;
+  const refreshPreview = () => { clearTimeout(pvT); pvT = setTimeout(async () => {
+    try { const r = await post("/api/guest-networks/preview", { splash: v.splash }); const f = $("gnFrame"); if (f) f.src = r.url; $("gnPvSay").textContent = ""; }
+    catch (e) { if ($("gnPvSay")) $("gnPvSay").textContent = e.message; } }, 500); };
+  const keep = () => {
+    const val = (id) => ($(id) ? $(id).value : undefined);
+    Object.assign(v, { name: val("gnName"), ssid: val("gnSsid") ?? v.ssid, password: val("gnPw") ?? v.password, vlan_parent: val("gnParent") ?? v.vlan_parent,
+      vlan: $("gnVlanOn")?.checked ? +(val("gnVlan") || 0) : 0, subnet: val("gnSubnet"), dns_servers: val("gnDnsSrv") ?? v.dns_servers,
+      user_down: +val("gnUd") || 0, user_up: +val("gnUu") || 0, total_down: +val("gnTd") || 0, total_up: +val("gnTu") || 0, session: val("gnSess") ?? v.session });
+    v.wifi = $("gnWifi").checked ? 1 : 0;
+    if ($("gnSpTitle")) for (const [k, id] of [["title", "gnSpTitle"], ["text", "gnSpText"], ["terms", "gnSpTerms"], ["button", "gnSpBtn"], ["bg", "gnSpBg"], ["accent", "gnSpAcc"]]) v.splash[k] = val(id);
+    document.querySelectorAll("[data-gndev]").forEach((c) => c.checked ? st.ids.add(+c.dataset.gndev) : st.ids.delete(+c.dataset.gndev));
+  };
+  const draw = () => {
+    const click = v.portal === "click", s = v.splash;
+    $("main").innerHTML = `<p><a href="${g ? `#guestnet/${g.id}` : "#guestnet"}">← ${g ? esc(g.name) : "Guest networks"}</a></p>
+      <div class="row"><h1>${g ? "Edit guest network" : "New guest network"}</h1></div>
+      <div class="card"><h2>1. Client</h2><div class="grid2">
+        ${g ? `<div class="kv"><span>Client</span><span>${esc(g.org)}</span></div>` : `<label class="field">Client <select id="gnOrg">${orgs.map((o) => `<option value="${o.id}" ${o.id === st.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>`}
+        <label class="field">Name (for you) <input id="gnName" maxlength="60" value="${esc(v.name)}"></label></div></div>
+      <div class="card"><h2>2. Where guests connect</h2>
+        <label class="chk"><input type="checkbox" id="gnWifi" ${v.wifi ? "checked" : ""}> A guest Wi-Fi on the router's own radios (hAP, cAP, wAP...)</label>
+        ${v.wifi ? `<div class="grid2"><label class="field">Wi-Fi name (SSID) <input id="gnSsid" maxlength="32" value="${esc(v.ssid)}"></label>
+          <label class="field">Security <select id="gnSec"><option value="psk" ${v.security === "psk" ? "selected" : ""}>Password (WPA2 / WPA3)</option><option value="open" ${v.security === "open" ? "selected" : ""}>Open - no password</option></select></label>
+          ${v.security === "psk" ? `<label class="field">Wi-Fi password <input id="gnPw" type="password" autocomplete="new-password" maxlength="63" value="${esc(v.password)}" placeholder="${g && g.has_password ? "saved - leave empty to keep it" : "8 to 63 characters"}"></label>` : ""}</div>` : ""}
+        <label class="chk"><input type="checkbox" id="gnVlanOn" ${v.vlan ? "checked" : ""}> A guest VLAN, for other access points (UniFi, Aruba...) - their guest SSID tags this VLAN</label>
+        ${v.vlan ? `<div class="grid2"><label class="field">VLAN ID <input id="gnVlan" type="number" min="2" max="4094" value="${+v.vlan || ""}"></label>
+          <label class="field">On the router's interface <input id="gnParent" maxlength="40" value="${esc(v.vlan_parent || "bridge")}"></label></div>
+          <p class="small muted">Usually the LAN bridge. If the bridge has VLAN filtering on, the VLAN is added to its VLAN table - tag it on the ports to the access points (the router's Ports tab).</p>` : ""}
+        <p class="small muted">Routers without radios of their own, or whose radios CAPsMAN manages, need the VLAN.</p></div>
+      <div class="card"><h2>3. Guest addresses</h2><div class="grid2">
+        <label class="field">Guest subnet <input id="gnSubnet" class="mono" maxlength="18" value="${esc(v.subnet)}"></label>
+        <label class="field">DNS for guests <select id="gnDns"><option value="public" ${v.dns === "public" ? "selected" : ""}>Public DNS servers</option><option value="router" ${v.dns === "router" ? "selected" : ""}>The router</option></select></label>
+        ${v.dns === "public" ? `<label class="field">DNS servers <input id="gnDnsSrv" class="mono" maxlength="60" value="${esc(v.dns_servers)}"></label>` : ""}</div>
+        <p class="small muted">The router takes the first address and hands out the rest. It must not overlap anything the router already uses - a router where it does says so and is left alone.
+          ${v.dns === "router" ? "The router's own DNS must allow remote requests (IP &gt; DNS) for this to work." : "Filtering DNS (DNSFilter, Cloudflare for Families 1.1.1.3...) can go here."}</p></div>
+      <div class="card"><h2>4. Speed limits</h2><div class="grid2">
+        <label class="field">Each guest, download (Mbit/s) <input id="gnUd" type="number" min="0" max="10000" value="${+v.user_down}"></label>
+        <label class="field">Each guest, upload (Mbit/s) <input id="gnUu" type="number" min="0" max="10000" value="${+v.user_up}"></label>
+        <label class="field">All guests together, download <input id="gnTd" type="number" min="0" max="10000" value="${+v.total_down}"></label>
+        <label class="field">All guests together, upload <input id="gnTu" type="number" min="0" max="10000" value="${+v.total_up}"></label></div>
+        <p class="small muted">0 = no limit. A total limit keeps guests from filling the client's internet connection.</p></div>
+      <div class="card"><h2>5. Splash page</h2>
+        <label class="field">Before guests get online <select id="gnPortal"><option value="none" ${!click ? "selected" : ""}>Nothing - straight online</option><option value="click" ${click ? "selected" : ""}>A click-through page (welcome, terms, Connect button)</option></select></label>
+        ${click ? `<div class="gn-design"><div>
+          <label class="field">Online for <select id="gnSess">${Object.entries(meta.sessions).map(([k, l]) => `<option value="${k}" ${k === v.session ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+          <label class="field">Heading <input id="gnSpTitle" maxlength="80" value="${esc(s.title)}"></label>
+          <label class="field">Text <textarea id="gnSpText" rows="3" maxlength="600">${esc(s.text)}</textarea></label>
+          <label class="field">Terms of use <span class="small muted">empty = no terms and no checkbox</span><textarea id="gnSpTerms" rows="4" maxlength="3000">${esc(s.terms)}</textarea></label>
+          <div class="grid2"><label class="field">Button <input id="gnSpBtn" maxlength="30" value="${esc(s.button)}"></label>
+            <label class="field">Logo <input id="gnSpLogo" type="file" accept="image/png,image/jpeg"></label>
+            <label class="field">Background <input id="gnSpBg" type="color" value="${esc(s.bg)}"></label>
+            <label class="field">Button colour <input id="gnSpAcc" type="color" value="${esc(s.accent)}"></label></div>
+          ${s.logo ? `<button class="btn small" type="button" id="gnSpNoLogo">Remove the logo</button>` : ""}
+          <p class="small muted">Game consoles and smart TVs can't click a page - staff let them on from the <b>Front desk</b> page.</p></div>
+          <div><div class="small muted">What guests see</div><iframe id="gnFrame" class="gn-preview" title="Splash page preview"></iframe><div class="small status err" id="gnPvSay"></div></div></div>` : ""}</div>
+      <div class="card"><h2>6. Which routers</h2>
+        <label class="chk"><input type="checkbox" id="gnAll" ${st.all ? "checked" : ""}> All of this client's routers - routers adopted later are added by themselves</label>
+        ${st.all ? "" : cands.length ? `<div class="lf-routers">${cands.map((d) => `<label class="chk"><input type="checkbox" data-gndev="${d.id}" ${st.ids.has(d.id) ? "checked" : ""}> ${esc(d.name)}${d.online ? "" : ` <span class="muted small">(offline - set up when it's back)</span>`}</label>`).join("")}</div>` : `<p class="muted">This client has no approved routers yet.</p>`}
+        <p class="small muted">Each router gets the same guest network: its own subnet behind that router's internet connection.</p></div>
+      <div class="actions"><button class="btn primary" type="button" id="gnSave">${g ? "Save and apply" : "Create and apply"}</button><span class="status" id="gnSay"></span></div>`;
+    const redraw = () => { keep(); draw(); };
+    $("gnOrg")?.addEventListener("change", async (e) => { keep(); st.org_id = +e.target.value; st.ids.clear(); await loadCands(); draw(); });
+    $("gnWifi").addEventListener("change", redraw);
+    $("gnSec")?.addEventListener("change", (e) => { keep(); v.security = e.target.value; draw(); });
+    $("gnVlanOn").addEventListener("change", (e) => { keep(); v.vlan = e.target.checked ? (v.vlan || 20) : 0; draw(); });
+    $("gnDns").addEventListener("change", (e) => { keep(); v.dns = e.target.value; draw(); });
+    $("gnPortal").addEventListener("change", (e) => { keep(); v.portal = e.target.value; draw(); });
+    $("gnAll").addEventListener("change", (e) => { keep(); st.all = e.target.checked; draw(); });
+    ["gnSpTitle", "gnSpText", "gnSpTerms", "gnSpBtn", "gnSpBg", "gnSpAcc"].forEach((id) => $(id)?.addEventListener("input", () => { keep(); refreshPreview(); }));
+    $("gnSpNoLogo")?.addEventListener("click", () => { keep(); v.splash.logo = ""; draw(); });
+    $("gnSpLogo")?.addEventListener("change", (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      if (!/^image\/(png|jpeg)$/.test(f.type) || f.size > 200000) { $("gnPvSay").textContent = "Pick a PNG or JPEG picture under 200 KB."; return; }
+      const rd = new FileReader(); rd.onload = () => { keep(); v.splash.logo = rd.result; draw(); }; rd.readAsDataURL(f);
+    });
+    if (click) refreshPreview();
+    $("gnSave").addEventListener("click", async () => {
+      keep(); const say = $("gnSay"); say.textContent = "Saving…"; say.className = "status";
+      try {
+        const r = await post("/api/guest-networks", { ...v, id: g ? g.id : null, org_id: st.org_id, all_routers: st.all, device_ids: [...st.ids] });
+        go("guestnet", String(r.id));
+      } catch (e) { say.textContent = e.message; say.className = "status err"; }
+    });
+  };
+  draw();
+}
+
+// ===== Front desk (guestnet.py): let game consoles / TVs through a guest network's splash page =====================
+async function frontDeskPage(arg) {
+  const d = await api("/api/front-desk");
+  const write = isTech() ? can("config") : clientCan("frontdesk");
+  const pairs = d.items.flatMap((g) => g.routers.filter((r) => r.ok).map((r) => ({ g, r })));
+  const [gid, rid] = String(arg || "").split("-").map(Number);
+  const cur = pairs.find((p) => p.g.id === gid && p.r.id === rid) || pairs[0];
+  $("main").innerHTML = `<div class="row"><h1>Front desk</h1><span class="spacer"></span>
+      ${pairs.length > 1 ? `<label class="field inline">Guest network <select id="fdPick">${pairs.map((p) => `<option value="${p.g.id}-${p.r.id}" ${p === cur ? "selected" : ""}>${esc(p.g.name)} · ${esc(p.r.name)}${isTech() ? ` (${esc(p.g.org)})` : ""}</option>`).join("")}</select></label>` : ""}
+      ${cur ? `<button class="btn" type="button" id="fdRefresh">Refresh</button>` : ""}</div>
+    <p class="muted">Game consoles, smart TVs and streaming sticks can't click through the guest Wi-Fi's welcome page. Find the device below (it shows as
+      <b>Waiting at the welcome page</b>) and click <b>Let through</b>. Not in the list? Ask for its MAC address - on an Xbox: Settings &gt; General &gt;
+      Network settings &gt; Advanced settings; on a PlayStation: Settings &gt; Network &gt; Connection status - and add it by hand.</p>
+    ${cur ? `<div class="card"><div id="fdHosts"><p class="muted">Reading the router…</p></div>
+      ${write ? `<div class="actions"><input id="fdMac" class="mono" maxlength="17" placeholder="MAC, e.g. 7C:ED:8D:12:34:56"><input id="fdLabel" maxlength="60" placeholder="What is it? e.g. Room 12 Xbox">
+        <select id="fdHours">${Object.entries(d.hours).sort((a, b) => (+a[0] || 1e9) - (+b[0] || 1e9)).map(([h, l]) => `<option value="${h}" ${+h === 24 ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+        <button class="btn" type="button" id="fdAdd">Let through</button><span class="status" id="fdSay"></span></div>` : ""}</div>`
+      : `<div class="card"><p class="muted">No guest network with a welcome page is set up${isTech() ? " - make one in Router Wizard &gt; Guest network" : " for you yet"}.</p></div>`}`;
+  if (!cur) return;
+  $("fdPick")?.addEventListener("change", (e) => go("frontdesk", e.target.value));
+  $("fdRefresh").addEventListener("click", () => load());
+  const say = (t, c = "err") => { const s = $("fdSay") || $("fdHosts"); if ($("fdSay")) { s.textContent = t; s.className = `status ${c}`; } };
+  const when = (t) => t ? new Date(t * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const add = async (mac, label, hours) => {
+    try { await post(`/api/front-desk/${cur.g.id}/pass`, { device_id: cur.r.id, mac, label, hours: +hours }); say(`${label || mac} can get online now.`, "ok"); load(); }
+    catch (e) { say(e.message); }
+  };
+  const load = async () => {
+    let h;
+    try { h = await api(`/api/front-desk/${cur.g.id}/${cur.r.id}/hosts`); }
+    catch (e) { $("fdHosts").innerHTML = `<p class="status err">${esc(e.message)}</p>`; return; }
+    const seen = new Set(h.hosts.map((x) => x.mac));
+    const away = h.passes.filter((p) => !seen.has(p.mac));
+    const state = (x) => x.pass ? `<span class="status ok">Let through</span><div class="small muted">${x.pass.expires_at ? `until ${esc(when(x.pass.expires_at))}` : "until removed"} · ${esc(x.pass.added_by || "")}</div>`
+      : x.bypassed ? `<span class="status ok">Let through</span>` : x.authorized ? `<span class="status ok">Online</span>` : `<span class="status warn">Waiting at the welcome page</span>`;
+    $("fdHosts").innerHTML = `<div class="table-wrap"><table><thead><tr><th>Device</th><th>Address</th><th>State</th><th></th></tr></thead><tbody>
+      ${h.hosts.map((x) => `<tr><td><b>${esc(x.pass ? x.pass.label : x.name || "unnamed device")}</b>${x.maker ? `<div class="small muted">${esc(x.maker)}</div>` : ""}</td>
+        <td class="mono small">${esc(x.ip)}<div class="muted">${esc(x.mac)}</div></td><td>${state(x)}</td>
+        <td>${!write ? "" : x.pass ? `<button class="btn small" type="button" data-fddel="${x.pass.id}">Remove</button>` : x.authorized || x.bypassed ? "" : `<button class="btn small primary" type="button" data-fdlet="${esc(x.mac)}" data-fdname="${esc(x.name || x.maker || "")}">Let through</button>`}</td></tr>`).join("")}
+      ${away.map((p) => `<tr><td><b>${esc(p.label)}</b><div class="small muted">not connected right now</div></td><td class="mono small muted">${esc(p.mac)}</td>
+        <td><span class="status ok">Let through</span><div class="small muted">${p.expires_at ? `until ${esc(when(p.expires_at))}` : "until removed"}</div></td>
+        <td>${write ? `<button class="btn small" type="button" data-fddel="${p.id}">Remove</button>` : ""}</td></tr>`).join("")}
+      </tbody></table></div>${h.hosts.length || away.length ? "" : `<p class="muted">No devices on this guest network right now.</p>`}`;
+    document.querySelectorAll("[data-fdlet]").forEach((b) => b.addEventListener("click", () => {
+      $("fdMac").value = b.dataset.fdlet; $("fdLabel").value = b.dataset.fdname; $("fdLabel").focus(); $("fdLabel").select();
+      say("Say what it is (e.g. Room 12 Xbox), pick how long, and click Let through.", "");
+    }));
+    document.querySelectorAll("[data-fddel]").forEach((b) => b.addEventListener("click", async () => {
+      if (!confirm("Remove this device's pass? It goes back to the welcome page.")) return;
+      try { await post(`/api/front-desk/${cur.g.id}/pass/${b.dataset.fddel}/remove`, {}); load(); } catch (e) { say(e.message); }
+    }));
+  };
+  $("fdAdd")?.addEventListener("click", () => add($("fdMac").value.trim(), $("fdLabel").value.trim(), $("fdHours").value));
+  load();
 }
 
 // ===== Router Wizard > Scanner access (scanaccess.py) ==============================================================
@@ -10277,7 +10493,7 @@ const NAV = [
     { view: "gateways", label: "Gateways", who: "tech" }] },
   { group: "Network", icon: "network", items: [
     { view: "sites", label: "Site map" }, { view: "isps", label: "ISPs" }, { view: "discovered", label: "Discovered", who: "tech" },
-    { view: "vpns", label: "Site-to-site VPN", who: "vpn" }] },
+    { view: "vpns", label: "Site-to-site VPN", who: "vpn" }, { view: "frontdesk", label: "Front desk", who: "frontdesk" }] },
   { group: "Monitoring", icon: "monitor", count: "alerts", items: [
     { view: "health", label: "Router health", who: "tech" }, { view: "tunnels", label: "Tunnels", who: "troubleshoot" }, { view: "checks", label: "Critical checks", who: "tech" },
     { view: "wifi", label: "WiFi", who: "tech" }, { view: "cellular", label: "Cellular", who: "tech" }, { view: "alerts", label: "Alerts", who: "tech", count: "alerts" },
@@ -10292,7 +10508,7 @@ const NAV = [
   { group: "Admin", icon: "admin", items: [{ view: "audit", label: "Audit log", who: "techadmin" }, { view: "admin", label: "Settings", who: "techadmin" }] },
 ];
 const navCounts = {};
-const navOk = (who) => !who || (who === "unifi" ? !!me.unifi : who === "tech" ? isTech() : who === "vpn" ? canSeeVpn() : who === "troubleshoot" ? isTech() || clientCan("troubleshoot") : who === "cusers" ? isTech() || clientCan("users") : who === "ipam" ? isTech() || (me.kind === "client" && !!me.client_ipam) : who === "admin" ? isTech() || (me.kind === "client" && me.role === "admin") : adminArea());
+const navOk = (who) => !who || (who === "unifi" ? !!me.unifi : who === "tech" ? isTech() : who === "vpn" ? canSeeVpn() : who === "troubleshoot" ? isTech() || clientCan("troubleshoot") : who === "frontdesk" ? isTech() || clientCan("frontdesk") : who === "cusers" ? isTech() || clientCan("users") : who === "ipam" ? isTech() || (me.kind === "client" && !!me.client_ipam) : who === "admin" ? isTech() || (me.kind === "client" && me.role === "admin") : adminArea());
 const navOpen = () => { try { return new Set(JSON.parse(localStorage.getItem("tmNavOpen") || '["Devices"]')); } catch (e) { return new Set(["Devices"]); } };
 function renderNav() {
   const open = navOpen();
@@ -10318,7 +10534,7 @@ function renderNav() {
 }
 function navActive() {
   const [h, arg] = location.hash.slice(1).split("/");
-  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "logfwd" || h === "scanaccess" || h === "bgpwiz" || h === "ospfwiz" || h === "filterwiz") ? "wizards" : h || "dashboard";
+  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "logfwd" || h === "scanaccess" || h === "guestnet" || h === "bgpwiz" || h === "ospfwiz" || h === "filterwiz") ? "wizards" : h || "dashboard";
   const a = h === "routers" ? arg || "" : "";
   document.querySelectorAll("#navItems [data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === v && (v !== "routers" || (b.dataset.arg || "") === a)));
   document.querySelectorAll("#navItems .nav-group").forEach((g) => {   // the open page's group stays open
@@ -10453,7 +10669,7 @@ async function refreshNavCounts() {
   } catch (e) { return; }
   renderNav();
 }
-const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, gwmaster: gatewayMasterPage, gwtunnel: gwTunnelWizard, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, logfwd: logFwdView, scanaccess: scanAccessView, bgpwiz: bgpWizView, ospfwiz: ospfWizView, filterwiz: filterWizView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, reports: reportsPage, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
+const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, gwmaster: gatewayMasterPage, gwtunnel: gwTunnelWizard, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, logfwd: logFwdView, scanaccess: scanAccessView, guestnet: guestNetView, frontdesk: frontDeskPage, bgpwiz: bgpWizView, ospfwiz: ospfWizView, filterwiz: filterWizView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, reports: reportsPage, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
 let navSeq = 0;   // bumped on every go(); a page load that finishes after a newer go() is stale and must not arm its auto-refresh
 async function go(v, arg) {
   const seq = ++navSeq;
@@ -10587,7 +10803,7 @@ async function init() {
   whatsNew(false);
   const route = () => {
     const [h, arg] = location.hash.slice(1).split("/");
-    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if (h === "gateway" && arg) go("gateway", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "logfwd" || h === "bgpwiz" || h === "ospfwiz" || h === "filterwiz" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
+    if (h === "router" && arg) go("router", arg); else if (h === "vpn" && arg) go("vpn", arg); else if (h === "gateway" && arg) go("gateway", arg); else if ((h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "logfwd" || h === "guestnet" || h === "frontdesk" || h === "bgpwiz" || h === "ospfwiz" || h === "filterwiz" || h === "diag") && arg) go(h, arg); else if ((h === "admin" || h === "routers" || h === "dashboard") && arg) go(h, arg); else go(VIEWS[h] && h !== "vpn" ? h : "dashboard");
   };
   window.addEventListener("hashchange", route);   // links, typed URLs and Back (go() uses replaceState, which doesn't fire this)
   let next = "";   // a link (an alert's "Show in 3D", a router's page) that had to go through sign-in first: login.js kept it
