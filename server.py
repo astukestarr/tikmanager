@@ -107,6 +107,8 @@ from credexpiry import CredExpiry
 import endpoints
 import metrics as prom   # Prometheus /api/v1/metrics + the Zabbix template
 from mcpserver import Mcp
+import scanaccess
+from scanaccess import ScanAccess, ScanError
 from collectors import Collectors
 from gateways import Gateways
 from mods import Mods, SERVED as MOD_TYPES
@@ -184,6 +186,7 @@ wgbuilds = WgBuilds(db, poller.client, backups)   # Router Wizard > WireGuard Bu
 ipsecbuilds = IpsecBuilds(db, poller.client, backups, backups.vault)   # Router Wizard > IPsec Tunnel: MikroTik to any-brand far end
 mplsbuilds = MplsBuilds(db, poller.client, backups)   # Router Wizard > MPLS (VPLS): experimental L2 pseudowire between two routers
 mplscores = MplsCores(db, poller.client, backups)   # Router Wizard > MPLS Core: experimental OSPF+LDP backbone across routers
+scanacc = ScanAccess(db, poller.client, KEY, derive)   # Router Wizard > Scanner access: read-only REST login for ConnectSecure & co
 logfwd = LogForwards(db, poller.client)   # Router Wizard > Log forwarding: router logs to a client's SIEM / MDR
 dualwanbuilds = DualWanBuilds(db, poller.client, backups)   # Router Wizard > Dual-WAN: experimental failover between two WAN uplinks
 routingbuilds = routingbuild.RoutingBuilds(db, poller.client, backups, backups.vault, protect=settings.wg_network,   # Router Wizard > BGP / OSPF / Route Filter (experimental)
@@ -2530,6 +2533,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({**routingbuild.facts(poller.client(d)), "wan_ip": d["wan_ip"], "networks": json.loads(d["networks"] or "[]")})
             except RouterError as e:
                 raise HttpError(502, f"Couldn't read {d['name']}: {e}") from None
+        if path == "/api/scan-access":   # Router Wizard > Scanner access (technicians)
+            self.require(tech=True)
+            return self.json({"items": [scanacc.public(r) for r in db.q("SELECT * FROM scan_access ORDER BY id")],
+                              "products": {k: {"name": v[0], "hint": v[1]} for k, v in scanaccess.PRODUCTS.items()}})
         if path == "/api/log-forwards":
             self.require(tech=True)
             rows = db.q("SELECT f.*, o.name AS org FROM log_forwards f JOIN orgs o ON o.id = f.org_id ORDER BY o.name, f.name")
@@ -4842,6 +4849,38 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(409, "This setup is busy - wait for the current change to finish.")
             db.audit(s["email"], f"{routingrules.KINDS[b['kind']][0]} wizard {act} started", b["name"], self.client_ip(), org_id=b["org_id"])
             return self.json({"ok": True})
+        if path == "/api/scan-access":   # create / update scanner access for a client, and apply it; a new one returns its password
+            s = self.require(tech=True, write=True)
+            b = self.body()
+            sid = int(b["id"]) if b.get("id") else None
+            try:
+                sid, new = scanacc.save(sid, b, s["email"])
+            except (ScanError, TypeError, ValueError) as e:
+                raise HttpError(400, str(e) or "Invalid scanner access settings.") from None
+            row = db.one("SELECT * FROM scan_access WHERE id=?", (sid,))
+            db.audit(s["email"], "scanner access " + ("created" if new else "changed"), row["username"], self.client_ip(), org_id=row["org_id"],
+                     detail=f"{row['product']} from {', '.join(json.loads(row['sources']))}")
+            scanacc.apply(sid, s["email"], RouterError)
+            return self.json({"ok": True, "id": sid, **({"password": scanacc.password(row)} if new else {})})
+        if m := re.fullmatch(r"/api/scan-access/(\d+)/(apply|password|remove)", path):
+            s = self.require(tech=True, write=True)
+            sid, act = int(m.group(1)), m.group(2)
+            row = db.one("SELECT * FROM scan_access WHERE id=?", (sid,))
+            if not row:
+                raise HttpError(404, "Not found.")
+            if sid in scanacc.busy:
+                raise HttpError(409, "It's being applied right now - try again in a minute.")
+            if act == "remove":
+                scanacc.remove(sid, s["email"], RouterError)
+                return self.json({"ok": True})
+            out = {"ok": True}
+            if act == "password":   # a new password on every router; shown once, here
+                scanacc.new_password(sid)
+                row = db.one("SELECT * FROM scan_access WHERE id=?", (sid,))
+                out["password"] = scanacc.password(row)
+                db.audit(s["email"], "scanner access new password", row["username"], self.client_ip(), org_id=row["org_id"])
+            scanacc.apply(sid, s["email"], RouterError)
+            return self.json(out)
         if path == "/api/log-forwards":   # create / update a log destination, and apply it to its routers
             s = self.require(tech=True, write=True)
             b = self.body()
@@ -6394,6 +6433,7 @@ def main():
     mplscores.start()   # MPLS Core wizard (experimental)
     dualwanbuilds.start()   # Dual-WAN failover wizard (experimental)
     logfwd.start()
+    scanacc.start(RouterError)
     schedules.start()
     threading.Thread(target=direct_https_loop, daemon=True, name="direct-https").start()
     routingbuilds.start()   # BGP / OSPF / Route Filter wizards (experimental)

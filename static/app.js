@@ -8023,6 +8023,8 @@ const WIZARDS = [
     desc: "Stretch a LAN between two sites over MPLS - an L2 VPLS pseudowire, self-contained or riding an MPLS core." },
   { view: "logfwd", title: "Log forwarding", icon: "security",
     desc: "Send router logs to the client's SIEM or MDR - Arctic Wolf, Huntress, CrowdStrike, Fluency, Omniviz or any syslog collector - from one router or all of them." },
+  { view: "scanaccess", title: "Scanner access", icon: "security",
+    desc: "Let ConnectSecure (or another vulnerability scanner) read a client's routers: a read-only login, HTTPS open only to the scanner's address." },
   { view: "dualwan", title: "Dual-WAN failover", icon: "network", experimental: true,
     desc: "Fail over between two internet uplinks on one router - traffic moves to the backup when the primary's internet is actually down, not just the cable." },
   { view: "bgpwiz", title: "BGP", icon: "network", experimental: true,
@@ -8286,6 +8288,94 @@ async function mplsCoreStatus(core, cands) {
   if (["active", "applying", "failed"].includes(core.status)) window._mcStatusT = setTimeout(async () => {
     if (location.hash === `#mplscore/${core.id}`) { try { const r = await api(`/api/mpls-cores/${core.id}`); if (!mplsCoreEdit) mplsCoreStatus(r.core, r.candidates); } catch (e) { /* keep showing */ } }
   }, 5000);
+}
+
+// ===== Router Wizard > Scanner access (scanaccess.py) ==============================================================
+async function scanAccessView() {
+  const d = await api("/api/scan-access");
+  const state = (r) => r.removing ? `<span class="status warn">${esc(r.error || "being removed")}</span>`
+    : r.ok ? `<span class="status ok">Ready</span> <span class="small muted">HTTPS port ${esc(String(r.port || 443))}</span>`
+    : `<span class="status ${r.pending ? "warn" : "err"}">${esc(r.error || "not set up yet")}</span>`;
+  $("main").innerHTML = `<p><a href="#wizards">← Router Wizard</a></p>
+    <div class="row"><h1>Scanner access</h1><span class="spacer"></span>${isTech() ? `<button class="btn primary" type="button" id="saNew">Set up a client</button>` : ""}</div>
+    <p class="muted">Vulnerability scanners such as ConnectSecure read MikroTik routers over their REST API. This sets each of a client's routers up for it
+      the same way: a read-only user (it can't change anything or see passwords and keys) that may sign in only from the scanner's address, the router's
+      HTTPS service reachable from that address (never opened to everyone), and a firewall rule letting it in. Enter the user name and password in the
+      scanner once for the whole client. Removing it takes away exactly what was added.</p>
+    <div class="card">${d.items.length ? d.items.map((x) => { const ok = x.routers.filter((r) => r.ok).length; return `<div class="sa-item">
+      <div class="row"><h2>${esc(x.org)} · ${esc(x.product_name)}</h2><span class="spacer"></span>
+        ${x.status === "removing" ? `<span class="pill">removing…</span>` : x.status === "applying" || x.busy ? `<span class="pill">applying…</span>` : `<span class="status ${ok === x.routers.length ? "ok" : "warn"}">${ok} of ${x.routers.length} ready</span>`}</div>
+      <div class="grid2"><div><div class="kv"><span>User</span><span class="mono">${esc(x.username)}</span></div>
+        <div class="kv"><span>Scanner connects from</span><span class="mono">${esc(x.sources.join(", "))}</span></div></div>
+        <div><div class="kv"><span>Routers</span><span>${x.all_routers ? "all of the client's, new ones too" : `${x.device_ids.length} chosen`}</span></div></div></div>
+      ${x.routers.length ? `<div class="table-wrap"><table><tbody>${x.routers.map((r) => `<tr><td>${esc(r.name)}${r.online ? "" : ` <span class="small muted">(offline)</span>`}</td><td>${state(r)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">This client has no approved routers yet.</p>`}
+      ${isTech() && x.status !== "removing" ? `<div class="actions"><button class="btn" type="button" data-saedit="${x.id}">Edit</button><button class="btn" type="button" data-saapply="${x.id}">Apply again</button>
+        <button class="btn" type="button" data-sapw="${x.id}">New password</button><button class="btn danger" type="button" data-sadel="${x.id}">Remove</button><span class="status" id="saSay${x.id}"></span></div>` : ""}</div>`; }).join("")
+      : `<p class="muted">No client is set up yet.${isTech() ? " Click Set up a client." : ""}</p>`}</div>`;
+  const find = (id) => d.items.find((x) => x.id === +id);
+  const act = async (id, what, confirmText) => {
+    if (confirmText && !confirm(confirmText)) return;
+    const say = $(`saSay${id}`);
+    try { const r = await post(`/api/scan-access/${id}/${what}`, {}); if (r.password) saPassword(find(id), r.password); scanAccessView(); }
+    catch (e) { if (say) { say.textContent = e.message; say.className = "status err"; } }
+  };
+  $("saNew")?.addEventListener("click", () => saDialog(d, null));
+  document.querySelectorAll("[data-saedit]").forEach((b) => b.addEventListener("click", () => saDialog(d, find(b.dataset.saedit))));
+  document.querySelectorAll("[data-saapply]").forEach((b) => b.addEventListener("click", () => act(b.dataset.saapply, "apply")));
+  document.querySelectorAll("[data-sapw]").forEach((b) => b.addEventListener("click", () => act(b.dataset.sapw, "password",
+    "Make a new password on all of this client's routers? The scanner stops working until you enter the new one in it.")));
+  document.querySelectorAll("[data-sadel]").forEach((b) => b.addEventListener("click", () => act(b.dataset.sadel, "remove",
+    "Remove scanner access from all of this client's routers? The scanner can't read them any more.")));
+  clearTimeout(window._saT);
+  if (d.items.some((x) => x.busy || x.status === "applying" || x.status === "removing")) window._saT = setTimeout(() => { if (location.hash === "#scanaccess") scanAccessView(); }, 3000);
+}
+async function saDialog(d, x) {
+  const orgs = await api("/api/orgs");
+  const st = { org_id: x ? x.org_id : (orgs[0] || {}).id, all: x ? !!x.all_routers : true, ids: new Set(x ? x.device_ids : []) };
+  let cands = [];
+  const loadCands = async () => { try { cands = (await api(`/api/dualwan-candidates?org_id=${st.org_id}`)).candidates; } catch { cands = []; } };
+  await loadCands();
+  const v = { product: x ? x.product : "connectsecure", sources: x ? x.sources.join("\n") : "", username: x ? x.username : "connectsecure" };
+  const draw = () => {
+    dialog(`<h2>${x ? "Edit scanner access" : "Set up scanner access"}</h2>
+      ${x ? `<p class="small muted">Client: <b>${esc(x.org)}</b></p>` : `<label class="field">Client <select id="saOrg">${orgs.map((o) => `<option value="${o.id}" ${o.id === st.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></label>`}
+      <label class="field">Scanner <select id="saProd">${Object.entries(d.products).map(([k, p]) => `<option value="${k}" ${k === v.product ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+      <label class="field">Scanner connects from <span class="small muted">one address per line - ${esc(d.products[v.product].hint)}</span>
+        <textarea id="saSrc" rows="2" class="mono" placeholder="192.168.10.20">${esc(v.sources)}</textarea></label>
+      <label class="field">User name on the routers <input id="saUser" maxlength="32" value="${esc(v.username)}"></label>
+      <label class="chk"><input type="checkbox" id="saAll" ${st.all ? "checked" : ""}> All of this client's routers - routers adopted later are added by themselves</label>
+      ${st.all ? "" : cands.length ? `<div class="lf-routers">${cands.map((r) => `<label class="chk"><input type="checkbox" data-sadev="${r.id}" ${st.ids.has(r.id) ? "checked" : ""}> ${esc(r.name)}</label>`).join("")}</div>` : `<p class="muted">This client has no approved routers yet.</p>`}
+      <p class="small muted">If a router's HTTPS service was off, it's turned on for the scanner's address only (with a certificate the router makes); if it was open
+        to everyone, it's limited to private addresses. ${x ? "Your changes are applied to the routers when you save." : "The password is shown once, when you save."}</p>
+      <div class="actions"><button class="btn primary" type="button" id="saSave">${x ? "Save and apply" : "Set up"}</button><button class="btn" type="button" data-close>Cancel</button><span class="status" id="saDlgSay"></span></div>`);
+    const keep = () => { v.product = $("saProd").value; v.sources = $("saSrc").value; v.username = $("saUser").value;
+      document.querySelectorAll("[data-sadev]").forEach((c) => c.checked ? st.ids.add(+c.dataset.sadev) : st.ids.delete(+c.dataset.sadev)); };
+    $("saOrg")?.addEventListener("change", async (e) => { keep(); st.org_id = +e.target.value; st.ids.clear(); await loadCands(); draw(); });
+    $("saProd").addEventListener("change", () => { keep(); draw(); });
+    $("saAll").addEventListener("change", (e) => { keep(); st.all = e.target.checked; draw(); });
+    $("saSave").addEventListener("click", async () => {
+      keep(); const say = $("saDlgSay"); say.textContent = "Saving…"; say.className = "status";
+      try {
+        const r = await post("/api/scan-access", { id: x ? x.id : null, org_id: st.org_id, product: v.product, sources: v.sources, username: v.username.trim(),
+          all_routers: st.all, device_ids: [...st.ids] });
+        $("dlg").close();
+        if (r.password) saPassword({ username: v.username.trim(), org: (orgs.find((o) => o.id === st.org_id) || {}).name }, r.password);
+        scanAccessView();
+      } catch (e) { say.textContent = e.message; say.className = "status err"; }
+    });
+  };
+  draw();
+}
+function saPassword(x, pw) {
+  dialog(`<h2>Scanner login for ${esc(x.org || "the client")}</h2>
+    <p>Enter this in the scanner (in ConnectSecure: the credentials for the firewall / network device scan) for all of the client's routers. The password is
+      shown <b>only now</b> - TikManager doesn't keep it. If it's lost, make a new one.</p>
+    <div class="kv"><span>User name</span><span class="mono">${esc(x.username)}</span></div>
+    <div class="kv"><span>Password</span><span class="mono" id="saPw">${esc(pw)}</span></div>
+    <p class="small muted">The scanner connects to each router's LAN address over HTTPS (the port is shown next to each router once it's ready - usually 443).
+      The router's certificate is one it made itself, so tell the scanner not to require a trusted certificate if it asks.</p>
+    <div class="actions"><button class="btn" type="button" id="saCopy">Copy password</button><button class="btn primary" type="button" data-close>Done</button></div>`);
+  $("saCopy").addEventListener("click", async () => { try { await navigator.clipboard.writeText(pw); $("saCopy").textContent = "Copied"; } catch { $("saCopy").textContent = "Select it and press Ctrl+C"; } });
 }
 
 // ===== Router Wizard > Log forwarding (logforward.py) ===============================================================
@@ -10228,7 +10318,7 @@ function renderNav() {
 }
 function navActive() {
   const [h, arg] = location.hash.slice(1).split("/");
-  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "logfwd" || h === "bgpwiz" || h === "ospfwiz" || h === "filterwiz") ? "wizards" : h || "dashboard";
+  const v = h === "router" ? "routers" : h === "vpn" ? "vpns" : (h === "wgbuild" || h === "ipsec" || h === "mpls" || h === "mplscore" || h === "dualwan" || h === "logfwd" || h === "scanaccess" || h === "bgpwiz" || h === "ospfwiz" || h === "filterwiz") ? "wizards" : h || "dashboard";
   const a = h === "routers" ? arg || "" : "";
   document.querySelectorAll("#navItems [data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === v && (v !== "routers" || (b.dataset.arg || "") === a)));
   document.querySelectorAll("#navItems .nav-group").forEach((g) => {   // the open page's group stays open
@@ -10363,7 +10453,7 @@ async function refreshNavCounts() {
   } catch (e) { return; }
   renderNav();
 }
-const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, gwmaster: gatewayMasterPage, gwtunnel: gwTunnelWizard, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, logfwd: logFwdView, bgpwiz: bgpWizView, ospfwiz: ospfWizView, filterwiz: filterWizView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, reports: reportsPage, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
+const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, gwmaster: gatewayMasterPage, gwtunnel: gwTunnelWizard, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, logfwd: logFwdView, scanaccess: scanAccessView, bgpwiz: bgpWizView, ospfwiz: ospfWizView, filterwiz: filterWizView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, reports: reportsPage, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
 let navSeq = 0;   // bumped on every go(); a page load that finishes after a newer go() is stale and must not arm its auto-refresh
 async function go(v, arg) {
   const seq = ++navSeq;

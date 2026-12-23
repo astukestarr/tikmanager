@@ -1342,3 +1342,6 @@ td.rp-good { color: var(--good); font-weight: 600; } td.rp-warn { color: var(--w
 
 .col-finds { margin: 6px 0 10px; padding-left: 18px; }
 .col-finds li { margin: 2px 0; }
+
+.sa-item { padding: 6px 0 14px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.sa-item:last-child { border-bottom: 0; margin-bottom: 0; }

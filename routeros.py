@@ -22,6 +22,8 @@ import urllib.request
 VPN_TAG = "TikManager VPN"   # comment on every object the site-to-site VPN adds, so it can be removed exactly
 VPN_IFACE = "tikmanager-vpn"
 RA_IFACE = "tikmanager-ra"   # remote access (remoteaccess.py): people connecting in with WireGuard for Windows etc.
+SCAN_TAG = "TikManager scanner"   # scanner access (scanaccess.py): its user group, user, address list and firewall rule
+SCAN_GROUP = "tm-scanner"
 RA_TAG = "TikManager remote access"   # comment on everything remote access adds (peers: "TikManager remote access: <name>")
 WGB_TAG = "TikManager WG"   # WireGuard Builder wizard; each build's objects carry "TikManager WG #<id>" so they remove exactly
 IPSEC_TAG = "TikManager IPsec"   # IPsec Tunnel wizard; each build's objects carry "TikManager IPsec #<id>"
@@ -346,6 +348,88 @@ class RouterOS:
         if info.get("created_cert"):
             for c in self.get(f"/certificate?name={HTTPS_CERT}") or []:
                 self._req("DELETE", f"/certificate/{c['.id']}", timeout=15)
+
+    # --- scanner access (scanaccess.py): a read-only REST login for ConnectSecure & co, from their address only ---------
+    def _www_ssl(self):
+        s = next((x for x in self.get("/ip/service") or [] if x.get("name") == "www-ssl" and not _yes(x.get("dynamic"))
+                  and not _yes(x.get("connection"))), None)
+        if not s:
+            raise RouterError("This router has no www-ssl service.")
+        return s, ("available-from" if "available-from" in s else "address")
+
+    def scan_apply(self, cfg):
+        """cfg: {user, password, sources (IPs / small networks), old_user}. Read-only group + user (sign-in from the sources
+        only), www-ssl on and reachable from them, a firewall accept rule. Never touches anything TikManager didn't make."""
+        srcs = [s if "/" in s else f"{s}/32" for s in cfg["sources"]]
+        g = next(iter(self.get(f"/user/group?name={SCAN_GROUP}") or []), None)
+        if g and g.get("comment") != SCAN_TAG:
+            raise RouterError(f"this router already has a user group named {SCAN_GROUP} that TikManager didn't make - nothing was changed")
+        u = next(iter(self.get(f"/user?name={urllib.parse.quote(cfg['user'])}") or []), None)
+        if u and u.get("comment") != SCAN_TAG:
+            raise RouterError(f"this router already has a user named {cfg['user']} that TikManager didn't make - pick another user name")
+        last = None
+        for pol in ("read,api,rest-api", "read,api"):   # read without "sensitive": passwords and keys stay hidden
+            try:
+                if g:
+                    self._req("PATCH", f"/user/group/{g['.id']}", {"policy": pol}, timeout=15)
+                else:
+                    self._req("PUT", "/user/group", {"name": SCAN_GROUP, "policy": pol, "comment": SCAN_TAG}, timeout=15)
+                last = None
+                break
+            except RouterError as e:
+                last = e
+        if last:
+            raise last
+        if cfg.get("old_user") and cfg["old_user"] != cfg["user"]:
+            for x in self.get(f"/user?name={urllib.parse.quote(cfg['old_user'])}") or []:
+                if x.get("comment") == SCAN_TAG:
+                    self._req("DELETE", f"/user/{x['.id']}", timeout=15)
+        body = {"group": SCAN_GROUP, "password": cfg["password"], "address": ",".join(srcs), "comment": SCAN_TAG}
+        if u:
+            self._req("PATCH", f"/user/{u['.id']}", body, timeout=15)
+        else:
+            self._req("PUT", "/user", {"name": cfg["user"], **body}, timeout=15)
+        info = self.https_setup(srcs[0].split("/")[0])   # certificate, port, never open to everyone
+        s, prop = self._www_ssl()
+        have = [a for a in (s.get(prop) or "").split(",") if a]
+        add = [x for x in srcs if x not in have and not (x.endswith("/32") and _covers(",".join(have), x[:-3]))]
+        if add and have:
+            self._req("PATCH", f"/ip/service/{s['.id']}", {prop: ",".join(have + add)}, timeout=15)
+        self._scan_clear_fw()
+        for x in srcs:
+            self._req("PUT", "/ip/firewall/address-list", {"list": SCAN_GROUP, "address": x, "comment": SCAN_TAG}, timeout=15)
+        first = next((r.get(".id") for r in self.get("/ip/firewall/filter") or [] if r.get("dynamic") != "true"), None)
+        self._req("PUT", "/ip/firewall/filter", {"chain": "input", "protocol": "tcp", "dst-port": str(info["port"]), "src-address-list": SCAN_GROUP,
+                                                 "action": "accept", "comment": SCAN_TAG, **({"place-before": first} if first else {})}, timeout=15)
+        return {"port": info["port"]}
+
+    def _scan_clear_fw(self):
+        for r in self.get("/ip/firewall/filter") or []:
+            if r.get("comment") == SCAN_TAG:
+                self._req("DELETE", f"/ip/firewall/filter/{r['.id']}", timeout=15)
+        for r in self.optional(lambda: self.get(f"/ip/firewall/address-list?list={SCAN_GROUP}"), []) or []:
+            if r.get("comment") == SCAN_TAG:
+                self._req("DELETE", f"/ip/firewall/address-list/{r['.id']}", timeout=15)
+
+    def scan_clear(self, sources):
+        """Remove exactly what scan_apply made. www-ssl stays as it is apart from the scanner's addresses - and if they
+        were all it allowed, it's turned off rather than left open to everyone."""
+        for u in self.get("/user") or []:
+            if u.get("comment") == SCAN_TAG:
+                self._req("DELETE", f"/user/{u['.id']}", timeout=15)
+        for g in self.get(f"/user/group?name={SCAN_GROUP}") or []:
+            if g.get("comment") == SCAN_TAG:
+                self._req("DELETE", f"/user/group/{g['.id']}", timeout=15)
+        self._scan_clear_fw()
+        try:
+            s, prop = self._www_ssl()
+        except RouterError:
+            return
+        gone = {x if "/" in x else f"{x}/32" for x in sources} | set(sources)
+        have = [a for a in (s.get(prop) or "").split(",") if a]
+        keep = [a for a in have if a not in gone]
+        if keep != have:
+            self._req("PATCH", f"/ip/service/{s['.id']}", {prop: ",".join(keep)} if keep else {"disabled": "yes"}, timeout=15)
 
     def post(self, path, body):
         return self._req("POST", path, body, timeout=15)
@@ -3117,6 +3201,17 @@ class SimRouter:
 
     def dualwan_clear(self, tag):
         (self._sim().get("dualwan") or {}).pop(tag, None)
+
+    def scan_apply(self, cfg):
+        time.sleep(0.2)
+        st = self._sim()
+        if self.id % 7 == 3 and cfg["user"] == "admin2":   # a router where someone made that user by hand
+            raise RouterError(f"this router already has a user named {cfg['user']} that TikManager didn't make - pick another user name")
+        st["scan"] = {"user": cfg["user"], "sources": list(cfg["sources"]), "pw_len": len(cfg["password"])}
+        return {"port": 443}
+
+    def scan_clear(self, sources):
+        self._sim().pop("scan", None)
 
     def logfwd_apply(self, name, cfg):
         time.sleep(0.2)

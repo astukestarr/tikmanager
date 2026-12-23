@@ -242,6 +242,10 @@ def build(db, settings, integ, unifi, creds, apikeys, webhooks, logfwd_products=
             f.append(("ok", "AI assistants (MCP): what it reads goes to the assistant's AI provider - keep its scopes to what's needed."))
         out.append(_entry("inbound", f"API key - {k['name']}", ", ".join(k["allow_ips"]) or "any address", "HTTPS /api/v1",
                           "read-only: " + ", ".join(k["scopes"]), "", f, "admin/api"))
+    for r in db.q("SELECT s.*, o.name AS org FROM scan_access s LEFT JOIN orgs o ON o.id=s.org_id WHERE s.status != 'removing'"):
+        out.append(_entry("inbound", f"Scanner access - {r['org']}", ", ".join(json.loads(r["sources"] or "[]")), "HTTPS (router REST API)",
+                          f"read-only router user '{r['username']}'", "",
+                          [("ok", "Read-only (no passwords or keys), and only from the scanner's addresses.")], "scanaccess"))
     for c in db.q("SELECT name, enabled, last_seen FROM collectors WHERE enabled=1"):
         f = [("warn", "Hasn't reported for 30 days - remove it if the box is gone (its key still works).")] \
             if not c["last_seen"] or now - c["last_seen"] > 30 * 86400 else []

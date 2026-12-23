@@ -234,6 +234,15 @@ CREATE TABLE IF NOT EXISTS log_forwards (            -- Logging wizard (logforwa
   status TEXT NOT NULL DEFAULT 'active',             -- active / applying / disabled
   created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
 );
+CREATE TABLE IF NOT EXISTS scan_access (             -- Router Wizard > Scanner access (scanaccess.py): read-only REST login for a scanner
+  id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  product TEXT NOT NULL, sources TEXT NOT NULL,      -- scanner (connectsecure / other), JSON list of the addresses it connects from
+  username TEXT NOT NULL, old_username TEXT,         -- the router user (old_username: to remove after a rename)
+  all_routers INTEGER NOT NULL DEFAULT 1, device_ids TEXT,
+  gen INTEGER NOT NULL DEFAULT 1,                    -- password generation: the password is derived from the key + id + gen, never stored
+  state TEXT, status TEXT NOT NULL DEFAULT 'active', -- state: JSON {device_id: {ok, at, error, port, gen}}; status active / applying / removing
+  created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
+);
 CREATE TABLE IF NOT EXISTS routing_builds (          -- BGP / OSPF / Route Filter wizards (experimental, routingbuild.py)
   id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, name TEXT NOT NULL,            -- kind: bgp / ospf / filter

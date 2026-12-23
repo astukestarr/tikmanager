@@ -3,6 +3,22 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.15 - 2026-12-22
+
+- **Scanner access (Router Wizard > Scanner access).** Vulnerability scanners such as ConnectSecure read MikroTik
+  routers over their REST API. Set a client up once and TikManager prepares all of its routers (or the ones you pick;
+  routers adopted later are added by themselves) the same way:
+  - a read-only user group and user - it can't change anything and can't see passwords or keys - that may sign in
+    only from the scanner's address(es);
+  - the router's HTTPS service reachable from those addresses. If it was off, it's turned on for the scanner only
+    (with a certificate the router makes); if it was open to everyone, it's limited to private addresses. It's
+    never opened to the world;
+  - a firewall rule at the top of the input chain letting the scanner in.
+  - One user name and password for the whole client, to enter in the scanner (in ConnectSecure, as the credentials
+    for the firewall / network device scan). The password is shown once and never stored; **New password** makes a
+    new one on every router. A router where someone already made a user with that name is left alone and says so.
+  - **Remove** takes away exactly what was added. Admin > Connections lists each client's scanner access.
+
 ## 4.42.0-beta.14 - 2026-12-22
 
 - **Encrypted log forwarding (Router Wizard > Log forwarding).** New format **CEF over TLS**: routers send their logs
