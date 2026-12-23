@@ -3,6 +3,12 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.12 - 2026-12-22
+
+- Fix (dev mode only - real routers aren't affected): after a simulated RouterBOARD firmware upgrade and reboot, that
+  simulated router's Firewall, NAT and address-list pages stopped working, because the firmware version was stored
+  where the simulated firewall lives.
+
 ## 4.42.0-beta.11 - 2026-12-22
 
 - **Ask an AI assistant about your fleet (Admin > API access > AI assistants).** TikManager is now a read-only

@@ -2972,7 +2972,7 @@ class SimRouter:
         if st.pop("staged", None):
             st["version"] = f"{self.LATEST[st['channel']]} ({st['channel']})"
         if st.get("fw_staged"):
-            st["fw"] = st.pop("fw_staged")
+            st["rb_fw"] = st.pop("fw_staged")   # RouterBOARD firmware - not "fw", which is the simulated firewall
 
     def poe_cycle(self, port, duration="5s"):
         time.sleep(0.3)
@@ -3946,6 +3946,6 @@ class SimRouter:
             st["version"] = sim["version"]
         if st["fw_current"]:
             st["fw_upgrade"] = st["version"].split(" ")[0]   # RouterOS ships the matching RouterBOARD firmware
-            if isinstance(sim.get("fw"), str):   # (the simulated firewall also lives under "fw" - only a version string is firmware)
-                st["fw_current"] = sim["fw"]
+            if sim.get("rb_fw"):
+                st["fw_current"] = sim["rb_fw"]
         return st
