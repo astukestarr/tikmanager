@@ -8,6 +8,10 @@
 # Versions listed as withdrawn in RELEASES.json on the repository's default branch are never installed.
 # Downloads the release from the repository in TM_UPDATE_REPO (root-owned settings file only), checks it, backs up the
 # current code and the database, installs it with its own deploy/update.sh, and rolls back if it doesn't start.
+# Signed releases: from 4.42.0-beta.24 on, every release file has a signature (tikmanager-<version>.tar.gz.sig, made on
+# the maintainer's computer by tools/sign_release.py) and is installed only if it was made by a key in the INSTALLED
+# deploy/release-signers - so someone who gets into the GitHub account still can't push code to servers. By hand only,
+# TM_ALLOW_UNSIGNED=1 installs an unsigned release (e.g. going back to a version from before signing).
 #
 # This runs as root, so it never writes into /var/lib/tikmanager (the web app's own folder, where a compromised web app
 # could plant links): progress goes to /var/lib/tikmanager-update (root-owned, readable by the service) and database
@@ -113,11 +117,31 @@ sys.exit(0 if k(sys.argv[1]) < k(sys.argv[2]) else 1)' "$VER" "$FROM"; then
   fi
 fi
 
+# signed releases: the first version that was signed, and the keys this installation trusts (its own copy)
+MIN_SIGNED="4.42.0-beta.24"
+SIGNERS="$CODE/deploy/release-signers"
+NEED_SIG=0
+if [[ -f "$SIGNERS" ]] && python3 -c "$VKEY"'
+sys.exit(0 if k(sys.argv[1]) >= k(sys.argv[2]) else 1)' "$VER" "$MIN_SIGNED"; then NEED_SIG=1; fi
+if [[ "$NEED_SIG" == 1 && "${TM_ALLOW_UNSIGNED:-}" == 1 && "$FROM_WEB" == 0 ]]; then NEED_SIG=0; echo "TM_ALLOW_UNSIGNED=1: not checking the signature"; fi
+
 status running "Downloading $VER from github.com/$REPO"
 WORK=$(mktemp -d /tmp/tm-update.XXXXXX)
 trap 'rm -rf "$WORK" "${COPY:-$0}"' EXIT
+REL="https://github.com/$REPO/releases/download/v$VER/tikmanager-$VER.tar.gz"
+if [[ "$NEED_SIG" == 1 ]]; then
+  # only the release file: its signature is made for exactly that file
+  curl -fsSL -H "User-Agent: TikManager-updater" -o "$WORK/release.tar.gz" "$REL" || { status failed "Couldn't download v$VER (is its release published?)"; exit 1; }
+  if ! curl -fsSL -H "User-Agent: TikManager-updater" -o "$WORK/release.tar.gz.sig" "$REL.sig"; then
+    status failed "$VER isn't signed yet - not installed. Each release is signed shortly after it's published; try again later"; exit 1
+  fi
+  command -v ssh-keygen >/dev/null || { status failed "ssh-keygen (openssh-client) is needed to check the release's signature: apt install openssh-client"; exit 1; }
+  if ! ssh-keygen -Y verify -f "$SIGNERS" -I tikmanager-release -n tikmanager-release -s "$WORK/release.tar.gz.sig" < "$WORK/release.tar.gz" >"$WORK/sig.log" 2>&1; then
+    status failed "The download of $VER isn't signed by a TikManager release key - NOT installed. Tell the maintainer; don't install it by hand"; exit 1
+  fi
+  echo "Signature OK: $(head -1 "$WORK/sig.log")"
 # the release's download file first (GitHub counts those downloads - .github/workflows/release.yml), else the tag's archive
-if ! curl -fsSL -H "User-Agent: TikManager-updater" -o "$WORK/release.tar.gz" "https://github.com/$REPO/releases/download/v$VER/tikmanager-$VER.tar.gz" \
+elif ! curl -fsSL -H "User-Agent: TikManager-updater" -o "$WORK/release.tar.gz" "$REL" \
    && ! curl -fsSL -H "User-Agent: TikManager-updater" -o "$WORK/release.tar.gz" "https://github.com/$REPO/archive/refs/tags/v$VER.tar.gz"; then
   status failed "Couldn't download v$VER (does the tag exist?)"; exit 1
 fi

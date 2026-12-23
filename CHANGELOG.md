@@ -3,6 +3,18 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.24 - 2026-12-23
+
+- **Signed releases.** From this version on, every TikManager release is signed on the maintainer's own computer, and a
+  server installs an upgrade only if its signature matches the release keys it already has (`deploy/release-signers`).
+  So even someone who got into the GitHub account couldn't push code to your server. Nothing to do on your side.
+  - A new release can take a little while to be signed after it's published. Until then, Version & updates says
+    **waiting for its signature** instead of offering Upgrade now.
+  - The installer (`get.sh`) checks the signature too, for releases from 4.42.0 on.
+  - Upgrading by hand to a version from before signing needs `TM_ALLOW_UNSIGNED=1` in front of `self-update.sh`.
+  - This version itself is installed the old way (your current updater doesn't check signatures yet); every upgrade
+    after it is checked.
+
 ## 4.42.0-beta.23 - 2026-12-23
 
 - **Guest networks for clients with only UniFi gear.** In Router Wizard > Guest network, **What runs the guest network** can

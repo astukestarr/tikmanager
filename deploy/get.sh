@@ -5,8 +5,9 @@
 #   sudo bash get.sh --host tikmanager.example.com --lan 192.168.1.0/24
 #
 # (or in one go: curl -fsSL .../get.sh | sudo bash -s -- --host ... --lan ...). Anything you leave out is asked for.
-# It downloads the newest release (or --version X.Y.Z), checks it, and runs that release's deploy/install.sh, which ends
-# by printing the one-time setup link for your first administrator. Options:
+# It downloads the newest release (or --version X.Y.Z), checks its signature (releases from 4.42.0 on are signed with the
+# keys below - the same as deploy/release-signers), and runs that release's deploy/install.sh, which ends by printing the
+# one-time setup link for your first administrator. Options:
 #   --host NAME       public DNS name of this server (its DNS record must point here)       [asked if missing]
 #   --lan CIDR        your LAN subnet, the only place SSH is allowed from                      [asked if missing]
 #   --version X.Y.Z   install this release instead of the newest
@@ -91,10 +92,27 @@ fi
 echo "== Downloading TikManager $VER from github.com/$REPO"
 WORK=$(mktemp -d /tmp/tikmanager-install.XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
-# the release's download file first (GitHub counts those downloads), else the tag's archive
-curl -fsSL -H "$UA" -o "$WORK/release.tar.gz" "https://github.com/$REPO/releases/download/v$VER/tikmanager-$VER.tar.gz" \
-  || curl -fsSL -H "$UA" -o "$WORK/release.tar.gz" "https://github.com/$REPO/archive/refs/tags/v$VER.tar.gz" \
-  || { echo "Couldn't download v$VER (does that version exist?)"; exit 1; }
+REL="https://github.com/$REPO/releases/download/v$VER/tikmanager-$VER.tar.gz"
+# releases from 4.42.0 on are signed on the maintainer's computer (tools/sign_release.py); a fork (--repo) signs with its own keys or not at all
+if [[ "$REPO" == "astukestarr/tikmanager" ]] && python3 -c 'import sys
+k = lambda v: tuple(int(x) for x in v.split("-")[0].split("."))
+sys.exit(0 if k(sys.argv[1]) >= (4, 42, 0) else 1)' "$VER"; then
+  cat > "$WORK/signers" <<'KEYS'
+tikmanager-release namespaces="tikmanager-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHDVTcqkK+F59yL/JLq8Icq8qhwLFrArSJmIfe6f0DG3 TikManager release signing
+tikmanager-release namespaces="tikmanager-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEPLtTEMhoBImvbEuwgeOQHuz+KQnn+DgAGJSAjVBrR5 TikManager release signing (backup)
+KEYS
+  curl -fsSL -H "$UA" -o "$WORK/release.tar.gz" "$REL" || { echo "Couldn't download v$VER (does that version exist?)"; exit 1; }
+  curl -fsSL -H "$UA" -o "$WORK/release.tar.gz.sig" "$REL.sig" || { echo "v$VER isn't signed yet - try again later (each release is signed shortly after it's published)."; exit 1; }
+  command -v ssh-keygen >/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get install -yq openssh-client; }
+  ssh-keygen -Y verify -f "$WORK/signers" -I tikmanager-release -n tikmanager-release -s "$WORK/release.tar.gz.sig" < "$WORK/release.tar.gz" >/dev/null \
+    || { echo "The download of v$VER ISN'T signed by a TikManager release key - not installing. Please report this."; exit 1; }
+  echo "   signature OK"
+else
+  # the release's download file first (GitHub counts those downloads), else the tag's archive
+  curl -fsSL -H "$UA" -o "$WORK/release.tar.gz" "$REL" \
+    || curl -fsSL -H "$UA" -o "$WORK/release.tar.gz" "https://github.com/$REPO/archive/refs/tags/v$VER.tar.gz" \
+    || { echo "Couldn't download v$VER (does that version exist?)"; exit 1; }
+fi
 tar -xzf "$WORK/release.tar.gz" -C "$WORK" --no-same-owner
 SRC=$(find "$WORK" -mindepth 1 -maxdepth 1 -type d | head -1)
 [[ -f "$SRC/server.py" && -f "$SRC/deploy/install.sh" ]] || { echo "The download doesn't look like TikManager."; exit 1; }

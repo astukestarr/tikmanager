@@ -4742,7 +4742,7 @@ function watchUpdates() {
       if (u.available) { try { localStorage.removeItem("updateSnooze"); } catch {} }   // asked on purpose: show it even if hidden earlier
       showUpdate(u);
       if (["requested", "running"].includes((u.status || {}).state)) schedule(3000);   // an upgrade is running - watch it closely
-      b.textContent = u.error ? "Couldn't check" : u.available ? `${u.latest} available` : "Up to date";
+      b.textContent = u.error ? "Couldn't check" : u.available ? `${u.latest} available` : u.awaiting_signature ? `${u.latest} being signed` : "Up to date";
       b.title = u.error || `Checked just now - newest release ${u.latest || "unknown"}`;
     } catch (e) { b.textContent = "Couldn't check"; b.title = e.message; }
     setTimeout(() => { b.disabled = false; b.textContent = "Check for updates"; }, 5000);
@@ -4785,6 +4785,8 @@ async function versionCard() {
         ${u.supported ? `<button class="btn primary" type="button" id="verUpgrade">Upgrade now</button>`
           : `<p class="small">One-click upgrade needs a Linux server set up with the installer. Upgrade from a terminal instead:
              <span class="mono">sudo bash /opt/tikmanager/deploy/self-update.sh</span></p>`}</div>`
+      : !busy && u.awaiting_signature ? `<p class="small muted">TikManager ${esc(u.latest)} is published and waiting for its signature - every release is signed
+          on the maintainer's computer before servers install it, usually within the hour. It's offered here as soon as it's signed.</p>`
       : !busy && u.latest && !u.available ? `<p class="small status ok">You're on the newest version.</p>`
       : !busy && u.checked_at && !u.error ? `<p class="small muted">No releases have been published yet.</p>` : ""}
     <div class="actions"><button class="btn" type="button" id="verCheckCard" ${busy ? "disabled" : ""}>Check for updates</button><span class="status" id="verStatus"></span></div>

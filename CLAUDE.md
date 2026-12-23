@@ -108,6 +108,7 @@ on a server: `deploy/push.ps1 -VM user@host` (Windows) or copy the folder and `s
 | Scheduled guest Wi-Fi password changes | `guestnet.py` (`new_password` / `WORDS`, `GuestNets.rotate` / `_notify` / `rotate_due`, columns `rotate*` on `guest_networks`; times from `reportsched.next_run`), `/api/guest-networks/<id>/rotate`, the `gnRot*` fields in `gnForm` and the Password changes line in `gnStatus` in `app.js` |
 | Guest Wi-Fi usage (guests now, traffic, dashboard widget, report) | `guestnet.py` (`GuestNets.sample` / `record` / `usage`, `KEEP_DAYS`), table `guest_usage`, `RouterOS.guest_usage` (+ `SimRouter`), `/api/guest-networks/usage` + `/api/guest-networks/<id>/usage` in `server.py`, `_guestwifi` in `reports.py`, `guest-wifi` in `WIDGETS` + `guestWifiCard` / `guSpark` and the `guUse` card in `gnStatus` in `app.js` |
 | UniFi-only guest networks (a UniFi gateway runs it, no MikroTik) | column `gateway` on `guest_networks` (`mikrotik` / `unifi`; `validate` forces no router Wi-Fi, splash page, speed limits or routers for `unifi`), `cfg["gw"]` in `GuestNets._unifi_sync`, `Ubnt._gateway_net` / `guest_ssid` (gateway-managed network, Hotspot zone, refuses a VLAN another network uses) / `guest_clients` (guests by address) in `ubnt.py`, the `u:<site>` readings in `GuestNets.sample`, `gnGw` / `uni` in `gnForm` / `gnStatus` in `app.js` |
+| Signed releases (servers install only releases signed with the maintainer's key) | `deploy/release-signers` (trusted keys, OpenSSH allowed-signers format; the same keys in `deploy/get.sh`), the `NEED_SIG` / `ssh-keygen -Y verify` block in `deploy/self-update.sh` (`MIN_SIGNED`), `MIN_SIGNED` / `_signed` / `awaiting_signature` in `updates.py`, `tools/sign_release.py` (run by the maintainer: compares GitHub's file with the tag via `git cat-file`, signs, uploads the `.sig`) |
 | Printable guest Wi-Fi sign (QR code to join) | `GuestNets.sign` (`LAYOUTS`) in `guestnet.py`, `qrgen.py` (`encode` / `svg` / `wifi`), `/api/guest-networks/<id>/sign` in `server.py` (Front desk staff or technicians with `config`; audit-logged), `static/sign.css`, `signDialog()` in `app.js` |
 | Splash page library (built-in designs, community designs, sharing) | `splashlib.py` (`BUILTIN`, `SplashLibrary.listing/share`, `scan`), `guestnet.clean_splash`, `ScriptLibrary.open_pr` / `me` in `scriptlib.py`, `/api/splash-library*` in `server.py`, `splashPicker` / `splashShare` in `app.js`; files live in `splash/` of the community library repo |
 | Scanner access (ConnectSecure reading routers over REST) | `scanaccess.py` (`ScanAccess.validate/save/apply/remove/sweep`, `PRODUCTS`), table `scan_access`, `RouterOS.scan_apply` / `scan_clear` (`SCAN_TAG`, `SCAN_GROUP`; + `SimRouter`), `/api/scan-access*` in `server.py`, `scanAccessView` / `saDialog` / `saPassword` in `app.js`, the inbound entry in `endpoints.py` |
@@ -160,10 +161,15 @@ new version** - don't push code changes without one. To release:
    the installer and the one-click updater download), and publishes the release titled "TikManager <version>" with that
    version's `CHANGELOG.md` section as the notes (the "What's new" button links to them). Betas are marked as
    pre-releases. Screenshots for a release line can go in `docs/releases/X.Y.Z/gallery.md` (GitHub only).
-3. Check GitHub has it: `git ls-remote --tags origin`, `git show origin/main:version.py`, and that the workflow made the
+3. **Have the maintainer sign it** (from 4.42.0-beta.24 on servers refuse unsigned releases): once the workflow has
+   published the release, ask them to run `python tools/sign_release.py X.Y.Z` on their computer - it checks GitHub's
+   file against the local tag, asks for the key's passphrase, and uploads the `.sig`. Never sign for them and never ask
+   for the key or passphrase; the private key never leaves their computer. Until it's signed, servers show the release
+   as "waiting for its signature". Keys: `deploy/release-signers` (+ the copy in `deploy/get.sh`).
+4. Check GitHub has it: `git ls-remote --tags origin`, `git show origin/main:version.py`, and that the workflow made the
    release with its `.tar.gz` (the repository's Actions / Releases pages) - if it failed (e.g. `version.py` didn't match
    the tag), fix the cause and release a new patch rather than moving the tag.
-4. Installations see the update within an hour (or at once with "Check for updates") and upgrade with one click
+5. Installations see the update within an hour (or at once with "Check for updates") and upgrade with one click
    (`updates.py` -> `deploy/self-update.sh`, which runs the new version's `deploy/update.sh`).
 
 **What's new tour.** `whatsnew.py` describes the current release (`RELEASE`, `SINCE` = the full release before it, and

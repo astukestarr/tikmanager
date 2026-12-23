@@ -55,8 +55,13 @@ renamed `available-from` in 7.2x) is built at run time with `:parse` instead of 
      write - and accepts only a version number (`X.Y.Z` or `X.Y.Z-beta.N`) from the request, never an older version
      than the installed one, never one withdrawn in `RELEASES.json`, and from the web never a beta that isn't the
      newest beta;
-  2. downloads `https://github.com/<repo>/archive/refs/tags/v<version>.tar.gz`, checks it is TikManager, that its
-     `version.py` matches and that its Python compiles;
+  2. downloads the release file `tikmanager-<version>.tar.gz` (versions before signing: else the tag's archive) and,
+     from 4.42.0-beta.24 on, its `.sig`: it installs only if `ssh-keygen -Y verify` finds the signature made by a key in
+     the **installed** `deploy/release-signers` (never the download's own copy). The maintainer signs each release on
+     their own computer with `tools/sign_release.py`, which first checks that every file GitHub built matches their local
+     tag - so a compromised GitHub account or release workflow can't get code onto servers. `updates.py` doesn't offer
+     a release until its `.sig` is up. Then it checks the download is TikManager, that its `version.py` matches (so an
+     older signed file can't be replayed under a newer name) and that its Python compiles;
   3. backs up the code to `/opt/tikmanager.prev` and the database to `/var/backups/tikmanager/backup-before-<version>.db`
      (root only, last 3 kept);
   4. installs with the new version's own `deploy/update.sh` and restarts; if the service isn't running 5 seconds later,

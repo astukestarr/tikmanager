@@ -12,6 +12,9 @@
   start, and reports progress in /var/lib/tikmanager-update/status.json (root-owned; this service can only read it).
 - Where updates come from is read by self-update.sh from the root-owned settings file only - never from anything the
   web app can change - so a compromised admin account can't make the server install someone else's code.
+- Signed releases (MIN_SIGNED on): self-update.sh installs a release only if its .sig was made by a key in the installed
+  deploy/release-signers. The maintainer signs each release on their own computer after GitHub builds it
+  (tools/sign_release.py), so for a while a new release has no signature yet: it isn't offered until it has.
 """
 import json
 import os
@@ -29,6 +32,7 @@ CHECK_EVERY = 3600   # GitHub allows 60 unauthenticated requests an hour; this u
 SEMVER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$")
 USER_AGENT = f"TikManager/{__version__}"
 CHANNELS = ("stable", "beta")
+MIN_SIGNED = "4.42.0-beta.24"   # the first signed release (keep in step with deploy/self-update.sh)
 
 
 def vtuple(v):
@@ -209,10 +213,24 @@ class Updates:
             except urllib.error.HTTPError as e:
                 if e.code != 404:   # 404 = no Release published: the tag is enough
                     raise
-            self.latest.update(version=version, url=url, notes=notes or "", checked_at=time.time(), error=None, withdrawn=sorted(pulled))
+            self.latest.update(version=version, url=url, notes=notes or "", checked_at=time.time(), error=None, withdrawn=sorted(pulled),
+                               signed=self._signed(version) if version else None)
         except Exception as e:  # noqa: BLE001 - offline, rate-limited...: try again later
             self.latest.update(checked_at=time.time(), error=f"Couldn't check for updates: {e}"[:200])
         return self.latest
+
+    def _signed(self, version):
+        """Whether the release has its signature yet: True / False, or None when there's no need (before MIN_SIGNED) or
+        GitHub couldn't say (the root updater checks the signature itself either way)."""
+        if vtuple(version) < vtuple(MIN_SIGNED):
+            return None
+        try:
+            rel = self._get(f"https://api.github.com/repos/{self.repo}/releases/tags/v{version}") or {}
+        except urllib.error.HTTPError as e:
+            return False if e.code == 404 else None   # 404: the release isn't published yet
+        except (OSError, RuntimeError, ValueError):
+            return None
+        return any(a.get("name") == f"tikmanager-{version}.tar.gz.sig" for a in rel.get("assets") or [])
 
     def installed(self):
         """When this version arrived (its version.py was written by the updater / installer) and, if the updater's last
@@ -227,7 +245,8 @@ class Updates:
 
     def info(self):
         cur, new = vtuple(__version__), vtuple(self.latest.get("version"))
-        return {"version": __version__, "latest": self.latest.get("version"), "available": bool(cur and new and new > cur),
+        newer, waiting = bool(cur and new and new > cur), self.latest.get("signed") is False
+        return {"version": __version__, "latest": self.latest.get("version"), "available": newer and not waiting, "awaiting_signature": newer and waiting,
                 "channel": self.channel, "beta_installed": is_beta(__version__), "latest_beta": is_beta(self.latest.get("version")),
                 "withdrawn_installed": __version__ in (self.latest.get("withdrawn") or []),
                 "url": self.latest.get("url"), "notes": self.latest.get("notes"), "checked_at": self.latest.get("checked_at"),
@@ -293,6 +312,8 @@ class Updates:
             if self.latest.get("version") != version and vtuple(self.latest.get("version")) and vtuple(self.latest["version"]) > vtuple(version):
                 raise ValueError(f"A newer version came out since the last check: {self.latest['version']}. The page now offers that one - "
                                  "click Upgrade now again to install it.")
+            if self.latest.get("version") == version and self.latest.get("signed") is False:
+                raise ValueError(f"{version} isn't signed yet - each release is signed shortly after it's published. Try again later.")
             if self.latest.get("version") != version or not self.info()["available"]:
                 raise ValueError("That isn't the newest released version - check for updates first.")
         if self.status().get("state") in ("requested", "running"):

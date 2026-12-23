@@ -1,0 +1,7 @@
+# The keys TikManager releases are signed with (OpenSSH "allowed signers" format, checked with ssh-keygen -Y verify).
+# deploy/self-update.sh refuses an upgrade whose tikmanager-<version>.tar.gz.sig isn't made by one of these, using the
+# copy of this file that's already installed - never the one inside the download. deploy/get.sh carries the same keys.
+# The private keys stay on the maintainer's computer (the backup offline); tools/sign_release.py signs each release.
+# To replace a key: add the new one here in a release signed with an old one, then remove the old one in a later release.
+tikmanager-release namespaces="tikmanager-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHDVTcqkK+F59yL/JLq8Icq8qhwLFrArSJmIfe6f0DG3 TikManager release signing
+tikmanager-release namespaces="tikmanager-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEPLtTEMhoBImvbEuwgeOQHuz+KQnn+DgAGJSAjVBrR5 TikManager release signing (backup)
