@@ -2121,10 +2121,17 @@ class RouterOS:
             except RouterError:
                 self._req("PUT", "/system/logging/action", {**act, "bsd-syslog": "yes", "syslog-facility": "local0"}, timeout=20)
         else:
-            act.update({"remote-log-format": "cef", "remote-protocol": "tcp" if fmt == "cef-tcp" else "udp"})
-            if fmt == "cef-tcp":
+            act.update({"remote-log-format": "cef", "remote-protocol": {"cef-tcp": "tcp", "cef-tls": "tls"}.get(fmt, "udp")})
+            if fmt in ("cef-tcp", "cef-tls"):
                 act["cef-event-delimiter"] = "\n"   # a real newline: TCP needs one between messages
-            self._req("PUT", "/system/logging/action", act, timeout=20)
+            if fmt == "cef-tls":   # the router checks the collector's certificate against the CAs in its /certificate
+                act["check-certificate"] = "yes" if cfg.get("check_cert", True) else "no"
+            try:
+                self._req("PUT", "/system/logging/action", act, timeout=20)
+            except RouterError as e:
+                if fmt == "cef-tls" and re.search(r"remote-protocol|check-certificate|unknown parameter|does not match", str(e), re.I):
+                    raise RouterError("this RouterOS can't send logs encrypted (TLS) - upgrade RouterOS, or pick CEF over TCP") from None
+                raise
         skipped = []
         for t in cfg["topics"]:
             try:
@@ -2144,7 +2151,7 @@ class RouterOS:
             if a.get("name") == name:
                 self._req("DELETE", f"/system/logging/action/{a['.id']}", timeout=20)
 
-    LOG_ACTION_FIELDS = ("name", "target", "remote", "remote-port", "src-address", "remote-log-format", "remote-protocol", "bsd-syslog",
+    LOG_ACTION_FIELDS = ("name", "target", "remote", "remote-port", "src-address", "remote-log-format", "remote-protocol", "check-certificate", "bsd-syslog",
                          "syslog-facility", "memory-lines", "disk-file-name", "disk-lines-per-file", "disk-file-count", "default")
 
     def logging_overview(self):
@@ -3132,7 +3139,8 @@ class SimRouter:
         rules += [{"topics": t, "action": "tikmanager", "prefix": "", "disabled": False} for t in self.log_forwarding()]
         for name, c in (st.get("logfwd") or {}).items():
             acts.append({"name": name, "target": "remote", "remote": c["remote"], "remote-port": str(c["port"]),
-                         "remote-log-format": "cef" if c["format"].startswith("cef") else "syslog"})
+                         "remote-log-format": "cef" if c["format"].startswith("cef") else "syslog",
+                         **({"remote-protocol": "tls", "check-certificate": "yes" if c.get("check_cert", True) else "no"} if c["format"] == "cef-tls" else {})})
             rules += [{"topics": t, "action": name, "prefix": c.get("prefix", ""), "disabled": False} for t in c["topics"] if t not in ("wifi", "caps", "pptp")]
         if self.id % 2:   # some routers carry a syslog setup someone made by hand
             acts.append({"name": "oldsyslog", "target": "remote", "remote": "192.168.88.250", "remote-port": "514", "bsd-syslog": "true"})

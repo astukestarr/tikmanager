@@ -199,11 +199,18 @@ def build(db, settings, integ, unifi, creds, apikeys, webhooks, logfwd_products=
     names = logfwd_products or {}
     for r in db.q("SELECT * FROM log_forwards WHERE status != 'disabled'"):
         f = []
-        how = {"syslog-udp": "syslog over UDP", "cef-udp": "CEF over UDP", "cef-tcp": "CEF over TCP"}.get(r["format"], r["format"])
-        if not _private(r["host"]):
+        tls = r["format"] == "cef-tls"
+        how = {"syslog-udp": "syslog over UDP", "cef-udp": "CEF over UDP", "cef-tcp": "CEF over TCP", "cef-tls": "CEF over TLS"}.get(r["format"], r["format"])
+        if tls and not r["check_cert"]:
+            f.append(("warn", "Encrypted, but the routers don't check the collector's certificate - someone in between could pose as it. "
+                              "Import the collector's CA on the routers and turn on Check the collector's certificate."))
+        elif tls:
+            f.append(("ok", "Encrypted, and the routers check the collector's certificate."))
+        elif not _private(r["host"]):
             f.append(("warn", "Router logs go across the internet unencrypted - anyone in between can read them. Send them to a collector on "
-                              "the client's network, or over a VPN."))
-        out.append(_entry("network", f"Router logs - {r['name']}", f"{r['host']}:{r['port']}", how + " (unencrypted)", "none", "", f, f"logfwd/{r['id']}"))
+                              "the client's network, over a VPN, or use CEF over TLS."))
+        out.append(_entry("network", f"Router logs - {r['name']}", f"{r['host']}:{r['port']}", how + ("" if tls else " (unencrypted)"), "none", "", f,
+                          f"logfwd/{r['id']}"))
 
     # --- public data ---------------------------------------------------------------------------------------------
     for what, host, why in PUBLIC:

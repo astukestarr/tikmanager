@@ -3,6 +3,20 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.14 - 2026-12-22
+
+- **Encrypted log forwarding (Router Wizard > Log forwarding).** New format **CEF over TLS**: routers send their logs
+  to the collector encrypted, so they can also cross networks you don't control. The port switches to 6514 (the usual
+  TLS syslog port) when you pick it.
+  - **Check the collector's certificate** is on by default: each router then only sends to a collector whose
+    certificate is signed by a CA imported on the router (System > Certificates > Import) and names the collector's IP
+    address. If the check fails the router sends nothing and keeps trying. Turn it off only for a collector with a
+    self-made certificate on the client's own network - Admin > Connections flags a TLS destination without the check.
+  - Needs a RouterOS version that can send logs over TLS; an older router reports "this RouterOS can't send logs
+    encrypted (TLS)" on the destination's page - upgrade it, or pick CEF over TCP.
+  - Huntress doesn't accept TLS syslog, so TLS can't be picked for it. Arctic Wolf's sensor and Fluency's collector
+    accept it.
+
 ## 4.42.0-beta.13 - 2026-12-22
 
 - **Log forwarding: better guidance per service.** The hints under "Where the logs go" now follow each vendor's own

@@ -52,6 +52,7 @@ FORMATS = {
     "syslog-udp": "Syslog over UDP (works everywhere)",
     "cef-udp": "CEF over UDP (RouterOS 7.18+)",
     "cef-tcp": "CEF over TCP (RouterOS 7.18+, nothing lost if a packet is)",
+    "cef-tls": "CEF over TLS - encrypted (newer RouterOS)",
 }
 # topic group -> (label, RouterOS topics). A topic the router doesn't have (no wireless package ...) is skipped.
 GROUPS = {
@@ -124,6 +125,8 @@ class LogForwards:
         fmt = b.get("format") or "syslog-udp"
         if fmt not in FORMATS:
             raise LogFwdError("Pick a format.")
+        if fmt == "cef-tls" and product == "huntress":
+            raise LogFwdError("Huntress doesn't accept encrypted (TLS) syslog - pick a UDP or TCP format.")
         groups = [g for g in (b.get("groups") or []) if g in GROUPS]
         if not groups:
             raise LogFwdError("Pick at least one kind of log to send.")
@@ -146,13 +149,14 @@ class LogForwards:
             raise LogFwdError("Pick the routers that send logs, or All of this client's routers.")
         name = str(b.get("name") or "").strip()[:80] or f"{PRODUCTS[product][0]} - {host}"
         return {"org_id": org, "name": name, "product": product, "host": str(host), "port": port, "format": fmt,
-                "groups": groups, "src": src, "ident": ident, "all_routers": every, "device_ids": ids}
+                "groups": groups, "src": src, "ident": ident, "all_routers": every, "device_ids": ids,
+                "check_cert": fmt != "cef-tls" or b.get("check_cert") is not False}
 
     def save(self, fid, b, user):
         v = self.validate(b)
         now = time.time()
         vals = (v["org_id"], v["name"], v["product"], v["host"], v["port"], v["format"], json.dumps(v["groups"]), v["src"], v["ident"],
-                int(v["all_routers"]), json.dumps(v["device_ids"]))
+                int(v["all_routers"]), json.dumps(v["device_ids"]), int(v["check_cert"]))
         if fid:
             row = self.db.one("SELECT * FROM log_forwards WHERE id=?", (fid,))
             if not row or row["org_id"] != v["org_id"]:
@@ -160,10 +164,10 @@ class LogForwards:
             if fid in self.busy:
                 raise LogFwdError("This destination is being applied right now - try again in a minute.")
             self.db.run("""UPDATE log_forwards SET org_id=?, name=?, product=?, host=?, port=?, format=?, groups=?, src=?, ident=?, all_routers=?,
-                           device_ids=?, updated_at=? WHERE id=?""", (*vals, now, fid))
+                           device_ids=?, check_cert=?, updated_at=? WHERE id=?""", (*vals, now, fid))
             return fid
         return self.db.run("""INSERT INTO log_forwards (org_id, name, product, host, port, format, groups, src, ident, all_routers, device_ids,
-                              created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (*vals, user, now, now))
+                              check_cert, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (*vals, user, now, now))
 
     def targets(self, row):
         """The routers this destination should be on now."""
@@ -181,7 +185,7 @@ class LogForwards:
         if fmt.startswith("cef") and _ver(d["version"]) < (7, 18):
             raise LogFwdError(f"runs RouterOS {d['version'] or '?'} - CEF needs 7.18 or later (upgrade it, or use Syslog over UDP)")
         org = self.db.one("SELECT name FROM orgs WHERE id=?", (row["org_id"],))
-        return {"remote": row["host"], "port": row["port"], "src": row["src"] or "", "format": fmt,
+        return {"remote": row["host"], "port": row["port"], "src": row["src"] or "", "format": fmt, "check_cert": bool(row["check_cert"]),
                 "prefix": ident_for(row["ident"], org["name"] if org else "", d["name"]),
                 "topics": topics_for(json.loads(row["groups"] or "[]"))}
 

@@ -8337,7 +8337,8 @@ async function logFwdForm(meta, f) {
   const preview = () => { const t = $("lfIdent").value, r = cands[0] ? cands[0].name : "Main-Office";
     $("lfIdentEx").textContent = t ? `e.g. ${t.replace("{client}", slug(orgName())).replace("{router}", slug(r))} system,info,account user admin logged in from 192.0.2.10 via winbox` : "No identifier: lines go out as the router writes them."; };
   const draw = () => {
-    const p = meta.products[st.product], v = st.vals || f || { port: 514, format: "syslog-udp", ident: meta.default_ident };
+    const p = meta.products[st.product], v = st.vals || f || { port: 514, format: "syslog-udp", ident: meta.default_ident, check_cert: 1 };
+    const tls = v.format === "cef-tls";
     $("main").innerHTML = `<p><a href="${f ? `#logfwd/${f.id}` : "#logfwd"}">← ${f ? esc(f.name) : "Log forwarding"}</a></p>
       <div class="row"><h1>${f ? "Edit destination" : "New log destination"}</h1></div>
       <div class="card"><h2>1. Where the logs go</h2><div class="grid2">
@@ -8347,8 +8348,14 @@ async function logFwdForm(meta, f) {
         <label class="field">Port <input id="lfPort" type="number" min="1" max="65535" value="${+v.port || 514}"></label>
         <label class="field">Format <select id="lfFmt">${Object.entries(meta.formats).map(([k, label]) => `<option value="${k}" ${k === v.format ? "selected" : ""}>${esc(label)}</option>`).join("")}</select></label>
         <label class="field">Name <input id="lfName" maxlength="80" value="${esc(v.name || "")}" placeholder="${esc(p.name)}"></label>
-      </div><p class="small muted">Point it at ${esc(p.hint)}${p.docs ? ` <a href="${esc(p.docs)}" target="_blank" rel="noopener noreferrer">Their setup guide</a>.` : ""}
-        Logs travel unencrypted, so send them to a collector on the client's own network or over a VPN - not across the internet.</p></div>
+      </div>
+      ${tls ? `<label class="chk"><input type="checkbox" id="lfCert" ${v.check_cert === false || v.check_cert === 0 ? "" : "checked"}> Check the collector's certificate (recommended)</label>
+        <p class="small muted">Encrypted with TLS - the collector must accept TLS syslog (often on port 6514). With the check on, each router only sends to a
+          collector whose certificate is signed by a CA imported on the router (System &gt; Certificates &gt; Import) and names the collector's IP address;
+          if the check fails the router sends nothing and keeps trying. Turn it off only for a collector with a self-made certificate on the client's own network.
+          The router needs a RouterOS version that can send logs over TLS - an older one says so, and you can upgrade it or pick CEF over TCP.</p>` : ""}
+      <p class="small muted">Point it at ${esc(p.hint)}${p.docs ? ` <a href="${esc(p.docs)}" target="_blank" rel="noopener noreferrer">Their setup guide</a>.` : ""}
+        ${tls ? "" : "Logs travel unencrypted, so send them to a collector on the client's own network or over a VPN - not across the internet (or pick CEF over TLS)."}</p></div>
       <div class="card"><h2>2. Which routers</h2>
         <label class="chk"><input type="checkbox" id="lfAll" ${st.all ? "checked" : ""}> All of this client's routers - routers adopted later are added by themselves</label>
         ${st.all ? "" : cands.length ? `<div class="lf-routers">${cands.map((d) => `<label class="chk"><input type="checkbox" data-lfdev="${d.id}" ${st.ids.has(d.id) ? "checked" : ""}> ${esc(d.name)}${d.online ? "" : ` <span class="muted small">(offline - set up when it's back)</span>`}</label>`).join("")}</div>` : `<p class="muted">This client has no approved routers yet.</p>`}</div>
@@ -8364,6 +8371,11 @@ async function logFwdForm(meta, f) {
       <div class="actions"><button class="btn primary" type="button" id="lfSave">${f ? "Save and apply" : "Create and apply"}</button><span class="status" id="lfSay"></span></div>`;
     $("lfOrg")?.addEventListener("change", async (e) => { keep(); st.org_id = +e.target.value; st.ids.clear(); await loadCands(); draw(); });
     $("lfProd").addEventListener("change", (e) => { keep(); st.product = e.target.value; draw(); });
+    $("lfFmt").addEventListener("change", (e) => {   // TLS syslog's usual port is 6514; plain syslog's 514
+      keep(); const to = e.target.value === "cef-tls";
+      if (to && st.vals.port === 514) st.vals.port = 6514; else if (!to && st.vals.port === 6514) st.vals.port = 514;
+      draw();
+    });
     $("lfAll").addEventListener("change", (e) => { keep(); st.all = e.target.checked; draw(); });
     $("lfIdent").addEventListener("input", preview); preview();
     $("lfSave").addEventListener("click", async () => {
@@ -8376,7 +8388,8 @@ async function logFwdForm(meta, f) {
     });
   };
   const keep = () => {   // what's typed survives a redraw
-    st.vals = { host: $("lfHost").value, port: +$("lfPort").value, format: $("lfFmt").value, name: $("lfName").value, ident: $("lfIdent").value, src: $("lfSrc").value };
+    st.vals = { host: $("lfHost").value, port: +$("lfPort").value, format: $("lfFmt").value, name: $("lfName").value, ident: $("lfIdent").value, src: $("lfSrc").value,
+      check_cert: $("lfCert") ? $("lfCert").checked : (st.vals ? st.vals.check_cert : (f ? !!f.check_cert : true)) };
     document.querySelectorAll("[data-lfdev]").forEach((c) => c.checked ? st.ids.add(+c.dataset.lfdev) : st.ids.delete(+c.dataset.lfdev));
     st.groups = new Set([...document.querySelectorAll("[data-lfg]")].filter((c) => c.checked).map((c) => c.dataset.lfg));
   };
@@ -8390,7 +8403,7 @@ function logFwdStatus(meta, f) {
         <div class="kv"><span>Client</span><span>${esc(f.org)}</span></div>
         <div class="kv"><span>Service</span><span>${esc(f.product_name)}</span></div>
         <div class="kv"><span>Sends to</span><span class="mono">${esc(f.host)}:${f.port}</span></div>
-        <div class="kv"><span>Format</span><span>${esc(meta.formats[f.format] || f.format)}</span></div>
+        <div class="kv"><span>Format</span><span>${esc(meta.formats[f.format] || f.format)}${f.format === "cef-tls" ? (f.check_cert ? " · certificate checked" : ` · <span class="status warn">certificate not checked</span>`) : ""}</span></div>
       </div><div>
         <div class="kv"><span>What</span><span>${f.groups.map((g) => esc(meta.groups[g] || g)).join(", ")}</span></div>
         <div class="kv"><span>Log identifier</span><span class="mono">${esc(f.ident || "none")}</span></div>

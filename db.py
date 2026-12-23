@@ -224,7 +224,8 @@ CREATE TABLE IF NOT EXISTS dualwan_builds (          -- Dual-WAN wizard (experim
 CREATE TABLE IF NOT EXISTS log_forwards (            -- Logging wizard (logforward.py): router logs to a client's SIEM / MDR collector
   id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, name TEXT NOT NULL,
   product TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 514,
-  format TEXT NOT NULL DEFAULT 'syslog-udp',         -- syslog-udp / cef-udp / cef-tcp
+  format TEXT NOT NULL DEFAULT 'syslog-udp',         -- syslog-udp / cef-udp / cef-tcp / cef-tls
+  check_cert INTEGER NOT NULL DEFAULT 1,             -- cef-tls: the router checks the collector's certificate
   groups TEXT,                                       -- JSON list of logforward.GROUPS keys
   src TEXT,                                          -- optional source address on the router
   ident TEXT,                                        -- log identifier template put in front of every line: {client} {router}
@@ -722,6 +723,9 @@ class DB:
                              ("watch", "INTEGER NOT NULL DEFAULT 0"), ("scan", "INTEGER NOT NULL DEFAULT 0"), ("scan_at", "REAL")):
                 if col not in scols:
                     c.execute(f"ALTER TABLE ipam_subnets ADD COLUMN {col} {ddl}")
+        if "log_forwards" in tables:   # 4.42: encrypted (TLS) log forwarding
+            if "check_cert" not in {r[1] for r in c.execute("PRAGMA table_info(log_forwards)")}:
+                c.execute("ALTER TABLE log_forwards ADD COLUMN check_cert INTEGER NOT NULL DEFAULT 1")
         if "collectors" in tables:   # 4.42: Microsoft DHCP / Active Directory reads
             kcols = {r[1] for r in c.execute("PRAGMA table_info(collectors)")}
             for col, ddl in (("dhcp_data", "TEXT"), ("dhcp_at", "REAL"), ("ad_data", "TEXT"), ("ad_at", "REAL")):
