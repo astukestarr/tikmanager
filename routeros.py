@@ -3312,7 +3312,7 @@ class SimRouter:
         inv["/ip/neighbor/discovery-settings"] = [{"discover-interface-list": "!dynamic" if self.id % 3 else "LAN", "protocol": "cdp,lldp,mndp"}]
         inv["/ip/ssh"] = [{"strong-crypto": "no" if self.id % 3 == 2 else "yes"}]
         inv["/system/ntp/client"] = [{"enabled": "true" if self.id % 4 else "false"}]
-        inv["/user"] = [{"name": "admin" if self.id % 2 else "starr", "group": "full", "disabled": "false"}]
+        inv["/user"] = [{"name": "admin" if self.id % 2 else "netadmin", "group": "full", "disabled": "false"}]
         inv["/ip/firewall/filter"] += [{"chain": "forward", "action": "accept", "connection-state": "established,related"}] + \
             ([{"chain": "forward", "action": "drop", "connection-nat-state": "!dstnat", "in-interface-list": "WAN"}] if self.id % 3 else [])
         inv["/system/logging/action"] = [{"name": "memory", "target": "memory"}, {"name": "tikmanager", "target": "remote", "remote": "10.77.0.1"}]
