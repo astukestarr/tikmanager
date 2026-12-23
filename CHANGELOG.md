@@ -3,6 +3,40 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0 - 2026-12-23
+
+Everything from the 4.35 - 4.42 betas, in one stable release. Nothing to do after upgrading; read the two security notes
+at the end first. The details of each are in the beta sections below.
+
+- **Guest Wi-Fi** (Router Wizard > Guest network): guest networks on a client's MikroTiks, UniFi access points or UniFi
+  gateways alone - isolated, with speed limits, a click-through splash page (built-in and community designs), the
+  **Front desk** page for consoles and TVs, a printable QR-code sign, scheduled password changes and usage figures
+  (a My dashboard widget and a report).
+- **Reports**: client summary, inventory, availability, alerts, backups, updates & security, IP usage and guest Wi-Fi as
+  PDF, Excel or CSV, and **scheduled report emails**.
+- **Log forwarding** to a client's SIEM / MDR (Arctic Wolf, Huntress, CrowdStrike, Fluency, Omniviz, any syslog), CEF
+  over TLS included, and a logging overview on each router's Logs tab.
+- **Scanner access**: read-only, address-locked REST access for vulnerability scanners such as ConnectSecure.
+- **Restore a backup section by section**, undoing itself unless you keep it.
+- **IPAM**: at the top of the sidebar; custom fields, per-address history, IPAM alerts, scheduled sync, scanning a subnet
+  from its router, the switch port of every address, address requests, and maps of your locations from the globe down
+  to street level.
+- **Collectors** read Microsoft DHCP and Active Directory, and update themselves.
+- **Passkeys** for sign-in; **Prometheus metrics**, a **Zabbix template** and a read-only **MCP server** for AI
+  assistants.
+- **Keys & expiry** and **Connections** (Admin): every key with its expiry, and every system TikManager talks to with
+  what to fix. API keys can expire and be limited to addresses.
+- **Discovered** hides other people's routers on the ISP side and can ignore any device; **Router health** flags
+  routers that announce themselves on their internet link, with a one-click fix.
+- **Signed releases**: from this version on, a server installs only releases signed with the maintainer's key.
+- Fixes: adopting behind a DNS filter, approving routers (and the other saves broken in 4.42.0-beta.16-21), outages
+  recorded properly, maps no longer catching the scroll wheel, Check for updates hitting GitHub's limit.
+
+**Security notes.** Sign-in through an OIDC provider (Pocket ID, Authentik, Keycloak ...) now needs the provider to say
+the email address is verified - before upgrading, mark the addresses of people who haven't signed in to TikManager yet
+as verified there (4.41.0-beta.3). If you change where an integration connects, you're asked to type its secret again
+(4.41.0-beta.2).
+
 ## 4.42.0-beta.27 - 2026-12-23
 
 - **"Announces itself on the internet link" finds more routers, and is easier to find.** The finding is on

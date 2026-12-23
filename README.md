@@ -13,6 +13,15 @@ remote access. On top of that it gives you:
   Print any of it as clean **site sheets**, and let alerts tell you which rack to walk to.
 - **Network collectors** - a lightweight agent you push from PowerShell or an RMM to a box at a client that has **no**
   MikroTik or UniFi, so its network (and, over SNMP, its devices and VLANs) still shows up in IPAM.
+- **Guest Wi-Fi** - guest networks set up the same way on all of a client's MikroTiks, UniFi access points, or UniFi
+  gateways alone: isolated from the client's network, with speed limits, a click-through splash page you design, a
+  **Front desk** page for letting consoles and TVs through, a printable QR-code sign, scheduled password changes and
+  usage figures.
+- **Reports** - client summaries, availability, alerts, backups, updates, IP usage and guest Wi-Fi as PDF, Excel or CSV,
+  emailed to clients on a schedule.
+- **For your security tools** - send router logs to a client's SIEM / MDR (Arctic Wolf, Huntress, CrowdStrike ...),
+  give a vulnerability scanner read-only access, track every key's expiry, and install only releases signed with the
+  maintainer's key.
 - **A global Customer selector** - pick one client and the whole app follows, so you can focus on one at a time.
 
 It installs on an Ubuntu server with one command and updates itself from the web page with one click. Python 3 standard
@@ -42,8 +51,8 @@ the roadmap; I just build the changes myself so the auth and router-management c
 - [Updating TikManager](#updating-tikmanager) - what changed in each version: [CHANGELOG.md](CHANGELOG.md)
 - Using it: [Routers](#routers) · [Maps](#maps-where-routers-are-and-whats-behind-them) · [WireGuard port](#changing-the-wireguard-port) · [Winbox](#winbox-through-tikmanager) · [Firewall & NAT](#firewall--nat-rules) · [IPAM](#ipam-ip-address-management) ([sites, floors & equipment](#site-plans-floor-plans-and-equipment), [site sheets](#printable-site-sheets)) · [Collectors](#network-collectors-clients-with-no-mikrotik-or-unifi) · [Discovered](#discovered-mikrotiks-not-in-tikmanager-yet) · [Security](#security-sign-in-attempts-everywhere) · [Alerts](#alerts-connectwise-tickets-teams-and-email) · [Clients and their users](#clients-and-their-users) ·
   [Configuration backups](#configuration-backups) · [Router upgrades](#router-upgrades-routeros-and-firmware) ·
-  [Site-to-site VPN](#site-to-site-vpn) · [Router Wizard](#router-wizard-wireguard-and-ipsec-tunnels) ([BGP, OSPF & route filters](#bgp-ospf-and-route-filter-wizards-experimental)) · [Remote access](#remote-access-wireguard-for-windows) · [Router health](#router-health-dashboard) · [Diagnostics](#diagnostics-traffic-watch-packet-sniffer-link-test) ([traceroute, DNS & BGP checkers](#traceroute-dns-checker-and-bgp-config-checker-experimental)) · [MikroTik docs](#mikrotik-docs-in-the-help-center) · [Compliance](#compliance) · [Tasks](#tasks-scripts-groups-schedules-automatic-firmware-updates) ·
-  [Integrations](#integrations) · [Admin](#admin)
+  [Site-to-site VPN](#site-to-site-vpn) · [Router Wizard](#router-wizard-wireguard-and-ipsec-tunnels) ([BGP, OSPF & route filters](#bgp-ospf-and-route-filter-wizards-experimental), [log forwarding](#log-forwarding-to-a-clients-siem-or-mdr), [scanner access](#scanner-access)) · [Guest Wi-Fi](#guest-wi-fi) · [Reports](#reports) · [Remote access](#remote-access-wireguard-for-windows) · [Router health](#router-health-dashboard) · [Diagnostics](#diagnostics-traffic-watch-packet-sniffer-link-test) ([traceroute, DNS & BGP checkers](#traceroute-dns-checker-and-bgp-config-checker-experimental)) · [MikroTik docs](#mikrotik-docs-in-the-help-center) · [Compliance](#compliance) · [Tasks](#tasks-scripts-groups-schedules-automatic-firmware-updates) ·
+  [Integrations](#integrations) · [API, metrics & AI assistants](#outbound-api-let-other-systems-pull-data) · [Admin](#admin)
 - Running it: [Keeping it secure](#keeping-it-secure) · [Where things live](#where-things-live-on-the-server) ·
   [Troubleshooting adoption](#if-a-router-registers-but-never-comes-online)
 - Design and security model: [ARCHITECTURE.md](ARCHITECTURE.md). Changing the code (with or without an AI assistant):
@@ -203,6 +212,13 @@ stolen administrator account can't make the server install someone else's code. 
 the repository, point `TM_UPDATE_REPO` at your fork (or install with `get.sh --repo`) and publish your own `vX.Y.Z`
 tags (see [CLAUDE.md](CLAUDE.md#releasing-a-new-version)). `TM_UPDATE_CHECK=0` turns off the hourly check (the button
 still works).
+
+**Signed releases** (from 4.42.0): every release is signed on the maintainer's own computer, and the server installs an
+upgrade only if its signature matches one of the release keys it already has (`deploy/release-signers`, checked with
+`ssh-keygen -Y verify`). So even someone who got into the GitHub account couldn't push code to your server. A release
+can take a little while to be signed after it's published; until then Version & updates says **waiting for its
+signature** instead of offering Upgrade now. The installer (`get.sh`) checks the signature too. A fork signs with its
+own keys in its own `deploy/release-signers`.
 
 ## TikManager on your phone (or as a desktop app)
 
@@ -475,7 +491,7 @@ removed or confirmed. Sharing needs a GitHub token (classic, only the `public_re
 
 ## IPAM: IP address management
 
-**IPAM** (Network > Subnets (IPAM), or `/ipam`) is a full IP Address Management workspace in the spirit of phpIPAM, but
+**IPAM** (at the top of the sidebar, or `/ipam`) is a full IP Address Management workspace in the spirit of phpIPAM, but
 it *knows your gear*. Organise address space by client and by free-form sections, with nested subnets, VLANs, VRFs,
 devices, locations and racks - and a **visual map of every IP** (used, reserved, DHCP, gateway or free) at a glance.
 
@@ -509,6 +525,22 @@ devices, locations and racks - and a **visual map of every IP** (used, reserved,
 - **Links between devices.** In 3D, pick a device and **+ Link** it to another (ports, copper / fiber / DAC / wireless).
   Cables run across trays from rack to rack in the room view. Links between managed MikroTiks that are directly connected
   appear on their own; **Hide** removes one that's wrong.
+- **Scanning and switch ports.** **Scan** on a subnet has its router sweep it (up to a /22) and look up reverse DNS, so
+  quiet devices with fixed addresses (printers, badge readers) show up; tick **Scan** on a subnet to sweep it with every
+  scheduled sync. Each address shows the **switch port** its device is plugged into, read from the routers' bridge host
+  tables.
+- **Your own fields and a history.** **Settings** adds custom fields (text, number, date, pick-list) to subnets or
+  addresses - in the tables, search and CSV. Each address has a **History**: who added, changed or renumbered it, and
+  when a router first saw it or saw a new MAC (kept 400 days).
+- **IPAM alerts and scheduled sync.** Alerts when a subnet or DHCP pool passes its threshold, or a new device turns up
+  on a **watched** subnet. Every client syncs in the background (every 60 minutes by default; IPAM > Settings).
+- **Address requests.** People who can't change IPAM (client users, technicians without the IPAM permission) ask for an
+  address on **Requests** or a subnet's **Request an address**; a technician approves it (it's reserved for them) or
+  turns it down, and both sides are emailed.
+- **Maps of your locations.** The IPAM dashboard opens with a map of every location that has a place (red where a router
+  is offline), from the globe down to street level (OpenStreetMap squares, fetched and cached by your server; IPAM >
+  Settings > Street maps). My dashboard has the same **Locations globe**. **Start in IPAM when I sign in** suits people
+  who mostly use IPAM.
 
 ### Site plans, floor plans and equipment
 
@@ -565,6 +597,11 @@ Windows box there - **push it from PowerShell or an RMM** (Syncro, NinjaOne…) 
   Community strings are sent only to the agent, never shown on the admin page.
 - The agent is dependency-free (no Python or binary on the box), and everything it reports follows the same rule as
   router sync: it never overwrites your manual records or richer router/UniFi data.
+- **Microsoft DHCP and Active Directory** (switches on the collector's Edit): DHCP scopes become IPAM subnets with their
+  reservations and leases; AD sites' subnets go into IPAM, and **View** points out computers on Windows that's out of
+  support, stale computer accounts, a single domain controller and nearly full or unprotected scopes. User accounts
+  are never read.
+- From agent 1.3.0 collectors update themselves; gateways and collectors only talk to TikManager over HTTPS.
 
 ## Discovered: MikroTiks not in TikManager yet
 
@@ -574,6 +611,11 @@ MAC, which router saw it on which port, and its uptime. Each router's neighbours
 counts as already in TikManager when one of its MACs, its IP or its identity matches a router TikManager has (or is
 waiting to approve) - except the factory identity "MikroTik". Routers only see devices on their own networks that have
 discovery turned on (IP > Neighbors > Discovery Settings). **Adopt routers** on the page gives you the command to run.
+
+Devices seen only on a router's internet link (or announcing a public address) are other people's routers on the ISP's
+network, so they're hidden; **Show the ... seen on internet links** brings them back. **Ignore** hides any device for
+everyone (who ignored it is shown, and **Unignore** brings it back). Your routers can be seen by the ISP's network the
+same way - Router health flags those that announce themselves on their internet link, with a one-click fix.
 
 ## Alerts: ConnectWise tickets, Teams and email
 
@@ -635,7 +677,15 @@ it - their menu, routers, pages and buttons - to check what they can reach. It's
 until you click **Stop viewing** in the purple banner, and starting / stopping is audit-logged.
 
 Sign-in is protected: after 5 wrong passwords or codes an account is locked for 15 minutes, three wrong authenticator
-codes end the sign-in attempt, and every sign-in is in the audit log.
+codes end the sign-in attempt, each authenticator code works only once, and every sign-in is in the audit log.
+
+**Passkeys**: anyone who signs in with a password can add passkeys (account menu > **Passkeys**) - Windows Hello,
+Touch ID, a phone, a password manager or a security key - and then use **Sign in with a passkey**, which replaces both
+the password and the code and can't be used on a look-alike site. Reset MFA removes them. Passkeys need `TM_PUBLIC_URL`
+to be the HTTPS address people use.
+
+The built-in **Front desk** client role is for staff who only let guests' devices onto the guest Wi-Fi (see
+[Guest Wi-Fi](#guest-wi-fi)).
 
 ## Configuration backups
 
@@ -650,6 +700,12 @@ model (adjust interface names as needed). A new version is stored only when the 
 keeps its newest 10 versions (Admin > Settings; the oldest is removed when a new one is saved). Each is compressed and
 encrypted with AES-256-GCM using a key derived from the master key, so the database alone reveals no router passwords.
 Only technicians can view, compare ("What changed") or download versions; every view and download is audit-logged.
+
+**Restoring a backup, section by section**: **Restore…** next to a version shows which parts differ from the router now
+(firewall rules, NAT, mangle, raw, address lists, IPv6 firewall, DHCP reservations and networks, DNS static entries).
+Pick the ones to put back; **Show the commands** shows the exact script first. Like the firewall editor it undoes itself
+after 5 minutes unless you press **Keep the restore**, and it never touches TikManager's own or dynamic entries. Needs
+both the router configuration and backups permissions.
 
 ## Router upgrades (RouterOS and firmware)
 
@@ -735,6 +791,52 @@ Try these on a router that isn't critical first.
 Each shows every command first and backs the routers up. While a change is made, a timer on the router undoes it within 5
 minutes if TikManager can't reach the router any more. Disable or Delete takes everything off again.
 
+### Log forwarding to a client's SIEM or MDR
+
+**Router Wizard > Log forwarding** sends router logs to a client's security service - Arctic Wolf, Huntress, CrowdStrike,
+Fluency, Omniviz or any syslog collector. Pick the collector's address, the format (syslog over UDP, CEF over UDP / TCP,
+or **CEF over TLS** with the collector's certificate checked), and what to send (errors and warnings, sign-ins and
+changes, firewall, VPNs, DHCP, links, wireless or everything), for some routers or all of a client's routers, new ones
+included. A log identifier (`TM-{client}-{router}`) goes in front of every line, **Send a test message** checks it end to
+end, and turning it off removes exactly what was added. Each router's **Logs** tab shows where its logs go and can add it
+to or take it off a destination.
+
+### Scanner access
+
+**Router Wizard > Scanner access** prepares all of a client's routers for a vulnerability scanner such as ConnectSecure
+that reads MikroTiks over their REST API: a read-only user that can sign in only from the scanner's addresses, HTTPS
+reachable from those addresses only, and a firewall rule letting the scanner in. One user name and password per client
+(shown once, never stored); **Remove** takes away exactly what was added.
+
+## Guest Wi-Fi
+
+**Router Wizard > Guest network** sets up guest Wi-Fi the same way on a client's MikroTiks (all of them, new ones too, or
+the ones you pick): a guest SSID on the router's radios and / or a guest VLAN for other access points, its own subnet and
+DHCP, public DNS, guests reaching only the internet, and speed limits per guest and in total. Remove takes away exactly
+what was added; the Wi-Fi password is stored encrypted.
+
+- **UniFi**: tick a client's UniFi sites to broadcast the guest SSID from their access points on the guest VLAN - or,
+  for a client with only UniFi gear, pick **UniFi gateways** and TikManager makes the isolated guest network on each
+  site's UniFi gateway too (UniFi Network 10 or newer).
+- **Splash page**: an optional click-through page you design (heading, text, terms, colours, logo) with a live preview,
+  or start from a built-in or community design (**Choose a design**; **Share this design** proposes yours to the
+  community library).
+- **Front desk** (Network > Front desk): staff let game consoles, TVs and streaming sticks through the splash page for
+  a few hours to a week. Client users get it with the **Front desk** permission.
+- **Print a sign**: the network name, password and a QR code to join; one big sign or four cards.
+- **Password changes**: a new easy-to-type password every week or month, put on the routers and UniFi sites and emailed
+  with a fresh sign to the people you list; **New password now** for when one has spread too far.
+- **Usage**: guests on now, the busiest hour and data used, on the network's page, the **Guest Wi-Fi** widget on My
+  dashboard and the Guest Wi-Fi usage report.
+
+## Reports
+
+**Reports** (sidebar): pick a report, a period and a customer, then preview it or download it as **PDF**, **Excel** or
+**CSV** - client summary, router inventory, availability, alerts, backups, updates & security, IP address usage, guest
+Wi-Fi usage and changes (the audit log, administrators only). PDFs carry your branding. Client users can run them for
+their own organization. **Scheduled emails** sends any report to a client or to yourselves every week or month, with the
+PDF and / or Excel file attached; everything is made on your server.
+
 ## UniFi and UISP
 
 TikManager can show your Ubiquiti networks next to the MikroTiks: **Admin > Integrations > UniFi & UISP** holds any number
@@ -776,7 +878,7 @@ minutes by default.
 with how to fix it. Tiles per category (click one to filter); filter by severity, client or text. It refreshes every
 minute and uses what TikManager already reads - nothing extra is polled. Findings that come down to one setting
 (SSH strong crypto, Telnet / FTP / plain-text API on, SOCKS, web proxy, UPnP, bandwidth test server, MAC Telnet on every
-interface, NTP off) have a **Fix** button and a **Fix all** per kind: each router is backed up first, only that setting
+interface, neighbor discovery on the internet link, NTP off) have a **Fix** button and a **Fix all** per kind: each router is backed up first, only that setting
 is changed, and the router is re-read. The checks:
 
 - **Internet** - router offline, an internet link down (running on the backup), unstable link (3+ drops in 24 h),
@@ -786,7 +888,8 @@ is changed, and the router is re-read. The checks:
 - **Open ports & services** - management services (Telnet, FTP, WebFig, SSH, Winbox, API) reachable from the internet
   (no address restriction and no catch-all drop in the input chain, or an input rule accepting them from anywhere), no
   catch-all drop at all, plain-text services enabled, an open DNS resolver, SOCKS, web proxy, UPnP, the bandwidth test
-  server, MAC Telnet on every interface, SNMP.
+  server, MAC Telnet on every interface, SNMP, and a router that **announces itself on its internet link** (neighbor
+  discovery there tells the ISP's network its identity, model, RouterOS version, MAC and address).
 - **Weak encryption / old VPNs** - PPTP servers and clients, L2TP without IPsec, IPsec proposals or profiles with
   DES / 3DES / MD5 / SHA1 / modp1024, IPsec aggressive mode, weak OpenVPN ciphers, SSH without strong crypto.
 - **VPN problems** - tunnels that are down (laptops dialling in aren't counted), IPsec without phase 2.
@@ -990,8 +1093,10 @@ change a router, a ticket or a setting.
 
 - **Authentication:** a bearer token. Send `Authorization: Bearer <token>` on every request. A token is shown **once** when
   you create it (TikManager stores only its SHA-256 hash); if you lose it, revoke the key and make a new one.
-- **Scopes:** each key is limited to the areas it was granted - `devices`, `clients`, `alerts`, `health`, `ipam`. Calling an
-  endpoint outside the key's scopes returns `403`.
+- **Scopes:** each key is limited to the areas it was granted - `devices`, `clients`, `alerts`, `health`, `ipam`, `metrics`,
+  `mcp`. Calling an endpoint outside the key's scopes returns `403`.
+- **Expiry and allowed addresses:** new keys last a year by default (30 days to 2 years, or never) and can be limited to
+  the addresses that use them; a key used from a new address, refused or about to expire raises an alert.
 - **Rate limit:** 300 requests per minute per key (`429` over that).
 - **Base URL:** `https://<your TikManager>/api/v1`.
 
@@ -1020,6 +1125,16 @@ curl -H "Authorization: Bearer tk_xxxxxxxx" https://tik.example.com/api/v1/devic
 CORS is open (`Access-Control-Allow-Origin: *`) so a browser-based dashboard can call it directly with its token. Keys are
 managed only by administrators, and every create / change / revoke is in the audit log.
 
+**Prometheus and Zabbix**: `GET /api/v1/metrics` (scope `metrics`) gives every router's state, CPU, memory, storage,
+uptime, backups, updates, CVEs, sensors, interfaces, WiFi clients, open alerts and IPAM usage in the Prometheus format -
+readings TikManager already took, so routers aren't polled twice. **Download the Zabbix template** on Admin > API access
+gives a Zabbix 6+ template with your server's address filled in.
+
+**AI assistants (MCP)**: `/api/v1/mcp` is a read-only MCP server, so Claude Code, VS Code (GitHub Copilot), Cursor and
+other MCP clients can answer questions like "which routers at this client are offline?" or "where is 10.20.0.15 plugged
+in?". Give a key the `mcp` scope plus the areas the assistant may read; the AI assistants card shows the line to add it.
+Nothing it can call changes anything, but what it reads goes to the assistant's AI provider.
+
 ## Admin
 
 Admin (administrators only):
@@ -1029,6 +1144,11 @@ Admin (administrators only):
   account and resets the authenticator app).
 - **Integrations** - ConnectWise PSA and IT Glue (above).
 - **Settings** - version & updates, staff sign-in, Microsoft sign-in, router settings, backup time and retention.
+- **Keys & expiry** - every key, token and secret TikManager uses to reach another service, with when it was made and
+  expires (read by itself where the service can say), and an alert 30 days ahead. For Microsoft app secrets it also shows
+  where the app last signed in from and alerts if the secret is used from anywhere but TikManager.
+- **Connections** - every system TikManager talks to and every way into it, with how (HTTPS, WireGuard, plain HTTP ...),
+  its key and expiry, and what to fix. Built from the saved settings; nothing is contacted.
 
 The **Audit log** (administrators) records every sign-in and every change, with who, when and from where.
 
