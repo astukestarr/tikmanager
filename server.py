@@ -240,6 +240,7 @@ mailer = Mailer(integ, settings)   # email: alerts, invitations, tests
 ipreqs.mailer = mailer
 schedules = ReportSchedules(db, reportgen, mailer, brand, settings.public_url)   # Reports > Scheduled emails
 alerts.mailer = mailer
+guestnets.mailer = mailer   # e-mails the new guest Wi-Fi password + sign after a scheduled change
 alerts.ipam = ipam   # where a router stands (rack, room, floor), for the alert text and its 3D link
 alerts.webhooks = Webhooks(db, backups.vault)   # alerts to Slack, Discord, ntfy, JSON or custom endpoints
 lifecycle = Lifecycle(db, settings.data_dir, thumbs)   # router age and discontinued models (from mikrotik.com)
@@ -4998,6 +4999,14 @@ class Handler(BaseHTTPRequestHandler):
             tok = secrets.token_urlsafe(18)
             GUEST_PREVIEWS[tok] = (now + 300, guestnet.preview(json.loads(v["splash"])))
             return self.json({"url": f"/api/guest-networks/preview/{tok}"})
+        if m := re.fullmatch(r"/api/guest-networks/(\d+)/rotate", path):   # a new guest Wi-Fi password now (and e-mail it, like the schedule)
+            s = self.require(tech=True, write=True)
+            if not db.one("SELECT 1 FROM guest_networks WHERE id=?", (int(m.group(1)),)):
+                raise HttpError(404, "Not found.")
+            try:
+                return self.json({"ok": True, **guestnets.rotate(int(m.group(1)), s["email"], RouterError)})
+            except GuestError as e:
+                raise HttpError(400, str(e)) from None
         if m := re.fullmatch(r"/api/guest-networks/(\d+)/(apply|remove)", path):
             s = self.require(tech=True, write=True)
             gid = int(m.group(1))

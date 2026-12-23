@@ -21,6 +21,10 @@ the same SSID, with client isolation, tagged with the guest VLAN - so UniFi gues
 The guest Wi-Fi password is sealed with the vault; the API only says whether one is set. The one place it's shown is
 the printable sign (sign(): the name, the password and a QR code phones join with), because that's what the sign is for -
 opening one is audit-logged.
+
+Scheduled password changes (rotate*): weekly or monthly at a set hour, TikManager makes a new easy-to-type password
+(three words and a number), puts it on the routers and UniFi sites like any change, and emails it - with a printable
+sign attached - to the people listed (the front desk), so the signs on the wall can be swapped the same day.
 """
 import html
 import ipaddress
@@ -28,9 +32,12 @@ import json
 import re
 import threading
 import time
+import secrets
 import traceback
+from pathlib import Path
 
 import qrgen
+from reportsched import describe as _describe, next_run
 
 TUNNEL = ipaddress.ip_network("10.77.0.0/16")   # TikManager's own tunnel range
 SESSIONS = {"1h": "1 hour", "4h": "4 hours", "1d": "1 day", "7d": "7 days"}
@@ -54,6 +61,24 @@ CONSOLE = re.compile(r"xbox|playstation|\bps[345]\b|ps[345]-|nintendo|switch|rok
 
 class GuestError(Exception):
     pass
+
+
+SIGN_CSS = Path(__file__).resolve().parent / "static" / "sign.css"
+
+# short, common, unambiguous words - a guest types the password on a phone or reads it off a sign
+WORDS = """apple acorn amber anchor apron arrow aspen autumn badge bagel bamboo banjo basil beach beacon berry birch biscuit
+blossom bonbon breeze brook bubble butter cactus candle canoe canyon carrot cedar cherry cider citrus clover cobalt cocoa comet
+coral cotton cricket crystal daisy dolphin dune eagle ember falcon feather fern fiddle flint forest fossil fudge galaxy garden
+ginger glacier grape harbor hazel honey island ivory jasmine jelly kayak kettle kiwi lagoon lantern lemon lily lotus mango maple
+meadow melon mint mocha moon muffin nectar noodle oasis ocean olive orchid otter panda papaya peach pebble pepper pine pixel plum
+pony poppy puffin quartz rain raven reef river robin rocket saffron sage sail salmon sequoia shell sierra silver sky sparrow
+spruce star storm sugar summit sun sunset swan tango thistle tiger tulip tundra velvet violet walnut willow winter zebra""".split()
+EMAILS = re.compile(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+")
+
+
+def new_password():
+    """e.g. maple-river-comet-42: about 27 bits from the words + 7 from the number; changed on a schedule, and it's a guest network."""
+    return "-".join(secrets.choice(WORDS) for _ in range(3)) + f"-{secrets.randbelow(90) + 10}"
 
 
 def _clean(s, n):
@@ -210,12 +235,27 @@ class GuestNets:
                 raise GuestError("Every router must be an approved router of this client.")
         elif not every:
             raise GuestError("Pick the routers for the guest network, or All of this client's routers.")
-        return {"org_id": org, "name": name, "wifi": int(wifi), "ssid": ssid, "security": security, "password": pw, "vlan": vlan,
+        rotate = b.get("rotate") if b.get("rotate") in ("weekly", "monthly") else "off"
+        rday, rhour, notify = None, None, ""
+        if rotate != "off":
+            if security != "psk" or not (wifi or usites):
+                raise GuestError("Only a guest Wi-Fi with a password can have its password changed on a schedule.")
+            rday, rhour = int(b.get("rotate_day") or 0), int(b.get("rotate_hour") or 0)
+            if (rotate == "weekly" and not 0 <= rday <= 6) or (rotate == "monthly" and not 1 <= rday <= 28):
+                raise GuestError("Pick the day for the password change (monthly: the 1st to the 28th, so every month has it).")
+            if not 0 <= rhour <= 23:
+                raise GuestError("Pick the hour for the password change.")
+            raw = [x for x in re.split(r"[\s,;]+", str(b.get("rotate_notify") or "")) if x]
+            if len(raw) > 10 or any(not EMAILS.fullmatch(x) for x in raw):
+                raise GuestError("Give up to 10 e-mail addresses for the new password, separated by commas.")
+            notify = ", ".join(x.lower() for x in raw)
+        return {"rotate": rotate, "rotate_day": rday, "rotate_hour": rhour, "rotate_notify": notify,
+                "org_id": org, "name": name, "wifi": int(wifi), "ssid": ssid, "security": security, "password": pw, "vlan": vlan,
                 "vlan_parent": parent, "subnet": str(net), "dns": dns, "dns_servers": ",".join(servers), "portal": portal, "session": session,
                 **speeds, "splash": json.dumps(splash), "all_routers": int(every), "device_ids": json.dumps(ids), "unifi_sites": json.dumps(usites)}
 
     COLS = ("name", "wifi", "ssid", "security", "vlan", "vlan_parent", "subnet", "dns", "dns_servers", "portal", "session", "user_down", "user_up",
-            "total_down", "total_up", "splash", "all_routers", "device_ids", "unifi_sites")
+            "total_down", "total_up", "splash", "all_routers", "device_ids", "unifi_sites", "rotate", "rotate_day", "rotate_hour", "rotate_notify")
 
     def save(self, gid, b, user):
         row = self.db.one("SELECT * FROM guest_networks WHERE id=?", (gid,)) if gid else None
@@ -238,6 +278,11 @@ class GuestNets:
             self.db.run("UPDATE guest_networks SET psk=?, psk_enc=? WHERE id=?", (blob, enc, gid))
         elif v["security"] == "open":
             self.db.run("UPDATE guest_networks SET psk=NULL, psk_enc=NULL WHERE id=?", (gid,))
+        same = row and (row["rotate"], row["rotate_day"], row["rotate_hour"]) == (v["rotate"], v["rotate_day"], v["rotate_hour"]) and row["rotate_next"]
+        if v["rotate"] == "off":
+            self.db.run("UPDATE guest_networks SET rotate_next=NULL WHERE id=?", (gid,))
+        elif not same:   # a new or changed schedule: the next change from now
+            self.db.run("UPDATE guest_networks SET rotate_next=? WHERE id=?", (next_run(v["rotate"], v["rotate_day"], v["rotate_hour"]), gid))
         return gid, not row
 
     def targets(self, row):
@@ -440,10 +485,67 @@ class GuestNets:
                     self.db.run("DELETE FROM guest_networks WHERE id=?", (row["id"],))
             self._run(row["id"], run)
 
+    # --- scheduled password changes -----------------------------------------------------------------------------------
+    mailer = None   # set by server.py
+
+    def rotate(self, gid, user, router_error, scheduled=False):
+        """A new password now: sealed, put on the routers and UniFi sites (apply), and emailed with a sign to rotate_notify."""
+        row = self.db.one("SELECT * FROM guest_networks WHERE id=?", (gid,))
+        if not row or row["status"] == "removing":
+            raise GuestError("This guest network no longer exists.")
+        if row["security"] != "psk" or not row["ssid"]:
+            raise GuestError("This guest network has no Wi-Fi password to change.")
+        if gid in self.busy:
+            raise GuestError("This guest network is being applied right now - try again in a minute.")
+        pw, now = new_password(), time.time()
+        blob, enc = self.vault.seal(pw.encode(), f"guestnet:{gid}")
+        nxt = next_run(row["rotate"], row["rotate_day"], row["rotate_hour"], after=now) if row["rotate"] != "off" else None
+        self.db.run("UPDATE guest_networks SET psk=?, psk_enc=?, rev=rev+1, rotated_at=?, rotate_next=?, updated_at=? WHERE id=?",
+                    (blob, enc, now, nxt, now, gid))
+        self.db.audit(user, "guest Wi-Fi password changed", row["ssid"], org_id=row["org_id"],
+                      detail=f"{row['name']} - {'on its schedule' if scheduled else 'by hand'}")   # never the password itself
+        self.apply(gid, user, router_error)
+        self.db.run("UPDATE guest_networks SET rotate_note=? WHERE id=?", (self._notify(gid), gid))
+        return {"next": nxt}
+
+    def _notify(self, gid):
+        """Email the new password and a printable sign; returns a note for the status page."""
+        row = self.db.one("SELECT g.*, o.name AS org FROM guest_networks g JOIN orgs o ON o.id=g.org_id WHERE g.id=?", (gid,))
+        to = row["rotate_notify"] or ""
+        if not to:
+            return "Nobody to e-mail - print new signs from TikManager."
+        if not self.mailer or not self.mailer.configured():
+            return "Couldn't e-mail the new password: e-mail isn't set up (Admin > Integrations > Email)."
+        pw = self.vault.open(row["psk"], row["psk_enc"], f"guestnet:{gid}").decode()
+        when = time.strftime("%A %d %B, %H:%M", time.localtime(row["rotate_next"])) if row["rotate_next"] else ""
+        text = (f"The guest Wi-Fi password for {row['ssid']} ({row['org']}) has changed.\n\n"
+                f"Network: {row['ssid']}\nNew password: {pw}\n\n"
+                "Guests who were connected need to join again with the new password. Swap the signs today: the attached sign "
+                "(open it in a web browser and print) has the new password and a QR code guests can scan to join.\n\n"
+                + (f"The next change is on {when}.\n" if when else ""))
+        try:
+            self.mailer.send(to, f"New guest Wi-Fi password - {row['ssid']}", text,
+                             attachments=[(f"guest-wifi-sign-{re.sub(r'[^A-Za-z0-9]+', '-', row['ssid']).strip('-') or 'guest'}.html",
+                                           self.sign(row, standalone=True).encode(), "text/html")])
+        except Exception as e:  # noqa: BLE001 - the change itself worked; say what happened to the email
+            return f"Couldn't e-mail the new password: {str(e)[:200]}"
+        return f"New password e-mailed to {to}."
+
+    def rotate_due(self, router_error):
+        for row in self.db.q("SELECT id FROM guest_networks WHERE rotate != 'off' AND rotate_next IS NOT NULL AND rotate_next <= ? AND status='active'",
+                             (time.time(),)):
+            if row["id"] in self.busy:
+                continue   # next round
+            try:
+                self.rotate(row["id"], "TikManager (schedule)", router_error, scheduled=True)
+            except GuestError as e:
+                self.db.run("UPDATE guest_networks SET rotate_note=? WHERE id=?", (f"Scheduled change skipped: {e}", row["id"]))
+
     def loop(self, router_error):
         while True:
             time.sleep(300)
             try:
+                self.rotate_due(router_error)
                 self.sweep(router_error)
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
@@ -520,7 +622,7 @@ class GuestNets:
     # --- the printable sign -------------------------------------------------------------------------------------------
     LAYOUTS = {"page": 1, "cards": 4}   # one big sign, or four cards to cut out (desks, table tents, room folders)
 
-    def sign(self, row, layout="page", show_password=True):
+    def sign(self, row, layout="page", show_password=True, standalone=False):
         """A printable page: the Wi-Fi name, the password and a QR code phones' cameras join with (no typing)."""
         if not row["ssid"] or not (row["wifi"] or json.loads(row["unifi_sites"] or "[]")):
             raise GuestError("This guest network has no Wi-Fi name that TikManager broadcasts, so there's nothing to put on a sign.")
@@ -548,10 +650,12 @@ class GuestNets:
         n = self.LAYOUTS.get(layout, 1)
         return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
                 f'<meta name="robots" content="noindex"><title>Guest Wi-Fi sign - {e(row["ssid"])}</title>'
-                f'<link rel="stylesheet" href="/sign.css"><script src="/report.js" defer></script></head>'
-                f'<body class="l-{"cards" if n > 1 else "page"}"><div class="bar noprint"><button id="printBtn" type="button">Print</button>'
-                f'<span>Tip: print at 100% (no "fit to page") so the QR code stays sharp. Anyone who sees this sign can join the network.</span></div>'
-                f'<main>{card * n}</main></body></html>')
+                + (f"<style>{SIGN_CSS.read_text(encoding='utf-8')}</style></head>"   # an e-mail attachment: opened from disk, no server to load from
+                   if standalone else '<link rel="stylesheet" href="/sign.css"><script src="/report.js" defer></script></head>')
+                + f'<body class="l-{"cards" if n > 1 else "page"}">'
+                + ("" if standalone else '<div class="bar noprint"><button id="printBtn" type="button">Print</button>'
+                   '<span>Tip: print at 100% (no "fit to page") so the QR code stays sharp. Anyone who sees this sign can join the network.</span></div>')
+                + f'<main>{card * n}</main></body></html>')
 
     # --- for the API ------------------------------------------------------------------------------------------------
     def public(self, row, full=True):
@@ -559,6 +663,10 @@ class GuestNets:
                                    "session", "user_down", "user_up", "total_down", "total_up", "all_routers", "status", "last_applied")}
         out["device_ids"] = json.loads(row["device_ids"] or "[]")
         out["has_password"] = bool(row["psk"])
+        out.update({k: row[k] for k in ("rotate", "rotate_day", "rotate_hour", "rotate_next", "rotated_at", "rotate_note")})
+        out["rotate_text"] = _describe({"freq": row["rotate"], "day": row["rotate_day"], "hour": row["rotate_hour"]}) if row["rotate"] != "off" else ""
+        if full:
+            out["rotate_notify"] = row["rotate_notify"] or ""
         out["signable"] = bool(row["ssid"] and (row["wifi"] or json.loads(row["unifi_sites"] or "[]")))   # a printable sign makes sense
         if full:
             out["splash"] = {**DEFAULT_SPLASH, **json.loads(row["splash"] or "{}")}

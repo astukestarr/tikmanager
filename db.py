@@ -246,7 +246,9 @@ CREATE TABLE IF NOT EXISTS guest_networks (          -- Router Wizard > Guest ne
   unifi_sites TEXT, unifi_state TEXT,                -- UniFi sites (net_sites ids) broadcasting the guest SSID on the guest VLAN; JSON {site: {ok, network_id, wifi_id, made_network, rev}}
   rev INTEGER NOT NULL DEFAULT 1,                    -- bumped on every change; a router whose state has an older rev is re-applied
   state TEXT, status TEXT NOT NULL DEFAULT 'active', -- state: JSON {device_id: {ok, at, error, notes, rev}}; status active / applying / removing
-  created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL
+  created_by TEXT, created_at REAL NOT NULL, updated_at REAL, last_applied REAL,
+  rotate TEXT NOT NULL DEFAULT 'off', rotate_day INTEGER, rotate_hour INTEGER,   -- scheduled password change: off / weekly (day 0-6) / monthly (day 1-28), at hour (server time)
+  rotate_notify TEXT, rotate_next REAL, rotated_at REAL, rotate_note TEXT          -- who's emailed the new password + sign; next / last change; last email result
 );
 CREATE TABLE IF NOT EXISTS guest_passes (            -- Front desk: devices let through a guest network's splash page (by MAC) on one router
   id INTEGER PRIMARY KEY, net_id INTEGER NOT NULL REFERENCES guest_networks(id) ON DELETE CASCADE,
@@ -756,6 +758,10 @@ class DB:
             for col in ("unifi_sites", "unifi_state"):
                 if col not in gcols:
                     c.execute(f"ALTER TABLE guest_networks ADD COLUMN {col} TEXT")
+            for col, ddl in (("rotate", "TEXT NOT NULL DEFAULT 'off'"), ("rotate_day", "INTEGER"), ("rotate_hour", "INTEGER"), ("rotate_notify", "TEXT"),
+                             ("rotate_next", "REAL"), ("rotated_at", "REAL"), ("rotate_note", "TEXT")):   # 4.42: scheduled password changes
+                if col not in gcols:
+                    c.execute(f"ALTER TABLE guest_networks ADD COLUMN {col} {ddl}")
         if "log_forwards" in tables:   # 4.42: encrypted (TLS) log forwarding
             if "check_cert" not in {r[1] for r in c.execute("PRAGMA table_info(log_forwards)")}:
                 c.execute("ALTER TABLE log_forwards ADD COLUMN check_cert INTEGER NOT NULL DEFAULT 1")

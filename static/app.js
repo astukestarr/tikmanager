@@ -8,6 +8,7 @@ const ago = (ts) => {
   return s < 90 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`;
 };
 const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
+const whenAt = (ts) => when(ts);   // for functions that have their own local `when`
 const bytes = (n) => { if (!n) return "0"; const u = ["B", "KB", "MB", "GB", "TB"]; const i = Math.min(4, Math.floor(Math.log(n) / Math.log(1024))); return `${(n / 1024 ** i).toFixed(i ? 1 : 0)} ${u[i]}`; };
 // RouterOS uptime ("1w2d3h4m5s", "55d7h20m") -> "9 weeks, 3 days" style, two largest units
 function uptime(s, short = false) {
@@ -8331,11 +8332,14 @@ function gnStatus(meta, g) {
     <div class="row"><h1>${esc(g.name)}</h1><span class="spacer"></span>
       ${g.portal === "click" ? `<a class="btn" href="#frontdesk">Front desk</a>` : ""}
       ${g.signable && can("config") && g.status !== "removing" ? `<button class="btn" type="button" id="gnSign">Print a sign</button>` : ""}
+      ${g.signable && g.security === "psk" && can("config") && g.status !== "removing" ? `<button class="btn" type="button" id="gnRotNow">New password now</button>` : ""}
       ${isTech() && g.status !== "removing" ? `<button class="btn" type="button" id="gnEdit">Edit</button><button class="btn" type="button" id="gnApply">Apply again</button><button class="btn danger" type="button" id="gnDel">Remove</button>` : ""}</div>
     <p class="status" id="gnSay"></p>
     <div class="card"><div class="grid2"><div>
       <div class="kv"><span>Client</span><span>${esc(g.org)}</span></div>
       <div class="kv"><span>Wi-Fi</span><span>${g.wifi ? `<b>${esc(g.ssid)}</b> - ${g.security === "psk" ? "password" : "open"}, on the router's own radios` : "-"}</span></div>
+      ${g.security === "psk" && g.signable ? `<div class="kv"><span>Password changes</span><span>${g.rotate !== "off" ? `${esc(g.rotate_text)}${g.rotate_next ? ` - next ${esc(whenAt(g.rotate_next))}` : ""}` : "only when you change it"}
+        ${g.rotated_at ? `<div class="small muted">last changed ${esc(whenAt(g.rotated_at))}${g.rotate_note ? ` · ${esc(g.rotate_note)}` : ""}</div>` : ""}</span></div>` : ""}
       <div class="kv"><span>VLAN</span><span>${g.vlan ? `${g.vlan} on ${esc(g.vlan_parent)} - tag it on the ports to the other access points` : "-"}</span></div>
       ${g.unifi.length ? `<div class="kv"><span>UniFi</span><span>the same SSID on ${g.unifi.length} UniFi site${g.unifi.length === 1 ? "" : "s"}</span></div>` : ""}
       <div class="kv"><span>Guest subnet</span><span class="mono">${esc(g.subnet)}</span></div>
@@ -8354,6 +8358,10 @@ function gnStatus(meta, g) {
   const act = async (what, q) => { if (q && !confirm(q)) return; try { await post(`/api/guest-networks/${g.id}/${what}`, {}); go("guestnet", what === "remove" ? "" : String(g.id)); } catch (e) { say(e.message); } };
   $("gnEdit")?.addEventListener("click", () => go("guestnet", `e${g.id}`));
   $("gnSign")?.addEventListener("click", () => signDialog(g));
+  $("gnRotNow")?.addEventListener("click", async () => {
+    if (!confirm(`Change the password of ${g.ssid} now? Guests who are connected must join again with the new one, and printed signs stop working.${g.rotate_notify ? ` The new password is e-mailed to ${g.rotate_notify}.` : ""}`)) return;
+    try { await post(`/api/guest-networks/${g.id}/rotate`, {}); go("guestnet", String(g.id)); } catch (e) { say(e.message); }
+  });
   $("gnApply")?.addEventListener("click", () => act("apply"));
   $("gnDel")?.addEventListener("click", () => act("remove", "Remove this guest network from all its routers? Guests are disconnected, and everything TikManager added for it is taken off."));
   clearTimeout(window._gnT);
@@ -8367,7 +8375,9 @@ async function gnForm(meta, g) {
   const loadUsites = async () => { try { usites = (await api(`/api/guest-networks/unifi-sites?org_id=${st.org_id}`)).sites; } catch { usites = []; } };
   await loadUsites();
   const v = g ? { ...g, password: "", splash: { ...g.splash } } : { name: "Guest Wi-Fi", wifi: 1, ssid: "Guest", security: "psk", password: "", vlan: 0, vlan_parent: "bridge",
-    subnet: "10.254.0.0/24", dns: "public", dns_servers: "1.1.1.1,9.9.9.9", portal: "click", session: "1d", user_down: 10, user_up: 3, total_down: 0, total_up: 0, splash: { ...meta.defaults } };
+    subnet: "10.254.0.0/24", dns: "public", dns_servers: "1.1.1.1,9.9.9.9", portal: "click", session: "1d", user_down: 10, user_up: 3, total_down: 0, total_up: 0, splash: { ...meta.defaults },
+    rotate: "off", rotate_day: 0, rotate_hour: 4, rotate_notify: "" };
+  if (v.rotate_day == null) Object.assign(v, { rotate_day: 0, rotate_hour: 4 });
   let cands = [];
   const loadCands = async () => { try { cands = (await api(`/api/dualwan-candidates?org_id=${st.org_id}`)).candidates; } catch { cands = []; } };
   await loadCands();
@@ -8379,7 +8389,8 @@ async function gnForm(meta, g) {
     const val = (id) => ($(id) ? $(id).value : undefined);
     Object.assign(v, { name: val("gnName"), ssid: val("gnSsid") ?? v.ssid, password: val("gnPw") ?? v.password, vlan_parent: val("gnParent") ?? v.vlan_parent,
       vlan: $("gnVlanOn")?.checked ? +(val("gnVlan") || 0) : 0, subnet: val("gnSubnet"), dns_servers: val("gnDnsSrv") ?? v.dns_servers,
-      user_down: +val("gnUd") || 0, user_up: +val("gnUu") || 0, total_down: +val("gnTd") || 0, total_up: +val("gnTu") || 0, session: val("gnSess") ?? v.session });
+      user_down: +val("gnUd") || 0, user_up: +val("gnUu") || 0, total_down: +val("gnTd") || 0, total_up: +val("gnTu") || 0, session: val("gnSess") ?? v.session,
+      rotate: val("gnRot") ?? v.rotate, rotate_day: +(val("gnRotDay") ?? v.rotate_day), rotate_hour: +(val("gnRotHour") ?? v.rotate_hour), rotate_notify: val("gnRotTo") ?? v.rotate_notify });
     v.wifi = $("gnWifi").checked ? 1 : 0;
     if ($("gnSpTitle")) for (const [k, id] of [["title", "gnSpTitle"], ["text", "gnSpText"], ["terms", "gnSpTerms"], ["button", "gnSpBtn"], ["bg", "gnSpBg"], ["accent", "gnSpAcc"]]) v.splash[k] = val(id);
     document.querySelectorAll("[data-gndev]").forEach((c) => c.checked ? st.ids.add(+c.dataset.gndev) : st.ids.delete(+c.dataset.gndev));
@@ -8396,7 +8407,16 @@ async function gnForm(meta, g) {
         <label class="chk"><input type="checkbox" id="gnWifi" ${v.wifi ? "checked" : ""}> A guest Wi-Fi on the router's own radios (hAP, cAP, wAP...)</label>
         ${v.wifi || st.usites.size ? `<div class="grid2"><label class="field">Wi-Fi name (SSID) <input id="gnSsid" maxlength="32" value="${esc(v.ssid)}"></label>
           <label class="field">Security <select id="gnSec"><option value="psk" ${v.security === "psk" ? "selected" : ""}>Password (WPA2 / WPA3)</option><option value="open" ${v.security === "open" ? "selected" : ""}>Open - no password</option></select></label>
-          ${v.security === "psk" ? `<label class="field">Wi-Fi password <input id="gnPw" type="password" autocomplete="new-password" maxlength="63" value="${esc(v.password)}" placeholder="${g && g.has_password ? "saved - leave empty to keep it" : "8 to 63 characters"}"></label>` : ""}</div>` : ""}
+          ${v.security === "psk" ? `<label class="field">Wi-Fi password <input id="gnPw" type="password" autocomplete="new-password" maxlength="63" value="${esc(v.password)}" placeholder="${g && g.has_password ? "saved - leave empty to keep it" : "8 to 63 characters"}"></label>` : ""}</div>
+          ${v.security === "psk" ? `<div class="gn-rot"><div class="grid2"><label class="field">Change the password automatically <select id="gnRot">
+              ${[["off", "No - keep it until I change it"], ["weekly", "Every week"], ["monthly", "Every month"]].map(([k, l]) => `<option value="${k}" ${v.rotate === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+            ${v.rotate === "off" ? "" : `<div class="row"><label class="field">On <select id="gnRotDay">${v.rotate === "weekly"
+                ? ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((d, i) => `<option value="${i}" ${+v.rotate_day === i ? "selected" : ""}>${d}</option>`).join("")
+                : Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}" ${+v.rotate_day === i + 1 ? "selected" : ""}>the ${i + 1}${[, "st", "nd", "rd"][(i + 1) % 10 > 3 || [11, 12, 13].includes(i + 1) ? 0 : (i + 1) % 10] || "th"}</option>`).join("")}</select></label>
+              <label class="field">At <select id="gnRotHour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${+v.rotate_hour === h ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select></label></div>`}</div>
+            ${v.rotate === "off" ? "" : `<label class="field">E-mail the new password and a printable sign to <input id="gnRotTo" maxlength="600" value="${esc(v.rotate_notify)}" placeholder="frontdesk@client.example, manager@client.example"></label>
+              <p class="small muted">TikManager makes an easy-to-type password (e.g. maple-river-comet-42) and puts it on the routers${st.usites.size ? " and UniFi sites" : ""}. Guests already
+                connected must join again with the new one. Times are this server's time. The e-mail carries the password in plain text - send it only to the people who swap the signs.</p>`}</div>` : ""}` : ""}
         <label class="chk"><input type="checkbox" id="gnVlanOn" ${v.vlan ? "checked" : ""}> A guest VLAN, for other access points (UniFi, Aruba...) - their guest SSID tags this VLAN</label>
         ${v.vlan ? `<div class="grid2"><label class="field">VLAN ID <input id="gnVlan" type="number" min="2" max="4094" value="${+v.vlan || ""}"></label>
           <label class="field">On the router's interface <input id="gnParent" maxlength="40" value="${esc(v.vlan_parent || "bridge")}"></label></div>
@@ -8444,6 +8464,7 @@ async function gnForm(meta, g) {
     $("gnOrg")?.addEventListener("change", async (e) => { keep(); st.org_id = +e.target.value; st.ids.clear(); st.usites.clear(); await loadCands(); await loadUsites(); draw(); });
     $("gnWifi").addEventListener("change", redraw);
     $("gnSec")?.addEventListener("change", (e) => { keep(); v.security = e.target.value; draw(); });
+    $("gnRot")?.addEventListener("change", (e) => { keep(); v.rotate = e.target.value; v.rotate_day = v.rotate === "monthly" ? 1 : 0; draw(); });
     $("gnVlanOn").addEventListener("change", (e) => { keep(); v.vlan = e.target.checked ? (v.vlan || 20) : 0; draw(); });
     $("gnDns").addEventListener("change", (e) => { keep(); v.dns = e.target.value; draw(); });
     $("gnPortal").addEventListener("change", (e) => { keep(); v.portal = e.target.value; draw(); });
@@ -8563,6 +8584,7 @@ async function frontDeskPage(arg) {
     <p class="muted">Game consoles, smart TVs and streaming sticks can't click through the guest Wi-Fi's welcome page. Find the device below (it shows as
       <b>Waiting at the welcome page</b>) and click <b>Let through</b>. Not in the list? Ask for its MAC address - on an Xbox: Settings &gt; General &gt;
       Network settings &gt; Advanced settings; on a PlayStation: Settings &gt; Network &gt; Connection status - and add it by hand.</p>
+    ${cur && cur.g.rotate !== "off" ? `<p class="small">The Wi-Fi password of <b>${esc(cur.g.ssid)}</b> changes ${esc(cur.g.rotate_text.replace(/^Every/, "every").replace(/^Monthly/, "monthly"))}${cur.g.rotate_next ? ` - next ${esc(whenAt(cur.g.rotate_next))}` : ""}. Print new signs after each change.</p>` : ""}
     ${cur ? `<div class="card"><div id="fdHosts"><p class="muted">Reading the router…</p></div>
       ${write ? `<div class="actions"><input id="fdMac" class="mono" maxlength="17" placeholder="MAC, e.g. 7C:ED:8D:12:34:56"><input id="fdLabel" maxlength="60" placeholder="What is it? e.g. Room 12 Xbox">
         <select id="fdHours">${Object.entries(d.hours).sort((a, b) => (+a[0] || 1e9) - (+b[0] || 1e9)).map(([h, l]) => `<option value="${h}" ${+h === 24 ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>

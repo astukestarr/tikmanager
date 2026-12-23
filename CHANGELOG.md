@@ -3,6 +3,17 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.20 - 2026-12-22
+
+- **Scheduled guest Wi-Fi password changes.** A guest Wi-Fi with a password can change it by itself every week or every
+  month, on the day and hour you pick (this server's time). TikManager makes an easy-to-type password (like
+  `maple-river-comet-42`), puts it on the routers and UniFi sites, and e-mails it with a ready-to-print sign attached to
+  the people you list - usually the front desk - so the signs can be swapped the same day.
+  - The guest network's page shows when the next change is and how the last e-mail went, and has **New password now**
+    (for when a password has spread too far). The Front desk page shows the next change too.
+  - Guests who are connected need to join again with the new password. The audit log records each change, never the
+    password. The e-mail carries the password in plain text, so send it only to the people who swap the signs.
+
 ## 4.42.0-beta.19 - 2026-12-22
 
 - **Printable guest Wi-Fi sign.** A guest network's page and the Front desk page have **Print a sign**: a page with the
