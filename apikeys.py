@@ -23,6 +23,7 @@ SCOPES = {
     "health": "Fleet summary counts",
     "ipam": "IPAM locations, racks and their device layout",
     "metrics": "Prometheus metrics at /api/v1/metrics (for Prometheus, Grafana Agent or Zabbix)",
+    "mcp": "AI assistants over MCP at /api/v1/mcp (read-only tools; each tool also needs the scope it reads)",
 }
 
 

@@ -106,6 +106,7 @@ from apikeys import ApiKeys, KeyRefused, SCOPES as API_SCOPES
 from credexpiry import CredExpiry
 import endpoints
 import metrics as prom   # Prometheus /api/v1/metrics + the Zabbix template
+from mcpserver import Mcp
 from collectors import Collectors
 from gateways import Gateways
 from mods import Mods, SERVED as MOD_TYPES
@@ -244,6 +245,7 @@ alerts.checks = checks
 isps = ISPs(db, settings, geo, wg, lambda: integ.config("cloudflare").get("token", ""))   # which ISP each router's links use; outages
 alerts.isps = isps   # technician roles and their permissions (Admin > Technicians > Roles)   # the bell: release notes and notices, acknowledged per person   # Flows pilot: Traffic Flow (IPFIX) over the tunnel
 apikeys = ApiKeys(db)                  # Admin > API access: tokens that let other systems pull data over /api/v1
+mcp = Mcp(db, __version__, device_kind)   # /api/v1/mcp: the same keys, read-only tools for AI assistants
 alerts.apikeys = apikeys               # a key used from a new address, refused, or about to expire
 creds = CredExpiry(db, integ, unifi, settings)   # Admin > Keys & expiry: when the keys TikManager uses elsewhere run out
 alerts.creds = creds
@@ -1156,6 +1158,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         """CORS preflight for the outbound read API (browser clients). Everything else doesn't need it."""
         path = urllib.parse.urlparse(self.path).path
+        if path == "/api/v1/mcp":   # MCP: POST with a JSON body (only from our own origin - see mcp_post)
+            return self.send(204, b"", "text/plain", headers=[("Access-Control-Allow-Origin", settings.public_url.rstrip("/")),
+                             ("Access-Control-Allow-Methods", "POST, OPTIONS"),
+                             ("Access-Control-Allow-Headers", "Authorization, Content-Type, Mcp-Protocol-Version, Mcp-Session-Id"),
+                             ("Access-Control-Max-Age", "86400")])
         if path == "/api/v1" or path.startswith("/api/v1/"):
             return self.send(204, b"", "text/plain", headers=[("Access-Control-Allow-Origin", "*"),
                              ("Access-Control-Allow-Methods", "GET, OPTIONS"), ("Access-Control-Allow-Headers", "Authorization"),
@@ -1164,9 +1171,8 @@ class Handler(BaseHTTPRequestHandler):
 
     CORS = (("Access-Control-Allow-Origin", "*"),)
 
-    def route_api_v1(self, path, q):
-        """The outbound, read-only API (apikeys.py). Bearer-token auth, per-key rate limit, scoped to what the key allows.
-        Every endpoint here is a GET and returns a generic shape - it never exposes TikManager-internal columns wholesale."""
+    def api_key(self):
+        """The API key this request carries (apikeys.py), checked and rate-limited. -> (row, scopes)."""
         try:
             key = apikeys.verify(self.headers.get("Authorization"), self.client_ip())
         except KeyRefused as e:
@@ -1176,7 +1182,38 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(401, "Missing or invalid API token. Send header 'Authorization: Bearer <token>'.")
         if not api_limit.allow(f"k{key['id']}"):
             raise HttpError(429, "Rate limit exceeded (300 requests per minute).")
-        scopes = json.loads(key["scopes"] or "[]")
+        return key, json.loads(key["scopes"] or "[]")
+
+    def mcp_post(self):
+        """The MCP endpoint (mcpserver.py): Streamable HTTP, JSON responses only, no sessions. A browser page from another
+        site is refused (the spec's DNS-rebinding guard); assistants and command-line clients send no Origin."""
+        origin = (self.headers.get("Origin") or "").rstrip("/")
+        if origin and origin != settings.public_url.rstrip("/"):
+            raise HttpError(403, "Requests from other websites aren't accepted.")
+        _, scopes = self.api_key()
+        if "mcp" not in scopes:
+            raise HttpError(403, "This API key doesn't have the 'mcp' scope (Admin > API access).")
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_BODY:
+            raise HttpError(413, "Request too large.")
+        try:
+            msg = json.loads(self.rfile.read(n) or b"null")
+        except ValueError:
+            return self.json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error: the body isn't JSON."}}, 400)
+        if isinstance(msg, list):   # a JSON-RPC batch (allowed by the 2025-03-26 protocol)
+            out = [r for r in (mcp.handle(m, scopes) for m in msg[:50]) if r is not None]
+        else:
+            out = mcp.handle(msg, scopes)
+        if not out:   # only notifications / responses: accepted, nothing to say
+            return self.send(202, b"", "text/plain")
+        return self.json(out)
+
+    def route_api_v1(self, path, q):
+        """The outbound, read-only API (apikeys.py). Bearer-token auth, per-key rate limit, scoped to what the key allows.
+        Every endpoint here is a GET and returns a generic shape - it never exposes TikManager-internal columns wholesale."""
+        if path == "/api/v1/mcp":   # MCP is POST only; we offer no server-sent event stream
+            raise HttpError(405, "The MCP endpoint takes POST requests (JSON-RPC). Point your MCP client at this address.")
+        key, scopes = self.api_key()
 
         def need(scope):
             if scope not in scopes:
@@ -1186,7 +1223,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"service": "TikManager", "version": __version__, "key": key["name"], "scopes": scopes,
                               "endpoints": ["/api/v1/health", "/api/v1/clients", "/api/v1/devices",
                                             "/api/v1/devices/{id}", "/api/v1/devices/{id}/neighbors", "/api/v1/alerts",
-                                            "/api/v1/locations", "/api/v1/racks", "/api/v1/racks/{id}", "/api/v1/metrics"]}, headers=self.CORS)
+                                            "/api/v1/locations", "/api/v1/racks", "/api/v1/racks/{id}", "/api/v1/metrics",
+                                            "POST /api/v1/mcp"]}, headers=self.CORS)
         if path == "/api/v1/metrics":   # Prometheus text format (metrics.py) - what the poller already read, no router calls
             need("metrics")
             body = prom.render(db, __version__, ipam="ipam" in scopes)   # subnet usage is IPAM data: it needs that scope too
@@ -3297,6 +3335,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def route_post(self, path, q):
         # unauthenticated endpoints (each has its own protection)
+        if path == "/api/v1/mcp":   # AI assistants: API key with the mcp scope, not a session (see mcp_post)
+            return self.mcp_post()
         if path.startswith("/api/collector/"):   # collector agents: bearer token, not a session (see route_collector)
             return self.route_collector("POST", path, q)
         if path.startswith("/api/gateway/"):   # gateway agents: bearer token, not a session (see route_gateway)

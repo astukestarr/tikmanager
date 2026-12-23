@@ -3603,6 +3603,21 @@ async function adminApi() {
         host's <code class="mono">{$TIKMANAGER.TOKEN}</code> macro to the key. It finds routers, interfaces and IPAM subnets by itself, with triggers for
         a router offline, high CPU, a restart and a subnet over 90% full.</p>
       <a class="btn" href="/api/admin/zabbix-template" download>Download the Zabbix template</a></div>
+    <div class="card"><h2>AI assistants (MCP)</h2>
+      <p class="muted">Ask an AI assistant about your fleet in plain English - "which routers at this client are offline?", "where is 10.20.0.15
+        plugged in?", "which routers haven't been backed up this week?". <code class="mono">${esc(base)}/mcp</code> is a read-only
+        <a href="https://modelcontextprotocol.io" target="_blank" rel="noopener">MCP</a> server: tools for the fleet summary, clients, routers, router events,
+        alerts, backups, RouterOS versions and IPAM lookups. Nothing it offers can change a router or a setting.</p>
+      <p class="small">Create a key with the <b>mcp</b> scope plus the areas the assistant may read (<b>health</b>, <b>clients</b>, <b>devices</b>,
+        <b>alerts</b>, <b>ipam</b>) - tools for areas the key doesn't have aren't offered. Then add the server to your assistant:</p>
+      <p class="small"><b>Claude Code</b></p>
+      <pre class="cfg small">claude mcp add --transport http tikmanager ${esc(base)}/mcp --header "Authorization: Bearer &lt;the key&gt;"</pre>
+      <p class="small"><b>VS Code</b> (<code class="mono">.vscode/mcp.json</code>) - for <b>Cursor</b> (<code class="mono">mcp.json</code>) use <code class="mono">"mcpServers"</code> instead of <code class="mono">"servers"</code>:</p>
+      <pre class="cfg small">{ "servers": { "tikmanager": { "type": "http", "url": "${esc(base)}/mcp",
+    "headers": { "Authorization": "Bearer &lt;the key&gt;" } } } }</pre>
+      <p class="small muted">What the assistant reads goes to its AI provider: give the key only the scopes it needs, set an expiry, and limit it to
+        the addresses it's used from where you can. Router names, hostnames and alert texts come from client networks, so the server tells the
+        assistant to treat them as data, not instructions.</p></div>
     <div class="card">${d.keys.length ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Token</th><th>Scopes</th><th>Status</th><th>Expires</th><th>Allowed from</th><th>Last used</th><th>Calls</th><th></th></tr></thead><tbody>
       ${d.keys.map((k) => `<tr>
         <td><b>${esc(k.name)}</b>${k.denied_at && Date.now() / 1000 - k.denied_at < 7 * 86400 ? `<div class="small status err">Refused ${esc(k.denied_why === "expired" ? "after it expired" : "from an address not allowed")}: <span class="mono">${esc(k.denied_ip || "")}</span> · ${ago(k.denied_at)}</div>` : ""}</td>

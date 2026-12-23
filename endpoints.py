@@ -231,6 +231,8 @@ def build(db, settings, integ, unifi, creds, apikeys, webhooks, logfwd_products=
             f.append(("warn", "Not used for 90 days - delete it if nothing needs it."))
         elif not k["last_used"] and now - (k["created_at"] or now) > 30 * 86400:
             f.append(("warn", "Never used since it was made a month ago - delete it if nothing needs it."))
+        if "mcp" in k["scopes"]:
+            f.append(("ok", "AI assistants (MCP): what it reads goes to the assistant's AI provider - keep its scopes to what's needed."))
         out.append(_entry("inbound", f"API key - {k['name']}", ", ".join(k["allow_ips"]) or "any address", "HTTPS /api/v1",
                           "read-only: " + ", ".join(k["scopes"]), "", f, "admin/api"))
     for c in db.q("SELECT name, enabled, last_seen FROM collectors WHERE enabled=1"):

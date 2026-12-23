@@ -3,6 +3,25 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.11 - 2026-12-22
+
+- **Ask an AI assistant about your fleet (Admin > API access > AI assistants).** TikManager is now a read-only
+  [MCP](https://modelcontextprotocol.io) server at `/api/v1/mcp`, so Claude Code, VS Code (GitHub Copilot), Cursor and
+  other MCP clients can answer questions like "which routers at this client are offline?", "where is 10.20.0.15
+  plugged in?" or "which routers haven't been backed up this week?".
+  - Tools: fleet summary, clients, routers (filter by client, status, name), one router in detail (open alerts, last
+    backup, recent events), router events, alerts (open or recently resolved), backup status, RouterOS versions, IPAM
+    address search (IP, MAC or hostname - with the switch port it was last seen on) and IPAM subnets.
+  - Everything is read-only: the tools only read what TikManager already has - nothing calls a router or changes a
+    setting.
+  - It uses the existing API keys: give a key the new **mcp** scope plus the areas the assistant may read (health,
+    clients, devices, alerts, ipam). Tools for areas the key doesn't have aren't offered. Expiry, allowed addresses and
+    new-address alerts work as for any API key. The card shows the line to add it to Claude Code and the VS Code /
+    Cursor settings.
+  - What the assistant reads goes to its AI provider - keep the key's scopes to what's needed (Admin > Connections
+    notes it on keys with the mcp scope). Router names, hostnames and alert texts come from client networks, so the
+    server tells the assistant to treat them as data, not instructions.
+
 ## 4.42.0-beta.10 - 2026-12-22
 
 - **Collectors read Microsoft DHCP and Active Directory (Admin > Collectors > Edit).** Two new switches per collector:
