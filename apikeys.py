@@ -71,7 +71,10 @@ class ApiKeys:
 
     @staticmethod
     def _clean_scopes(scopes):
-        return [s for s in (scopes or []) if s in SCOPES] or list(SCOPES)   # empty = all read scopes
+        out = [s for s in (scopes or []) if s in SCOPES]
+        if not out:   # never "nothing ticked = everything": a key with no scope would quietly read it all
+            raise ValueError("Pick at least one thing this key may read.")
+        return out
 
     # --- authentication (the /api/v1 routes) ---------------------------------------------------------------------
     def verify(self, authorization, ip=""):

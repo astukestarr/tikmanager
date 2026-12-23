@@ -18,6 +18,36 @@ A street-level map of your locations. There's nothing you need to do after upgra
 - The What's new slide for the Locations globe now says how to add it if you've arranged My dashboard before:
   **Edit layout > + Add widget > Locations globe**. (A dashboard you've arranged yourself never gets new widgets added
   for you.)
+
+**Security fixes** from a full review of TikManager. Nothing to do after upgrading, but read the first two:
+
+- **Client user management:** a client user who may manage their organization's people can now only re-invite,
+  disable, delete or reset someone whose role is no broader than their own (the same rule as inviting). A re-invite
+  link is emailed to the person and no longer shown to a client admin. People who sign in with Microsoft or your
+  identity provider can't be given a password through an invitation link, and can't sign in with one.
+- **Adding a passkey** now needs a fresh sign-in (within 15 minutes), so a borrowed or stolen browser session can't
+  add a lasting way in. If you're asked to, sign out and back in, then add it.
+- An authenticator code now works only once, so one seen over a shoulder can't be used again.
+- Revealing an IPsec tunnel's pre-shared key now needs the **Site-to-site VPNs** permission (Read-only technicians
+  could see them).
+- API keys: a key must have at least one scope (none ticked used to mean "everything"), and `/api/v1/metrics`
+  includes IPAM subnet usage only for keys that also have the **ipam** scope.
+- Client users only see IPAM for an organization that has IPAM turned on, even when they belong to several, and no
+  longer see the fleet-wide "sync all" progress. Deleting a user now needs the **Clients** permission, like the other
+  user actions.
+- Routers: TikManager no longer follows a redirect from a router (its login is never sent elsewhere) and stops
+  reading an answer past 200 MB. The Packet Sniffer interface name and DHCP lease / SNMP community ids are checked
+  before they're sent to a router.
+- Gateways: keys and addresses a gateway reports are checked strictly before they go into WireGuard configs.
+- Spreadsheet exports (IPAM and compliance) can no longer contain a cell that Excel would run as a formula - a host
+  name or PTR record from a client's network starting with `=` is written as text. IPAM import reads them back.
+- Mods: only pictures, fonts and the stylesheet are imported and served; a mod's layout is served as text. A mod
+  can't carry anything a browser would run.
+- Street maps: TikManager fetches only a limited number of map squares a second (per person and in all) and per
+  day, as OpenStreetMap asks, keeps using a cached square if the map service doesn't answer, and never follows a
+  redirect from the map service.
+- Help pages: a link in a knowledge-base article can't point off-site while looking like a TikManager page.
+
 ## 4.40.1-beta.1 - 2026-12-22
 
 A small change. There's nothing you need to do after upgrading.

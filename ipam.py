@@ -24,6 +24,20 @@ except Exception:   # pragma: no cover - devkind is always present in the app
         return "router"
 
 
+
+class _SafeCsv:
+    """csv.writer whose cells can't start a formula (=, +, -, @): such a cell gets a leading ' (read back by _unsafe)."""
+    def __init__(self, out):
+        self.w = csv.writer(out)
+
+    def writerow(self, row):
+        self.w.writerow(["'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v for v in row])
+
+
+def _unsafe(v):
+    """An imported cell written by _SafeCsv (or Excel's own '=...) back to its text."""
+    return v[1:] if v[:1] == "'" and v[1:2] in ("=", "+", "-", "@") else v
+
 class IpamError(ValueError):
     pass
 
@@ -2184,7 +2198,7 @@ class Ipam:
 
     def export_csv(self, kind="subnets", org_id=None):
         out = io.StringIO()
-        w = csv.writer(out)
+        w = _SafeCsv(out)   # hostnames come from DHCP and PTRs from DNS: a cell is never a spreadsheet formula
         def extra(fields, raw):   # custom field values, in the fields' order
             try:
                 c = json.loads(raw or "{}") or {}
@@ -2223,11 +2237,11 @@ class Ipam:
 
         def cell(r, k):
             i = cols.get(k)
-            return r[i].strip() if (i is not None and i < len(r)) else ""
+            return _unsafe(r[i].strip()) if (i is not None and i < len(r)) else ""
 
         def custom_of(r, n):
             """The row's custom values as JSON, or None (and an error noted) if one doesn't fit its field."""
-            given = {str(f["id"]): r[i].strip() for i, f in ccols.items() if i < len(r) and r[i].strip()}
+            given = {str(f["id"]): _unsafe(r[i].strip()) for i, f in ccols.items() if i < len(r) and r[i].strip()}
             try:
                 return self._custom("address" if kind == "addresses" else "subnet", given, None)
             except IpamError as e:

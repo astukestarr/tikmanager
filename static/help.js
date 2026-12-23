@@ -24,7 +24,7 @@ const post = (path, data = {}) => api(path, { method: "POST", body: JSON.stringi
 // --- light markup: **bold**, `code`, [text](href) ------------------------------------------------------------
 function mdInline(s) {
   return esc(s)
-    .replace(/\[([^\]]+)\]\((\/[^)\s]+|https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/\[([^\]]+)\]\((\/(?!\/)[^)\s]+|https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>')
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/`(.+?)`/g, "<code>$1</code>");
 }

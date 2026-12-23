@@ -21,6 +21,7 @@ MAX_MODS = 200
 UA = f"TikManager/{__version__} (self-hosted MikroTik controller)"
 MOD_DIR = re.compile(r"([a-z0-9][a-z0-9_-]{0,48})/mod\.json")
 ASSET = re.compile(r"[a-z0-9][a-z0-9._-]{0,64}")
+ASSET_TYPES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".woff2", ".woff", ".ttf", ".otf")
 
 
 class ModLibraryError(ValueError):
@@ -102,7 +103,7 @@ class ModLibrary:
         layout = self._raw(repo, branch, f"{mid}/layout.html") if meta.get("layout") else None
         assets = {}
         for a in (meta.get("assets") or [])[:20]:
-            if isinstance(a, str) and ASSET.fullmatch(a) and not a.endswith((".json", ".js", ".html")):
+            if isinstance(a, str) and ASSET.fullmatch(a) and a.lower().endswith(ASSET_TYPES):   # pictures and fonts only - never anything a browser runs
                 try:
                     assets[a] = self._raw(repo, branch, f"{mid}/{a}", binary=True)
                 except ModLibraryError:

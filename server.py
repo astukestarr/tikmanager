@@ -100,7 +100,7 @@ from apikeys import ApiKeys, SCOPES as API_SCOPES
 import metrics as prom   # Prometheus /api/v1/metrics + the Zabbix template
 from collectors import Collectors
 from gateways import Gateways
-from mods import Mods
+from mods import Mods, SERVED as MOD_TYPES
 from modlib import ModLibrary, ModLibraryError
 from kb import Kb
 from security import (MAX_FAILS, LOCK_SECONDS, SESSION_COOKIE, SESSION_SECONDS, RateLimiter, Sessions, check_password,
@@ -276,6 +276,7 @@ FIX_JOBS, FIX_LOCK = {}, threading.Lock()
 GUARD_UNDO = "tikmanager-fix-undo"   # router script + scheduler that undo a guarded one-click fix unless TikManager cancels them   # Performance & security one-click fixes in progress (and the last hour's)
 router_act_limit = RateLimiter(20, 300)   # VPN reconnects / re-reads per person (each one works a router)     # release-note lookups per technician (each may fetch from MikroTik)
 pending_logins: dict = {}              # ticket -> {user_id, created, enroll_secret}
+used_codes: dict = {}                  # (user_id, TOTP code) -> when it was used; a code signs in once
 pending_lock = threading.Lock()
 
 SECURITY_HEADERS = {
@@ -959,6 +960,8 @@ class Handler(BaseHTTPRequestHandler):
         s = self.require()
         if s["kind"] == "client":
             ids = s.get("org_ids") or ([s["org_id"]] if s["org_id"] else [])
+            pick = self.active_org(s) or (ids[0] if ids else None)   # the one ipam_get shows: IPAM must be on for *it*
+            ids = [pick] if pick else []
             ok = ids and db.one(f"SELECT 1 FROM orgs WHERE client_ipam=1 AND id IN ({','.join('?' * len(ids))})", ids)
             if not ok:
                 raise HttpError(403, "IPAM isn't turned on for your organization - ask your IT provider.")
@@ -1083,7 +1086,7 @@ class Handler(BaseHTTPRequestHandler):
                                             "/api/v1/locations", "/api/v1/racks", "/api/v1/racks/{id}", "/api/v1/metrics"]}, headers=self.CORS)
         if path == "/api/v1/metrics":   # Prometheus text format (metrics.py) - what the poller already read, no router calls
             need("metrics")
-            body = prom.render(db, __version__)
+            body = prom.render(db, __version__, ipam="ipam" in scopes)   # subnet usage is IPAM data: it needs that scope too
             return self.send(200, body.encode(), "text/plain; version=0.0.4; charset=utf-8", headers=[("Cache-Control", "no-store")])
         if path == "/api/v1/health":
             need("health")
@@ -1296,7 +1299,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(ipam.dashboard(org))
             if path == "/api/ipam/tree":
                 return self.json(ipam.tree(org))
-            if path == "/api/ipam/sync-status":   # progress of a "sync all clients" run
+            if path == "/api/ipam/sync-status":   # progress of a "sync all clients" run (fleet-wide: technicians only)
+                if s["kind"] == "client":
+                    return self.json({"running": False})
                 return self.json(ipam.sync_status())
             if path == "/api/ipam/orgs":
                 return self.json({"orgs": ipam.syncable_orgs() if s["kind"] != "client" else []})
@@ -1337,7 +1342,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({**ipam.globe(org or q.get("org")), "tiles": bool(maptiles.source())})
             if m := re.fullmatch(r"/api/ipam/tiles/(\d{1,2})/(\d{1,7})/(\d{1,7})\.png", path):   # a street-map square (see maptiles.py)
                 try:
-                    data, ctype = maptiles.get(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                    data, ctype = maptiles.get(int(m.group(1)), int(m.group(2)), int(m.group(3)), who=s.get("email") or self.client_ip())
                 except TileError as e:
                     raise HttpError(e.status, str(e)) from None
                 return self.send(200, data, ctype, headers=[("Cache-Control", "private, max-age=604800")])
@@ -1548,7 +1553,9 @@ class Handler(BaseHTTPRequestHandler):
             p = mods.file_path(m.group(1), m.group(2))
             if not p:
                 raise HttpError(404, "Not found.")
-            ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+            ctype = MOD_TYPES.get(p.suffix.lower())
+            if not ctype:   # anything else (an old import's .svg, .js, .htm ...) isn't served at all
+                raise HttpError(404, "Not found.")
             return self.send(200, p.read_bytes(), ctype, headers=[("Cache-Control", "no-cache")])
         if re.fullmatch(r"/[a-z]+\.(js|css|svg)", path):
             return self.static(path[1:])
@@ -3081,6 +3088,9 @@ class Handler(BaseHTTPRequestHandler):
             if not u:
                 raise HttpError(400, "Passkeys are for people who sign in with a password - your sign-in already uses "
                                      "Microsoft or your identity provider, which handles MFA.")
+            if not path.endswith("/remove") and now() - (s.get("created_at") or 0) > 900:
+                # a passkey is a lasting way in: only from a fresh sign-in, so a borrowed or stolen session can't add one
+                raise HttpError(403, "To add a passkey, sign out and sign in again first (it has to be within 15 minutes of signing in).")
             try:
                 if path.endswith("/options"):
                     return self.json(passkeys.register_options(u))
@@ -4538,7 +4548,7 @@ class Handler(BaseHTTPRequestHandler):
             db.audit(s["email"], f"dual-wan {act} started", b["name"], self.client_ip(), org_id=b["org_id"])
             return self.json({"ok": True})
         if m := re.fullmatch(r"/api/ipsec-builds/(\d+)/psk", path):   # reveal the pre-shared key to a technician (audited)
-            s = self.require(tech=True)
+            s = self.require(tech=True, perm="vpn")   # a secret: only roles that may build VPNs (Read-only can't)
             b = db.one("SELECT * FROM ipsec_builds WHERE id=?", (m.group(1),))
             if not b:
                 raise HttpError(404, "Tunnel not found.")
@@ -5012,13 +5022,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/admin/api-keys":   # create an outbound read API token (administrators); the token is shown once
             s = self.require(tech=True, admin=True)
             b = self.body()
-            row, token = apikeys.create(b.get("name"), b.get("scopes"), s["email"])
+            try:
+                row, token = apikeys.create(b.get("name"), b.get("scopes"), s["email"])
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
             db.audit(s["email"], "API key created", row["name"], self.client_ip(), detail=",".join(row["scopes"]))
             return self.json({"ok": True, "key": row, "token": token})   # token: shown once, never retrievable again
         if m := re.fullmatch(r"/api/admin/api-keys/(\d+)", path):   # rename / change scopes / enable-disable
             s = self.require(tech=True, admin=True)
             b = self.body()
-            row = apikeys.update(int(m.group(1)), name=b.get("name"), scopes=b.get("scopes"), enabled=b.get("enabled"))
+            try:
+                row = apikeys.update(int(m.group(1)), name=b.get("name"), scopes=b.get("scopes"), enabled=b.get("enabled"))
+            except ValueError as e:
+                raise HttpError(400, str(e)) from None
             if not row:
                 raise HttpError(404, "No such API key.")
             db.audit(s["email"], "API key changed", row["name"], self.client_ip())
@@ -5519,7 +5535,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(429, "Too many sign-in attempts - wait a few minutes.")
         b = self.body()
         email, pw = str(b.get("email") or "").strip().lower(), str(b.get("password") or "")
-        u = db.one("SELECT * FROM users WHERE email=? AND password_hash IS NOT NULL", (email,))
+        u = db.one("SELECT * FROM users WHERE email=? AND password_hash IS NOT NULL AND ms_login=0", (email,))
         if u and u["locked_until"] > now():
             raise HttpError(429, "This account is locked for a few minutes after too many failed attempts.")
         ok = check_password(pw, u["password_hash"] if u else None)   # always hashes, so timing doesn't reveal which emails exist
@@ -5556,7 +5572,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(400, "MFA is already set up for this account.")
             return self.json({"secret": p["enroll_secret"], "uri": totp_uri(p["enroll_secret"], u["email"])})
         secret = p["enroll_secret"] or u["totp_secret"]
-        if not check_totp(secret, b.get("code")):
+        code = "".join(ch for ch in str(b.get("code") or "") if ch.isdigit())
+        with pending_lock:   # a code works once: one seen over a shoulder or through a phishing proxy can't be replayed
+            for k in [k for k, t in used_codes.items() if now() - t > 120]:
+                used_codes.pop(k, None)
+            reused = (u["id"], code) in used_codes
+        if reused or not check_totp(secret, code):
             fails = u["failed"] + 1
             db.run("UPDATE users SET failed=?, locked_until=? WHERE id=?", (fails, now() + LOCK_SECONDS if fails >= MAX_FAILS else 0, u["id"]))
             db.audit(u["email"], "sign-in failed (MFA code)", ip=ip)
@@ -5571,6 +5592,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(401, "That code didn't match - check the time on your phone and try again.")
         with pending_lock:
             pending_logins.pop(str(b.get("ticket")), None)
+            used_codes[(u["id"], code)] = now()
         if p["enroll_secret"]:
             db.run("UPDATE users SET totp_secret=?, totp_enabled=1 WHERE id=?", (p["enroll_secret"], u["id"]))
             db.audit(u["email"], "MFA set up", ip=ip, org_id=u["org_id"])
@@ -5777,6 +5799,8 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(403, "Only administrators can change an administrator's account.")
         if u["email"] == s["email"] and action in ("disable", "delete"):
             raise HttpError(400, f"You can't {action} your own account.")
+        if s["kind"] == "client" and not client_roles.perms(u["role"]) <= self.client_perms(s):   # same ceiling as invite()
+            raise HttpError(403, "You can only manage people whose role is no broader than your own.")
         extra = {}
         if action == "delete":
             if u["kind"] == "tech" and u["role"] == ROLE_ADMIN and not db.one(
@@ -5794,12 +5818,14 @@ class Handler(BaseHTTPRequestHandler):
             passkeys.remove_all(uid)   # a lost phone or laptop: its passkeys go too, they set up MFA afresh
             sessions.end_all_for(uid)
         elif action == "resend":
-            if u["kind"] != "client" or u["password_hash"]:
+            if u["kind"] != "client" or u["password_hash"] or u["ms_login"]:
                 raise HttpError(400, "Only people who haven't accepted their invitation can be re-invited.")
             t = token()
             db.run("UPDATE users SET invite_hash=?, invite_expires=? WHERE id=?", (token_hash(t), now() + INVITE_TTL, uid))
             extra["link"] = f"{settings.public_url}/invite/{t}"
             extra["emailed"] = self.email_invite(u["email"], extra["link"], s)
+            if s["kind"] == "client" and extra["emailed"]:   # it went to them: a client admin never needs the link itself
+                extra.pop("link")
         db.audit(s["email"], f"user {action}", u["email"], self.client_ip(), org_id=u["org_id"])
         return self.json({"ok": True, **extra})
 
@@ -5814,6 +5840,8 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(429, "Too many attempts - wait a few minutes.")
         b = self.body()
         u = self.invite_user(str(b.get("token") or ""))
+        if u["ms_login"]:   # signs in with their identity provider - a password would be a second way in
+            raise HttpError(400, "This account signs in with your organization's sign-in provider, not a password.")
         pw = str(b.get("password") or "")
         if problem := password_problem(pw):
             raise HttpError(400, problem)

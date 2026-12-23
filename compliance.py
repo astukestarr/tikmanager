@@ -462,6 +462,12 @@ documented reason (for example, a service needed on the LAN whose port is blocke
 <footer>Prepared by {esc(company)} on {now} with {esc(brand.get('product') or 'TikManager')}.</footer></body></html>"""
 
 
+def _csv_safe(v):
+    """Router names and evidence come from routers: never a cell a spreadsheet would run as a formula."""
+    v = str(v if v is not None else "")
+    return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+
 def report_csv(fw_id, card, rows):
     import csv
     import io
@@ -473,5 +479,5 @@ def report_csv(fw_id, card, rows):
         for d in rows:
             p = c["routers"][d["id"]]
             for ch in p["checks"]:
-                w.writerow([FRAMEWORKS[fw_id]["short"], c["id"], c["title"], d["name"], LABEL[p["status"]], ch["title"], LABEL[ch["status"]], ch["evidence"], when])
+                w.writerow([_csv_safe(v) for v in (FRAMEWORKS[fw_id]["short"], c["id"], c["title"], d["name"], LABEL[p["status"]], ch["title"], LABEL[ch["status"]], ch["evidence"], when)])
     return buf.getvalue()

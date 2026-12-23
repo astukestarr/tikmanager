@@ -107,6 +107,28 @@ def _covers(addr_list, ip):
     return False
 
 
+def _script_str(v):
+    """A value as a quoted RouterOS script string (same rules as ports.q: no control characters; quotes, backslashes, $ and ? escaped)."""
+    v = re.sub(r"[\x00-\x1f\x7f]", " ", str(v))
+    return '"' + v.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("?", "\\?") + '"'
+
+
+def _rid(v):
+    """A RouterOS .id (*1A) for a REST path - anything else could point the call at another menu."""
+    if not re.fullmatch(r"\*[0-9A-Fa-f]{1,8}", str(v)):
+        raise RouterError("That isn't a RouterOS item id.")
+    return v
+
+
+MAX_ANSWER = 200_000_000   # bytes in one REST answer (big exports and file reads stay well under this)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect from a router: its answer stays an answer (HTTP 30x), the login isn't sent elsewhere."""
+    def redirect_request(self, *a, **k):
+        return None
+
+
 class RouterOS:
     def __init__(self, ip, user, password, timeout=8, port=80, tls_port=None, tls_fp=None, http_first=False):
         self.ip = ip
@@ -128,9 +150,11 @@ class RouterOS:
         req = urllib.request.Request(base + path, data=data, method=method,
                                      headers={"Authorization": self.auth, "Content-Type": "application/json"})
         try:
-            opener = urllib.request.build_opener(_PinnedHTTPS(self.tls_fp, self.on_tls_seen)) if ctx is not None else urllib.request.build_opener()
+            opener = urllib.request.build_opener(_PinnedHTTPS(self.tls_fp, self.on_tls_seen), _NoRedirect) if ctx is not None else urllib.request.build_opener(_NoRedirect)
             with opener.open(req, timeout=timeout or self.timeout) as r:
-                raw = r.read()
+                raw = r.read(MAX_ANSWER + 1)
+                if len(raw) > MAX_ANSWER:   # a router (or something pretending to be one) can't fill the server's memory
+                    raise RouterError(f"The router's answer was larger than {MAX_ANSWER // 1_000_000} MB - TikManager stopped reading it.")
                 return json.loads(raw) if raw else None
         except CertChanged as e:
             if self.on_cert_changed:
@@ -574,7 +598,7 @@ class RouterOS:
         'sniff' policy. Only metadata (who talked to whom, how much, which protocol/port) - not packet contents."""
         filters = []
         if iface:
-            filters.append(f"filter-interface={iface}")
+            filters.append(f"filter-interface={_script_str(iface)}")   # quoted: a name is text, never more commands
         if ip:
             filters.append(f"filter-ip-address={ip}")
         if port:
@@ -660,6 +684,8 @@ class RouterOS:
         return out
 
     def make_static(self, lease_id):
+        if not re.fullmatch(r"\*[0-9A-Fa-f]{1,8}", str(lease_id)):
+            raise RouterError("That isn't a DHCP lease id.")
         """Turn a dynamic DHCP lease into a static reservation on the router (/ip/dhcp-server/lease make-static)."""
         self.post("/ip/dhcp-server/lease/make-static", {".id": str(lease_id)})
 
@@ -1098,7 +1124,7 @@ class RouterOS:
         """Change one /snmp/community entry (by .id)."""
         allowed = {k: v for k, v in fields.items() if k in self.SNMP_COMMUNITY_WRITE}
         if allowed:
-            self._req("PATCH", f"/snmp/community/{cid}", allowed, timeout=15)
+            self._req("PATCH", f"/snmp/community/{_rid(cid)}", allowed, timeout=15)
 
     def add_snmp_community(self, fields: dict):
         """Add a /snmp/community entry; returns what the router stored (so the caller gets its .id)."""
@@ -1106,7 +1132,7 @@ class RouterOS:
         return self._req("PUT", "/snmp/community", allowed, timeout=15)
 
     def remove_snmp_community(self, cid: str):
-        self._req("DELETE", f"/snmp/community/{cid}", timeout=15)
+        self._req("DELETE", f"/snmp/community/{_rid(cid)}", timeout=15)
 
     # --- VPNs already configured on the router (read-only; vpninv.py normalizes) --------------------------------
     INVENTORY = {   # menu -> fields kept. A whitelist, so passwords, secrets and keys are never read into TikManager.

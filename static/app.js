@@ -3499,7 +3499,7 @@ async function adminApi() {
     <div class="card"><h2>Prometheus &amp; Zabbix</h2>
       <p class="muted">Graph and alert on your routers in the monitoring you already run. <code class="mono">${esc(base)}/metrics</code> gives every
         router's status, CPU, memory, uptime, sensors, interface traffic and WiFi clients, open alerts and IPAM subnet usage, in Prometheus format.
-        It shows what TikManager last read, so routers aren't polled twice. Create a key with the <b>metrics</b> scope for it.</p>
+        It shows what TikManager last read, so routers aren't polled twice. Create a key with the <b>metrics</b> scope for it (add the <b>ipam</b> scope too for IPAM subnet and DHCP pool usage).</p>
       <p class="small"><b>Prometheus</b> - add to <code class="mono">prometheus.yml</code>:</p>
       <pre class="cfg small">scrape_configs:
   - job_name: tikmanager

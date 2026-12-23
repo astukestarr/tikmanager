@@ -79,7 +79,7 @@ RULES = [(re.compile(p), perm) for p, perm in [
     (r"^/api/(region|security/(autoblock|unban))", "blocking"),
     (r"^/api/ipam", "ipam"),
     (r"^/api/orgs", "clients"),
-    (r"^/api/users/(invite|\d+/(view-as|resend|disable|enable|reset-mfa))", "clients"),   # technician accounts also need techs (user_action)
+    (r"^/api/users/(invite|\d+/(view-as|resend|disable|enable|reset-mfa|delete))", "clients"),   # technician accounts also need techs (user_action)
     (r"^/api/(roles|users/\d+/role)", "techs"),
     (r"^/api/(admin/alerts|admin/webhooks|logs/rules)", "alerts"),
     (r"^/api/(integrations|net/accounts)", "integrations"),

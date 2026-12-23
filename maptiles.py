@@ -21,8 +21,22 @@ MAX_Z = 19
 KEEP_DAYS = 30
 MAX_MB = 400            # the cache is trimmed (oldest first) past this
 MAX_TILE = 1_500_000    # bytes - a map square is tens of KB
+# OpenStreetMap forbids bulk downloading: fetches (cache misses) are budgeted, per person and for the whole server
+RATE, BURST = 6.0, 120          # whole server: squares a second, and how many may come at once (a fresh view is ~40)
+USER_RATE, USER_BURST = 3.0, 80   # one person
+DAILY = 25_000                    # squares fetched a day, at most
+TRIM_BYTES = 25_000_000           # trim the cache after this much is written
 UA = f"TikManager/{__version__} (self-hosted MikroTik controller; Locations map)"
 MAGIC = ((b"\x89PNG", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"RIFF", "image/webp"))
+
+
+class _Redirected(Exception):
+    pass
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        raise _Redirected()
 
 
 class TileError(Exception):
@@ -36,8 +50,14 @@ class MapTiles:
         self.db = db
         self.root = os.path.join(str(data_dir), "maptiles")
         self.gate = threading.Semaphore(4)   # a handful of fetches at a time - it's a shared, free service
-        self.writes = 0
+        self.written = 0
+        self.trimming = False
         self.lock = threading.Lock()
+        self.buckets = {}   # who -> [tokens, last time]; None = the whole server
+        self.day = [time.strftime("%Y-%m-%d"), 0]
+        # never follow a redirect: the address that was checked is the only one fetched
+        self.opener = urllib.request.build_opener(_NoRedirect)
+        threading.Thread(target=self.trim, daemon=True, name="maptiles-trim").start()
 
     # --- which service ------------------------------------------------------------------------------------------
     def source(self):
@@ -83,7 +103,29 @@ class MapTiles:
         return url
 
     # --- one map square ----------------------------------------------------------------------------------------
-    def get(self, z, x, y):
+    def _spend(self, who):
+        """Take one fetch from the budgets (the whole server's and this person's), or refuse."""
+        now = time.time()
+        with self.lock:
+            today = time.strftime("%Y-%m-%d")
+            if self.day[0] != today:
+                self.day = [today, 0]
+            if self.day[1] >= DAILY:
+                raise TileError(429, "The map has fetched as much as it may today - zoomed-in squares come back tomorrow.")
+            if len(self.buckets) > 5000:
+                self.buckets.clear()
+            take = []
+            for key, rate, burst in ((None, RATE, BURST), (who, USER_RATE, USER_BURST)):
+                b = self.buckets.setdefault(key, [burst, now])
+                b[0] = min(burst, b[0] + (now - b[1]) * rate); b[1] = now
+                if b[0] < 1:
+                    raise TileError(429, "The map is loading a lot at once - give it a moment.")
+                take.append(b)
+            for b in take:
+                b[0] -= 1
+            self.day[1] += 1
+
+    def get(self, z, x, y, who=""):
         """(bytes, content type) for one square, from the disk cache or the tile service."""
         src = self.source()
         if not src:
@@ -92,23 +134,36 @@ class MapTiles:
             raise TileError(404, "No such map square.")
         folder = os.path.join(self.root, hashlib.sha1(src.encode()).hexdigest()[:10], str(z), str(x))
         path = os.path.join(folder, str(y))
+        stale = None
         try:
             st = os.stat(path)
+            with open(path, "rb") as f:
+                data = f.read()
             if time.time() - st.st_mtime < KEEP_DAYS * 86400:
-                with open(path, "rb") as f:
-                    data = f.read()
                 return data, self._type(data)
+            stale = data   # past its time: fetched again, but still good if the service can't answer
         except OSError:
             pass
+        try:
+            return self._fetch(src, z, x, y, folder, path, who)
+        except TileError:
+            if stale and self._type(stale):
+                return stale, self._type(stale)
+            raise
+
+    def _fetch(self, src, z, x, y, folder, path, who):
+        self._spend(who)
         url = src.replace("{z}", str(z)).replace("{x}", str(x)).replace("{y}", str(y))
         if not self.gate.acquire(timeout=20):
             raise TileError(503, "The map is busy - try again in a moment.")
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "image/png,image/jpeg,image/webp,*/*;q=0.5"})
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with self.opener.open(req, timeout=15) as r:
                 data = r.read(MAX_TILE + 1)
         except urllib.error.HTTPError as e:
             raise TileError(404 if e.code == 404 else 502, f"The tile service answered {e.code}.") from None
+        except _Redirected:
+            raise TileError(502, "The tile service sent the map somewhere else - TikManager doesn't follow that.") from None
         except (OSError, ValueError) as e:
             raise TileError(502, f"The tile service couldn't be reached: {e}"[:200]) from None
         finally:
@@ -123,8 +178,10 @@ class MapTiles:
                 f.write(data)
             os.replace(tmp, path)
             with self.lock:
-                self.writes += 1
-                trim = self.writes % 500 == 0
+                self.written += len(data)
+                trim = self.written >= TRIM_BYTES and not self.trimming
+                if trim:
+                    self.written, self.trimming = 0, True
             if trim:
                 threading.Thread(target=self.trim, daemon=True, name="maptiles-trim").start()
         except OSError:
@@ -137,6 +194,12 @@ class MapTiles:
 
     def trim(self):
         """Drop squares older than KEEP_DAYS, then the oldest until the cache is under MAX_MB."""
+        try:
+            self._trim()
+        finally:
+            self.trimming = False
+
+    def _trim(self):
         files, total, cut = [], 0, time.time() - KEEP_DAYS * 86400
         for dirpath, _dirs, names in os.walk(self.root):
             for n in names:

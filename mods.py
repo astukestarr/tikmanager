@@ -15,6 +15,12 @@ from pathlib import Path
 
 ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,48}")        # mod ids and asset filenames: tight, no path traversal
 FILE_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,64}")
+# what /mods/<id>/<file> serves, and as what: a mod's files are never served as a page or a script (a .htm or .mjs
+# there would run on TikManager's own origin, past the CSP); layout.html is fetched as text and sanitized by mods.js
+SERVED = {".css": "text/css", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+          ".webp": "image/webp", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
+          ".html": "text/plain; charset=utf-8"}
+SERVED_EXT = tuple(SERVED)
 
 def sanitize_css(css):
     """Make an imported mod's stylesheet safe to serve (it's served same-origin, so the strict CSP already blocks
@@ -119,7 +125,8 @@ class Mods:
         # the layout HTML is sanitized again in the browser before it's ever inserted (mods.js), so storing is just capped
         (d / "layout.html").write_text(str(pkg.get("layout"))[:200000], encoding="utf-8") if has_layout else None
         for name, data in (pkg.get("assets") or {}).items():
-            if FILE_RE.fullmatch(name or "") and isinstance(data, (bytes, bytearray)) and len(data) < 4 * 1024 * 1024:
+            if (FILE_RE.fullmatch(name or "") and name.lower().endswith(SERVED_EXT) and not name.lower().endswith((".css", ".html")) and name != "style.css"
+                    and isinstance(data, (bytes, bytearray)) and len(data) < 4 * 1024 * 1024):   # pictures and fonts only
                 (d / name).write_bytes(data)
         return mid
 

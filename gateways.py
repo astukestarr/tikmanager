@@ -27,6 +27,15 @@ import traceback
 
 from remoteaccess import keypair   # X25519 keypair generator (python3-cryptography, with a pure-Python dev fallback)
 
+KEY_RE = re.compile(r"[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=")   # a WireGuard public key (32 bytes, base64)
+HOST_RE = re.compile(r"[A-Za-z0-9.:\[\]_-]{1,120}")           # host, IPv4/IPv6 (in [..] with a port) and :port - no spaces or newlines
+
+
+def _only(v, pattern):
+    """The value if it is exactly what the pattern allows, else None."""
+    v = str(v or "").strip()
+    return v if pattern.fullmatch(v) else None
+
 GW_POOL = "10.10.0.0/16"   # per-gateway overlays are /24s carved from here (clear of the management net, default 10.77.0.0/16)
 GW_PORT = 51821            # default UDP port a gateway's overlay listens on
 CLIENT_KEEP = 7 * 86400    # a Windows/laptop client's config can be downloaded once, within this long
@@ -265,9 +274,13 @@ class Gateways:
         if f.get("overlay_net") is not None:
             out["overlay_net"] = str(self._valid_overlay(f["overlay_net"], row=row, exclude=int(gid)))
         if f.get("endpoint") is not None:
-            out["endpoint"] = f["endpoint"].strip()[:120] or None
+            if str(f["endpoint"]).strip() and not _only(f["endpoint"], HOST_RE):
+                raise ValueError("The endpoint is a host name or IP address, with :port if it isn't the usual one.")
+            out["endpoint"] = _only(f["endpoint"], HOST_RE)
         if f.get("lan_ip") is not None:
-            out["lan_ip"] = f["lan_ip"].strip()[:64] or None
+            if str(f["lan_ip"]).strip() and not _only(f["lan_ip"], HOST_RE):
+                raise ValueError("The LAN address is an IP address.")
+            out["lan_ip"] = _only(f["lan_ip"], HOST_RE)
         if f.get("wg_port") is not None and str(f["wg_port"]).strip():
             try:
                 out["wg_port"] = max(1, min(65535, int(f["wg_port"])))
@@ -373,10 +386,11 @@ class Gateways:
 
     def register(self, row, body):
         """The agent's first call after install: record its two WireGuard public keys, published endpoint and os_info."""
-        mgmt = str(body.get("mgmt_pubkey") or "")[:64] or None
-        overlay = str(body.get("overlay_pubkey") or "")[:64] or None
-        endpoint = str(body.get("endpoint") or "")[:120] or row["endpoint"]
-        lan = str(body.get("lan_ip") or "")[:64] or row["lan_ip"]
+        # these end up in WireGuard configs (a laptop's too): a key or address that isn't exactly one could add lines to them
+        mgmt = _only(body.get("mgmt_pubkey"), KEY_RE)
+        overlay = _only(body.get("overlay_pubkey"), KEY_RE)
+        endpoint = _only(body.get("endpoint"), HOST_RE) or row["endpoint"]
+        lan = _only(body.get("lan_ip"), HOST_RE) or row["lan_ip"]
         os_info = json.dumps(body.get("os_info") or {})[:20000]
         self.db.run("""UPDATE gateways SET wg_pubkey=COALESCE(?, wg_pubkey), overlay_pubkey=COALESCE(?, overlay_pubkey),
                        endpoint=?, lan_ip=?, os_info=? WHERE id=?""", (mgmt, overlay, endpoint, lan, os_info, row["id"]))
