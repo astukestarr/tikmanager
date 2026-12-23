@@ -5069,6 +5069,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/admin/credentials/check":   # read expiry dates from the services now
             s = self.require(tech=True, perm="integrations")
             n = creds.check_all(force=True)
+            creds.check_use(force=True)
             return self.json({"ok": True, "read": n, "creds": creds.list()})
         if m := re.fullmatch(r"/api/admin/credentials/([a-z]+:[a-z0-9_]+)", path):   # dates for a key the service can't tell us about
             s = self.require(tech=True, perm="integrations")

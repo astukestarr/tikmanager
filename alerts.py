@@ -56,6 +56,7 @@ KINDS = {   # kind -> (label, on by default, threshold name, default threshold)
     "isp_outage": ("Possible ISP outage (several routers on the same ISP lost that link or went offline together - Network > ISPs)", True, None, None),
     "critical": ("Critical check down (a router can't reach an address it must - Monitoring > Critical checks)", True, "minutes", 2),
     "credential": ("A key or secret TikManager uses elsewhere (ConnectWise, Microsoft, GitHub ...) expires soon or has expired - Admin > Keys & expiry", True, "days", 30),
+    "credential_use": ("A Microsoft app secret TikManager uses was used from an address that isn't TikManager's (Entra sign-in log)", True, None, None),
     "api_key": ("API key used from a new address, refused (expired or from an address it isn't allowed), or about to expire", True, None, None),
     "remote_access": ("Remote access: someone connected from a new address, or their key was used from two places (clears after an hour)", True, None, None),
     "ipam_full": ("IPAM: a subnet passes its alert threshold (set on the subnet, 80% by default), or a DHCP pool passes this", False, "percent", 90),
@@ -205,6 +206,9 @@ class Alerts:
         if k.get("credential", {}).get("on") and creds:
             for cid, title, detail in creds.expiring(k["credential"]["days"]):
                 out[f"cred:{cid}"] = ("credential", None, None, short(title), detail)
+        if k.get("credential_use", {}).get("on") and creds:
+            for cid, title, detail in creds.used_elsewhere():
+                out[f"creduse:{cid}"] = ("credential_use", None, None, short(title), detail)
         keys = getattr(self, "apikeys", None)
         if k.get("api_key", {}).get("on") and keys:
             for kid, what, title, detail in keys.flagged(now):

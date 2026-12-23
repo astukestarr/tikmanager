@@ -417,7 +417,10 @@ CREATE TABLE IF NOT EXISTS cred_dates (               -- when the keys TikManage
   fp TEXT,                                            -- short SHA-256 of the value: a replaced key doesn't keep the old one's dates
   created REAL, expires REAL, never INTEGER NOT NULL DEFAULT 0,
   source TEXT,                                        -- 'auto' (read from the service) / 'manual' (entered)
-  checked_at REAL, error TEXT, note TEXT
+  checked_at REAL, error TEXT, note TEXT,
+  last_ip TEXT, last_use REAL,                        -- Microsoft apps: the newest sign-in with the secret, from Entra's sign-in log
+  odd_ip TEXT, odd_at REAL, odd_ok INTEGER,           -- the newest one NOT from TikManager's own address (odd_ok: it succeeded)
+  use_error TEXT, use_checked REAL                    -- why the sign-in log couldn't be read (permission / licence)
 );
 CREATE TABLE IF NOT EXISTS collectors (               -- Auvik-style network collectors (collectors.py): a per-client agent
   id INTEGER PRIMARY KEY,                             --   installed on a box at the site, scans the LAN and reports to IPAM
@@ -684,6 +687,12 @@ class DB:
                              ("watch", "INTEGER NOT NULL DEFAULT 0"), ("scan", "INTEGER NOT NULL DEFAULT 0"), ("scan_at", "REAL")):
                 if col not in scols:
                     c.execute(f"ALTER TABLE ipam_subnets ADD COLUMN {col} {ddl}")
+        if "cred_dates" in tables:   # 4.42.1: where Microsoft app secrets were last used from
+            ccols = {r[1] for r in c.execute("PRAGMA table_info(cred_dates)")}
+            for col, ddl in (("last_ip", "TEXT"), ("last_use", "REAL"), ("odd_ip", "TEXT"), ("odd_at", "REAL"), ("odd_ok", "INTEGER"),
+                             ("use_error", "TEXT"), ("use_checked", "REAL")):
+                if col not in ccols:
+                    c.execute(f"ALTER TABLE cred_dates ADD COLUMN {col} {ddl}")
         if "api_keys" in tables:   # 4.42: expiry, allowed addresses, new-address and refused-use alerts
             kcols = {r[1] for r in c.execute("PRAGMA table_info(api_keys)")}
             for col, ddl in (("expires", "REAL"), ("allow_ips", "TEXT NOT NULL DEFAULT ''"), ("ips_seen", "TEXT NOT NULL DEFAULT '[]'"),

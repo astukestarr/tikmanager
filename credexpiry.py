@@ -14,6 +14,11 @@ list of every credential TikManager holds, with when it was made and when it exp
 
 A credential is recognised by a short fingerprint of its value, never the value: replace a key and its dates are
 cleared, because they belonged to the old one. Nothing here stores or returns a secret.
+
+Where it was used from: for the Microsoft apps (sign-in, email), Entra's sign-in log records every time the app signed
+in with its secret and from which address. Each hour TikManager reads that log (needs AuditLog.Read.All and an Entra ID
+P1 / P2 licence) and flags any sign-in that didn't come from TikManager's own internet address - a copied secret. The
+other services TikManager uses (ConnectWise, IT Glue, GitHub, UniFi ...) don't offer this through their APIs.
 """
 import hashlib
 import json
@@ -24,12 +29,14 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from version import __version__
 
 UA = f"TikManager/{__version__}"
 CHECK_EVERY = 86400   # read dates from the services once a day
+USE_EVERY = 3600      # read Microsoft's sign-in log every hour
+GRAPH_SIGNINS = "https://graph.microsoft.com/beta/auditLogs/signIns"
 
 # integration kind -> [(secret field, what it is, how its expiry can be read)]
 INTEGRATION_SECRETS = {
@@ -78,6 +85,7 @@ class CredExpiry:
     def __init__(self, db, integ, unifi, settings):
         self.db, self.integ, self.unifi, self.s = db, integ, unifi, settings
         self.lock = threading.Lock()
+        self._own, self._own_at = set(), 0
 
     # --- what TikManager holds ------------------------------------------------------------------------------------
     def _present(self):
@@ -122,6 +130,10 @@ class CredExpiry:
                         "auto": bool(c["method"]), "created": r["created"] if r else None, "expires": exp,
                         "never": bool(r and r["never"]), "source": r["source"] if r else None,
                         "checked_at": r["checked_at"] if r else None, "error": r["error"] if r else None, "note": (r["note"] if r else "") or "",
+                        "watch": c["method"] in ("graph_mail", "graph_signin"),
+                        "last_ip": r["last_ip"] if r else None, "last_use": r["last_use"] if r else None,
+                        "odd_ip": r["odd_ip"] if r else None, "odd_at": r["odd_at"] if r else None, "odd_ok": bool(r and r["odd_ok"]),
+                        "use_error": r["use_error"] if r else None, "use_checked": r["use_checked"] if r else None,
                         "days_left": None if not exp else int((exp - now) // 86400)})
         out.sort(key=lambda x: (x["expires"] is None and not x["never"], x["never"], x["expires"] or 0))
         return out
@@ -193,23 +205,28 @@ class CredExpiry:
                 raise CheckError("This SAS token has no expiry (se=) in it - check it's the whole token.")
             return _ts(st), _ts(se), False
         if m in ("graph_mail", "graph_signin"):
-            if m == "graph_mail":
-                tenant, cid = c["ctx"].get("tenant_id"), c["ctx"].get("client_id")
-            else:
-                tenant, cid = self.s.entra_tenant_id, self.s.entra_client_id
-            return self._graph_secret(tenant, cid, c["value"])
+            return self._graph_secret(*self._graph_app(c), c["value"])
         raise CheckError("TikManager can't read this one's expiry.")
 
-    def _graph_secret(self, tenant, client_id, secret):
+    def _graph_app(self, c):
+        """(tenant, app id) of a Microsoft credential."""
+        if c["method"] == "graph_mail":
+            return c["ctx"].get("tenant_id"), c["ctx"].get("client_id")
+        return self.s.entra_tenant_id, self.s.entra_client_id
+
+    def _graph_token(self, tenant, client_id, secret):
         if not tenant or not client_id:
             raise CheckError("The tenant or app (client) id isn't set.")
         body = urllib.parse.urlencode({"client_id": client_id, "client_secret": secret, "grant_type": "client_credentials",
                                        "scope": "https://graph.microsoft.com/.default"}).encode()
         try:
-            tok = json.loads(self._http(f"https://login.microsoftonline.com/{urllib.parse.quote(tenant)}/oauth2/v2.0/token",
-                                        {"Content-Type": "application/x-www-form-urlencoded"}, body)[0])["access_token"]
+            return json.loads(self._http(f"https://login.microsoftonline.com/{urllib.parse.quote(tenant)}/oauth2/v2.0/token",
+                                         {"Content-Type": "application/x-www-form-urlencoded"}, body)[0])["access_token"]
         except CheckError as e:
             raise CheckError(f"Microsoft didn't accept the secret ({e}) - it may have expired already.") from None
+
+    def _graph_secret(self, tenant, client_id, secret):
+        tok = self._graph_token(tenant, client_id, secret)
         try:
             app = json.loads(self._http(f"https://graph.microsoft.com/v1.0/applications(appId='{urllib.parse.quote(client_id)}')"
                                         "?$select=passwordCredentials", {"Authorization": f"Bearer {tok}"})[0])
@@ -234,6 +251,78 @@ class CredExpiry:
         except (urllib.error.URLError, OSError) as e:
             raise CheckError(f"couldn't reach the service: {getattr(e, 'reason', e)}") from None
 
+    # --- where Microsoft app secrets were used from ----------------------------------------------------------------
+    def own_ips(self):
+        """TikManager's own internet addresses (IPv4 and, if it has one, IPv6), as Microsoft sees them."""
+        if time.time() - self._own_at < 3600 and self._own:
+            return self._own
+        got = set()
+        for url in ("https://1.1.1.1/cdn-cgi/trace", "https://[2606:4700:4700::1111]/cdn-cgi/trace"):
+            try:
+                body = self._http(url, {})[0].decode("utf-8", "replace")
+                got |= {ln[3:].strip() for ln in body.splitlines() if ln.startswith("ip=")}
+            except CheckError:
+                pass
+        if got:
+            self._own, self._own_at = got, time.time()
+        return self._own
+
+    def check_use(self, force=False):
+        """Read each Microsoft app's sign-ins (made with a secret, not a person) since the last look, and remember the
+        newest one, and the newest one that didn't come from TikManager."""
+        own = None
+        for c in self._present():
+            if c["method"] not in ("graph_mail", "graph_signin") or (self.s.dev and str(c["value"]) == "demo"):
+                continue
+            r, fp = self._row(c["id"]), _fp(c["value"])
+            if not force and r and (r["use_checked"] or 0) > time.time() - USE_EVERY + 120:
+                continue
+            own = own if own is not None else self.own_ips()
+            since = max((r["use_checked"] or 0) - 600 if r else 0, time.time() - 7 * 86400)
+            try:
+                tenant, app = self._graph_app(c)
+                tok = self._graph_token(tenant, app, c["value"])
+                when = datetime.fromtimestamp(since, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                q = urllib.parse.urlencode({"$filter": f"appId eq '{app}' and signInEventTypes/any(t: t eq 'servicePrincipal') "
+                                                      f"and createdDateTime ge {when}", "$top": "500"})
+                try:
+                    rows = json.loads(self._http(f"{GRAPH_SIGNINS}?{q}", {"Authorization": f"Bearer {tok}"})[0]).get("value") or []
+                except CheckError as e:
+                    if "403" in str(e):
+                        raise CheckError("Microsoft's sign-in log can't be read: the app needs the Microsoft Graph application permission "
+                                         "AuditLog.Read.All (with admin consent), and the tenant an Entra ID P1 or P2 licence.") from None
+                    raise
+                rows.sort(key=lambda x: x.get("createdDateTime") or "")
+                last = rows[-1] if rows else None
+                odd = [x for x in rows if x.get("ipAddress") and own and x["ipAddress"] not in own]
+                o = odd[-1] if odd else None
+                self.db.run("INSERT OR IGNORE INTO cred_dates (id, fp) VALUES (?,?)", (c["id"], fp))
+                self.db.run("UPDATE cred_dates SET use_checked=?, use_error=NULL" +
+                            (", last_ip=?, last_use=?" if last else "") + (", odd_ip=?, odd_at=?, odd_ok=?" if o else "") + " WHERE id=?",
+                            (time.time(), *((last.get("ipAddress"), _ts(last.get("createdDateTime"))) if last else ()),
+                             *((o["ipAddress"], _ts(o.get("createdDateTime")), int(not (o.get("status") or {}).get("errorCode"))) if o else ()),
+                             c["id"]))
+            except CheckError as e:
+                self.db.run("INSERT OR IGNORE INTO cred_dates (id, fp) VALUES (?,?)", (c["id"], fp))
+                self.db.run("UPDATE cred_dates SET use_checked=?, use_error=? WHERE id=?", (time.time(), str(e)[:300], c["id"]))
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+
+    def used_elsewhere(self, hours=24):
+        """[(id, title, detail)] - a Microsoft app secret used (or tried) from an address that isn't TikManager's."""
+        out, since = [], time.time() - hours * 3600
+        for c in self.list():
+            if not c["odd_at"] or c["odd_at"] < since:
+                continue
+            at = time.strftime("%Y-%m-%d %H:%M", time.localtime(c["odd_at"]))
+            did = "signed in" if c["odd_ok"] else "tried to sign in"
+            out.append((c["id"], f"{c['what']}: {did} from {c['odd_ip']}, not TikManager",
+                        f"Microsoft's sign-in log shows the app behind TikManager's {c['what']} {did} with its secret from {c['odd_ip']} at "
+                        f"{at} - TikManager's own address is {', '.join(sorted(self.own_ips())) or 'unknown'}. If nothing else of yours "
+                        "uses this app, its secret has been copied: in Microsoft Entra (App registrations > Certificates & secrets) "
+                        f"delete that secret, make a new one, and save it in {c['where']}."))
+        return out
+
     # --- alerts + background --------------------------------------------------------------------------------------
     def expiring(self, days):
         """[(id, title, detail)] for credentials expiring within `days`, or expired."""
@@ -253,9 +342,10 @@ class CredExpiry:
         def loop():
             time.sleep(120)
             while True:
-                try:
-                    self.check_all()
-                except Exception:  # noqa: BLE001
-                    traceback.print_exc()
+                for job in (self.check_all, self.check_use):
+                    try:
+                        job()
+                    except Exception:  # noqa: BLE001
+                        traceback.print_exc()
                 time.sleep(3600)   # check_all itself only re-reads each credential once a day
         threading.Thread(target=loop, daemon=True, name="credexpiry").start()

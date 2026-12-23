@@ -3,6 +3,18 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.2 - 2026-12-22
+
+- **Microsoft app secrets: where they're used from.** For the Microsoft apps TikManager signs in with (Microsoft sign-in,
+  and email through Microsoft 365), TikManager now reads Microsoft's sign-in log every hour and shows on Admin > Keys &
+  expiry the address each app last signed in from. If the app's secret is used - or tried - from any address other than
+  TikManager's own, you get a new alert, **A Microsoft app secret was used from an address that isn't TikManager's**:
+  the secret has probably been copied, so replace it. This needs the Microsoft Graph application permission
+  **AuditLog.Read.All** (with admin consent) on the app and an Entra ID P1 or P2 licence; without them the page says so
+  and nothing else changes. If something else of yours also uses the same app, give TikManager its own app.
+- Other services TikManager uses (ConnectWise, IT Glue, GitHub, UniFi ...) don't say through their APIs where a key was
+  used from, so this check is Microsoft-only.
+
 ## 4.42.0-beta.1 - 2026-12-22
 
 Keep track of API keys - the ones other systems use to reach TikManager, and the ones TikManager uses to reach other

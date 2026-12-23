@@ -3510,7 +3510,10 @@ async function adminKeys(d) {
         <td class="small nowrap">${c.never ? "never" : day(c.expires) || `<span class="muted">not known</span>`}</td>
         <td>${state(c)}</td>
         <td class="small">${c.source === "auto" ? `read from the service ${c.checked_at ? ago(c.checked_at) : ""}` : c.source === "manual" ? "entered by you" : c.auto ? "not read yet" : "the service can't say - enter it"}
-          ${c.error ? `<div class="small status err">${esc(c.error)}</div>` : ""}</td>
+          ${c.error ? `<div class="small status err">${esc(c.error)}</div>` : ""}
+          ${c.watch ? (c.odd_at && Date.now() / 1000 - c.odd_at < 7 * 86400 ? `<div class="small status err">${c.odd_ok ? "Signed in" : "Tried to sign in"} from <span class="mono">${esc(c.odd_ip)}</span> ${ago(c.odd_at)} - not TikManager</div>` : "")
+            + (c.last_use ? `<div class="small muted">Last used from <span class="mono">${esc(c.last_ip || "?")}</span> ${ago(c.last_use)}</div>` : "")
+            + (c.use_error ? `<div class="small muted">${esc(c.use_error)}</div>` : "") : ""}</td>
         <td><button class="btn small" type="button" data-credit="${esc(c.id)}">${c.source === "manual" || !c.auto ? "Set dates" : "Override"}</button></td>
       </tr>`).join("")}</tbody></table></div>` : `<p class="muted">TikManager isn't holding any keys for other services yet - they appear here as you set up integrations.</p>`}</div>`;
   const msg = (m, ok) => { const e = $("crStatus"); if (e) { e.textContent = m; e.className = `status ${ok ? "ok" : "err"}`; } };
