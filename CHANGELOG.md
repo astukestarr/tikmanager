@@ -3,6 +3,16 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.13 - 2026-12-22
+
+- **Log forwarding: better guidance per service.** The hints under "Where the logs go" now follow each vendor's own
+  syslog setup guide, with a link to it: Arctic Wolf (the sensor, port 514, UDP or TCP), Huntress Managed SIEM (turn
+  on the syslog collector, match its protocol, keep the port to itself, no TLS) and Fluency (the local Fluency
+  Collector on UDP / TCP 514, not the cloud endpoint). Omniviz doesn't publish its settings, so the hint says to ask
+  them. The defaults (port 514, syslog over UDP) suit all of them.
+- Fix: editing a log destination always showed "Syslog over UDP" as its format, so saving a CEF destination
+  without noticing switched it back to plain syslog. The saved format is now shown.
+
 ## 4.42.0-beta.12 - 2026-12-22
 
 - Fix (dev mode only - real routers aren't affected): after a simulated RouterBOARD firmware upgrade and reboot, that

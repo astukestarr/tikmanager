@@ -8345,9 +8345,10 @@ async function logFwdForm(meta, f) {
         <label class="field">Service <select id="lfProd">${Object.entries(meta.products).map(([k, v]) => `<option value="${k}" ${k === st.product ? "selected" : ""}>${esc(v.name)}</option>`).join("")}</select></label>
         <label class="field">Collector IP address <input id="lfHost" maxlength="45" value="${esc(v.host || "")}" placeholder="e.g. 10.0.10.25"></label>
         <label class="field">Port <input id="lfPort" type="number" min="1" max="65535" value="${+v.port || 514}"></label>
-        <label class="field">Format <select id="lfFmt">${Object.entries(meta.formats).map(([k, v]) => `<option value="${k}" ${k === v.format ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+        <label class="field">Format <select id="lfFmt">${Object.entries(meta.formats).map(([k, label]) => `<option value="${k}" ${k === v.format ? "selected" : ""}>${esc(label)}</option>`).join("")}</select></label>
         <label class="field">Name <input id="lfName" maxlength="80" value="${esc(v.name || "")}" placeholder="${esc(p.name)}"></label>
-      </div><p class="small muted">Point it at ${esc(p.hint)} Logs travel unencrypted, so send them to a collector on the client's own network or over a VPN - not across the internet.</p></div>
+      </div><p class="small muted">Point it at ${esc(p.hint)}${p.docs ? ` <a href="${esc(p.docs)}" target="_blank" rel="noopener noreferrer">Their setup guide</a>.` : ""}
+        Logs travel unencrypted, so send them to a collector on the client's own network or over a VPN - not across the internet.</p></div>
       <div class="card"><h2>2. Which routers</h2>
         <label class="chk"><input type="checkbox" id="lfAll" ${st.all ? "checked" : ""}> All of this client's routers - routers adopted later are added by themselves</label>
         ${st.all ? "" : cands.length ? `<div class="lf-routers">${cands.map((d) => `<label class="chk"><input type="checkbox" data-lfdev="${d.id}" ${st.ids.has(d.id) ? "checked" : ""}> ${esc(d.name)}${d.online ? "" : ` <span class="muted small">(offline - set up when it's back)</span>`}</label>`).join("")}</div>` : `<p class="muted">This client has no approved routers yet.</p>`}</div>

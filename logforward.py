@@ -27,13 +27,26 @@ class LogFwdError(ValueError):
 
 
 # product -> (name, what to point it at). Ports are the usual default; the collector's own setting wins.
+# key -> (name, where to point it, the vendor's setup guide or ""). Ports / formats checked against each vendor's own
+# syslog guides (Dec 2026): all take plain syslog on 514, UDP or TCP - the form's defaults (514, syslog over UDP) fit.
 PRODUCTS = {
-    "arcticwolf": ("Arctic Wolf", "the Arctic Wolf sensor on the client's network (its LAN address). Ask Arctic Wolf to add the router as a syslog log source."),
-    "huntress": ("Huntress Managed SIEM", "the Huntress syslog collector the client's network sends to - check its address and port in the Huntress portal."),
-    "crowdstrike": ("CrowdStrike Falcon (LogScale / Next-Gen SIEM)", "the Falcon LogScale Collector, with a syslog source listening on the port you give here."),
-    "fluency": ("Fluency", "the Fluency collector for this client - check its address and port in Fluency."),
-    "omniviz": ("Omniviz", "the Omniviz collector for this client - check its address, port and format with Omniviz."),
-    "other": ("Another syslog server / SIEM", "any syslog collector: Graylog, Wazuh, Splunk, Sentinel's syslog forwarder ..."),
+    "arcticwolf": ("Arctic Wolf", "the Arctic Wolf sensor on the client's network (its LAN address), port 514 - UDP, or TCP if you pick a TCP "
+                   "format. Ask Arctic Wolf (your Concierge Security Team) to add the router as a syslog log source.",
+                   "https://docs.arcticwolf.com/en/active-response-log-forwarding-and-security-monitoring/syslog-forwarding/syslog-integrations/configure-generic-syslog-configuration"),
+    "huntress": ("Huntress Managed SIEM", "the Huntress syslog collector at the client (turn it on in Huntress: SIEM > Source Management > "
+                 "Enable Syslog Collector) - the LAN address of the machine it runs on, port 514 unless you set another. It must listen on "
+                 "the same protocol you pick here (a TCP-only collector ignores UDP), be the only program on that port, and allow the port "
+                 "through that machine's firewall. Huntress doesn't accept encrypted (TLS) syslog.",
+                 "https://support.huntress.io/hc/en-us/articles/32270678960531-Collecting-Syslog-Sources-with-Huntress-SIEM"),
+    "crowdstrike": ("CrowdStrike Falcon (LogScale / Next-Gen SIEM)", "the Falcon LogScale Collector on the client's network, with a syslog "
+                    "source listening on the port and protocol you give here (UDP or TCP).", ""),
+    "fluency": ("Fluency", "the Fluency Collector on the client's network (its LAN address) - it listens on UDP and TCP 514 by default; "
+                "see or add ports in Fluency under Collectors > the collector's gear > Syslog Ports. Send to the local collector, not "
+                "straight to Fluency's cloud (that wants encrypted TLS syslog).",
+                "https://manual.fluencysecurity.com/collector/syslog/"),
+    "omniviz": ("Omniviz", "the Omniviz collector for this client. Omniviz doesn't publish its syslog settings - ask them for the "
+                "collector's address, port and format (plain syslog to port 514 over UDP is the usual).", ""),
+    "other": ("Another syslog server / SIEM", "any syslog collector: Graylog, Wazuh, Splunk, Sentinel's syslog forwarder ...", ""),
 }
 FORMATS = {
     "syslog-udp": "Syslog over UDP (works everywhere)",

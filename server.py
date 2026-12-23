@@ -2534,7 +2534,7 @@ class Handler(BaseHTTPRequestHandler):
             self.require(tech=True)
             rows = db.q("SELECT f.*, o.name AS org FROM log_forwards f JOIN orgs o ON o.id = f.org_id ORDER BY o.name, f.name")
             return self.json({"forwards": [self.logfwd_row(r) for r in rows],
-                              "products": {k: {"name": v[0], "hint": v[1]} for k, v in logforward.PRODUCTS.items()},
+                              "products": {k: {"name": v[0], "hint": v[1], "docs": v[2]} for k, v in logforward.PRODUCTS.items()},
                               "formats": logforward.FORMATS, "groups": {k: v[0] for k, v in logforward.GROUPS.items()},
                               "default_groups": logforward.DEFAULT_GROUPS, "default_ident": logforward.DEFAULT_IDENT})
         if m := re.fullmatch(r"/api/log-forwards/(\d+)", path):
