@@ -46,6 +46,7 @@ import osmshapes
 from maptiles import MapTiles, TileError
 from ipam import Ipam, IpamError, FIELD_KINDS
 from ipamreq import IpRequests
+import reports as reportlib
 from ipsecbuild import IpsecBuilds, IpsecError
 from mplsbuild import MplsBuilds, MplsCores, MplsError
 from dualwan import DualWanBuilds, DualWanError
@@ -77,7 +78,7 @@ import hoststat
 from devkind import kind as device_kind, KINDS as DEVICE_KINDS
 from routerlogs import RouterLogs, SEVERITIES as LOG_SEVERITIES
 from webhooks import FORMATS as WEBHOOK_FORMATS, PLACEHOLDERS as WEBHOOK_PLACEHOLDERS, WebhookError, Webhooks
-from alerts import Alerts
+from alerts import Alerts, KINDS as ALERT_KINDS
 from scriptlib import LibraryError, ScriptLibrary, secrets as script_secrets
 from mikrotikdocs import DocsError, MikrotikDocs
 import vpninv
@@ -162,6 +163,9 @@ tunnels = Tunnels(db, settings, wg)   # live per-router tunnel bandwidth (the Tu
 poller = Poller(db, settings, KEY)
 thumbs = Thumbs(settings.data_dir)
 brand = Branding(db, settings.data_dir)
+reportgen = reportlib.Reports(db, brand)   # Reports page: PDF / Excel / CSV
+reportlib.KINDS.update({k: v[0].split(" (")[0] for k, v in ALERT_KINDS.items()})
+REPORT_SLOTS = threading.BoundedSemaphore(2)   # big reports take seconds: at most two built at once
 poller.thumbs = thumbs
 backups = Backups(db, settings, Vault(KEY, dev=settings.dev), poller.client)
 sysconf = AppSettings(db, backups.vault, settings)   # Admin > Settings values over the settings-file defaults
@@ -3198,6 +3202,42 @@ class Handler(BaseHTTPRequestHandler):
                 extra = [int(x) for x in str(r.pop("extra_orgs", "") or "").split(",") if x]   # every client this user may see
                 r["org_ids"] = ([r["org_id"]] + [o for o in extra if o != r["org_id"]]) if r["org_id"] else extra
             return self.json(rows)
+        if path == "/api/reports":   # the Reports page: which reports this person may run
+            s = self.require()
+            admin = self.can(s, "settings")
+            return self.json({"reports": [{"id": r[0], "title": r[1], "about": r[2], "period": r[3]} for r in reportlib.REPORTS
+                                          if not r[4] or admin],
+                              "periods": reportlib.PERIODS, "client": s["kind"] == "client"})
+        if m := re.fullmatch(r"/api/reports/([a-z]+)", path):   # ?org=&period=&from=&to=&format=json|pdf|xlsx|csv&paper=letter|a4
+            s = self.require()
+            rid = m.group(1)
+            if rid not in reportlib.BY_ID:
+                raise HttpError(404, "Not found.")
+            if reportlib.BY_ID[rid][4]:
+                self.require(tech=True, admin=True)   # the audit log: administrators (settings), as on Admin > Audit
+            if s["kind"] == "client" and rid == "ipam":
+                self.require_ipam()   # only where IPAM is turned on for them
+            if s["kind"] == "client":   # client users: only the organization they're looking at
+                org = self.active_org(s) or (s.get("org_ids") or [s["org_id"]])[0]
+                if not org:
+                    raise HttpError(403, "Your account isn't linked to an organization.")
+            else:
+                org = int(q["org"]) if str(q.get("org") or "").isdigit() else None
+            fmt = q.get("format") or "json"
+            if not REPORT_SLOTS.acquire(timeout=30):
+                raise HttpError(503, "Other reports are being made right now - try again in a moment.")
+            try:
+                rep = reportgen.build(rid, org, q.get("period") or "last-month", q.get("from"), q.get("to"))
+                if fmt == "json":
+                    return self.json(reportlib.preview(rep))
+                data, ctype, ext = reportlib.render(rep, fmt, "a4" if q.get("paper") == "a4" else "letter")
+            except reportlib.ReportError as e:
+                raise HttpError(400, str(e)) from None
+            finally:
+                REPORT_SLOTS.release()
+            how = "inline" if fmt == "pdf" and q.get("open") == "1" else "attachment"   # Open PDF: show it in the browser
+            return self.send(200, data, ctype, headers=[("Content-Disposition", f'{how}; filename="{rep["file"]}.{ext}"'),
+                                                        ("Cache-Control", "no-store")])
         if path == "/api/audit":
             s = self.require(tech=True, admin=True)
             return self.json(db.q("SELECT ts, user, action, target, ip, detail FROM audit ORDER BY id DESC LIMIT 500"))

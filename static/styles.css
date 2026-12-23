@@ -1330,3 +1330,12 @@ pre.cfg .rw-hit { background: var(--accent-soft); font-weight: 700; }
 .lf-routers, .lf-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 16px; margin: 8px 0; }
 .field.inline { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
 .field.inline input { width: 110px; }
+
+/* Reports page */
+.rp-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-top: 14px; }
+.rp-item { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); cursor: pointer; }
+.rp-item input { position: absolute; opacity: 0; pointer-events: none; }
+.rp-item.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.rp-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.rp-form .field { margin: 0; min-width: 160px; }
+td.rp-good { color: var(--good); font-weight: 600; } td.rp-warn { color: var(--warn); font-weight: 600; } td.rp-bad { color: var(--bad); font-weight: 600; }

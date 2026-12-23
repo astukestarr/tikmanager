@@ -3,6 +3,23 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.42.0-beta.8 - 2026-12-22
+
+- **Reports (new page in the sidebar): PDF, Excel and CSV.** Pick a report, a period (last month, this month, the last
+  7 / 30 / 90 days or your own dates) and the customer at the top (or all customers), then preview it or download it.
+  - **Client summary** - the month at a glance to send a client: availability, outages, alerts, backups, routers that
+    need a security update or are behind on RouterOS, routers without a recent backup.
+  - **Router inventory**, **Availability** (uptime %, outages, time down, latency and loss per router),
+    **Alerts**, **Backups**, **Updates & security** (CVEs, firmware, discontinued models and suggested replacements),
+    **IP address usage** and **Changes** (the audit log - administrators only).
+  - PDFs carry your company name and accent colour (Admin > Branding), on Letter or A4 paper, with page numbers.
+    Excel files have a Summary sheet and one sheet per table, with filters and coloured good / warning / bad cells.
+  - Client users can run the reports for their own organization (IP address usage only where IPAM is on for them).
+  - Everything is made on your server; nothing is sent anywhere.
+- **Fixed: a router coming back online wasn't always recorded** (since 1.46.1), so a router's uptime bar could show it
+  as down after an outage it had recovered from. New outages are recorded properly; for earlier ones, the reports take
+  the time TikManager next measured the router as the time it came back.
+
 ## 4.42.0-beta.7 - 2026-12-22
 
 - **IP address requests (IPAM > Requests).** People who can't change IPAM themselves - your clients' users (where

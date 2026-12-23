@@ -278,6 +278,7 @@ class Poller:
 
     def poll_one(self, d):
         now = time.time()
+        was_online = bool(d["online"])   # d is re-read further down (after online=1 is saved), so remember it now
         try:
             st = self.client(d).status()
         except RouterError as e:
@@ -411,7 +412,7 @@ class Poller:
                 self.db.event(d["id"], d["org_id"], "flagged", "RouterOS flagged this router as possibly compromised (device-mode)")
             self.db.run("UPDATE devices SET dm_mode=?, dm_flagged=?, dm_info=?, dm_checked=? WHERE id=?",
                         ((dm or {}).get("mode"), 1 if dm and dm["flagged"] else 0, json.dumps(dm) if dm else None, now, d["id"]))
-        if not d["online"]:
+        if not was_online:
             self.db.event(d["id"], d["org_id"], "online", f"RouterOS {st['version']}, up {st['uptime']}")
         # product picture: matched once (retried daily if MikroTik's catalog had no match)
         if self.thumbs and not d.get("thumb_slug") and now - (d.get("thumb_tried") or 0) > 86400:

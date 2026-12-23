@@ -3886,6 +3886,62 @@ async function adminSystem() {
   });
 }
 
+// --- Reports: client-ready PDF / Excel / CSV built on the server (reports.py, pdfgen.py, xlsxgen.py) ---------------------
+const REPORT_PERIODS = { "last-month": "Last month", "this-month": "This month so far", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", custom: "Pick dates" };
+async function reportsPage() {
+  const r = await api("/api/reports");
+  let pick = sessionStorage.getItem("tm.report") || "summary";
+  if (!r.reports.some((x) => x.id === pick)) pick = r.reports[0].id;
+  const who = r.client ? "" : appOrg ? (document.querySelector("#custWrap select option:checked")?.textContent || "the chosen customer") : "all customers";
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;   // local, not UTC
+  const today = ymd(new Date()), monthAgo = ymd(new Date(Date.now() - 30 * 864e5));
+  $("main").innerHTML = `<h1>Reports</h1>
+    <p class="muted">Reports to send a client or keep: a PDF to read, an Excel workbook (one sheet per table, with filters) or a CSV.
+      ${r.client ? "" : `They cover <b>${esc(who)}</b> - pick a customer at the top for one client's report.`}</p>
+    <div class="rp-list">${r.reports.map((x) => `<label class="rp-item${x.id === pick ? " on" : ""}"><input type="radio" name="rpPick" value="${esc(x.id)}" ${x.id === pick ? "checked" : ""}>
+      <b>${esc(x.title)}</b><span class="small muted">${esc(x.about)}</span></label>`).join("")}</div>
+    <div class="card"><div class="rp-form">
+      <label class="field" id="rpPerWrap">Period <select id="rpPer">${r.periods.map((p) => `<option value="${p}">${esc(REPORT_PERIODS[p] || p)}</option>`).join("")}</select></label>
+      <label class="field rp-dates hidden">From <input type="date" id="rpFrom" value="${monthAgo}"></label>
+      <label class="field rp-dates hidden">To <input type="date" id="rpTo" value="${today}"></label>
+      <label class="field">Paper (PDF) <select id="rpPaper"><option value="letter">Letter</option><option value="a4">A4</option></select></label>
+    </div>
+    <div class="actions"><button class="btn" type="button" id="rpShow">Preview</button>
+      <a class="btn" id="rpOpen" target="_blank" rel="noopener">Open PDF</a><a class="btn primary" id="rpPdf" download>Download PDF</a><a class="btn" id="rpXlsx" download>Download Excel</a><a class="btn" id="rpCsv" download>Download CSV</a>
+      <span class="status" id="rpStatus"></span></div></div>
+    <div id="rpOut"></div>`;
+  $("rpPer").value = sessionStorage.getItem("tm.reportPeriod") || "last-month";
+  const params = (fmt) => {
+    const p = new URLSearchParams({ period: $("rpPer").value, format: fmt, paper: $("rpPaper").value });
+    if ($("rpPer").value === "custom") { p.set("from", $("rpFrom").value); p.set("to", $("rpTo").value); }
+    if (appOrg && (me.kind !== "client" || (me.orgs || []).length > 1)) p.set("org", appOrg);
+    return p;
+  };
+  const sync = () => {
+    pick = document.querySelector("[name=rpPick]:checked").value; sessionStorage.setItem("tm.report", pick); sessionStorage.setItem("tm.reportPeriod", $("rpPer").value);
+    document.querySelectorAll(".rp-item").forEach((x) => x.classList.toggle("on", x.querySelector("input").checked));
+    const usesPeriod = r.reports.find((x) => x.id === pick).period;
+    $("rpPerWrap").classList.toggle("hidden", !usesPeriod);
+    document.querySelectorAll(".rp-dates").forEach((x) => x.classList.toggle("hidden", !usesPeriod || $("rpPer").value !== "custom"));
+    for (const [id, fmt] of [["rpPdf", "pdf"], ["rpXlsx", "xlsx"], ["rpCsv", "csv"]]) $(id).href = `/api/reports/${pick}?${params(fmt)}`;
+    $("rpOpen").href = `/api/reports/${pick}?${params("pdf")}&open=1`;
+  };
+  document.querySelectorAll("[name=rpPick]").forEach((x) => x.addEventListener("change", () => { sync(); $("rpOut").innerHTML = ""; }));
+  ["rpPer", "rpFrom", "rpTo", "rpPaper"].forEach((id) => $(id).addEventListener("change", sync));
+  sync();
+  $("rpShow").addEventListener("click", async () => {
+    $("rpStatus").textContent = "Making the report…"; $("rpStatus").className = "status";
+    let rep; try { rep = await api(`/api/reports/${pick}?${params("json")}`.replace(/&org=[^&]*/, "")); } catch (e) { $("rpStatus").textContent = e.message; $("rpStatus").className = "status err"; return; }
+    $("rpStatus").textContent = "";
+    $("rpOut").innerHTML = `<div class="card"><h2>${esc(rep.title)}</h2><p class="muted">${esc(rep.subtitle)} · ${esc(rep.generated)}</p>
+      ${rep.sections.map((s) => `${s.title ? `<h3>${esc(s.title)}</h3>` : ""}${s.text ? `<p class="muted">${esc(s.text)}</p>` : ""}
+        ${s.kpis ? `<div class="tiles">${s.kpis.map((k) => `<div class="tile ${esc(k.level || "")}"><div class="v v-text">${esc(k.value)}</div><div class="l">${esc(k.label)}</div></div>`).join("")}</div>` : ""}
+        ${s.columns ? (s.rows.length ? `<div class="table-wrap"><table><thead><tr>${s.columns.map((c) => `<th${c.align === "right" ? ' class="num"' : ""}>${esc(c.label)}</th>`).join("")}</tr></thead><tbody>
+          ${s.rows.map((row) => `<tr>${row.map((c, i) => `<td class="${s.columns[i]?.align === "right" ? "num " : ""}${c.level ? "rp-" + esc(c.level) : ""}">${esc(c.v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+          ${s.more ? `<p class="small muted">… and ${s.more} more rows in the downloads.</p>` : ""}` : `<p class="muted">${esc(s.empty || "Nothing to show.")}</p>`) : ""}`).join("")}</div>`;
+  });
+}
+
 async function audit() {
   const rows = await api("/api/audit");
   $("main").innerHTML = `<h1>Audit log</h1><p class="muted">Every sign-in and change, newest first (last 500).</p>
@@ -9567,6 +9623,7 @@ async function tunnelsView() {
 }
 
 const NAV_ICONS = {
+"reports": "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M6 3h9l4 4v14H6z\"/><path d=\"M9 17v-3M12 17v-6M15 17v-4\"/></svg>",
 "dashboard": "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"9\" rx=\"1.5\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"5\" rx=\"1.5\"/><rect x=\"14\" y=\"12\" width=\"7\" height=\"9\" rx=\"1.5\"/><rect x=\"3\" y=\"16\" width=\"7\" height=\"5\" rx=\"1.5\"/></svg>",
 "routers": "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"2.5\" y=\"13\" width=\"19\" height=\"7\" rx=\"2\"/><path d=\"M6.5 16.5h.01M10 16.5h.01M8 13l-2-6M16 13l2-6M5 7.5a1.5 1.5 0 1 0 0-.01M19 7.5a1.5 1.5 0 1 0 0-.01\"/></svg>",
 "sites": "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"5\" r=\"2.5\"/><circle cx=\"5\" cy=\"19\" r=\"2.5\"/><circle cx=\"19\" cy=\"19\" r=\"2.5\"/><path d=\"M12 7.5v4M12 11.5 5 16.5M12 11.5l7 5\"/></svg>",
@@ -9964,6 +10021,7 @@ const NAV = [
   { link: "/ipam", label: "IPAM", icon: "subnets", who: "ipam" },   // its own workspace; near the top for people who mostly use it
   { view: "wizards", label: "Router Wizard", icon: "wizards", who: "tech" },
   { view: "diag", label: "Diagnostics", icon: "diag", who: "tech" },
+  { view: "reports", label: "Reports", icon: "reports" },
   { group: "Devices", icon: "routers", count: "devices", items: [
     { view: "routers", label: "All devices", count: "devices" }, { view: "routers", arg: "ap", label: "Access points", count: "ap" },
     { view: "routers", arg: "router", label: "Routers", count: "router" }, { view: "routers", arg: "switch", label: "Switches", count: "switch" },
@@ -10147,7 +10205,7 @@ async function refreshNavCounts() {
   } catch (e) { return; }
   renderNav();
 }
-const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, gwmaster: gatewayMasterPage, gwtunnel: gwTunnelWizard, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, logfwd: logFwdView, bgpwiz: bgpWizView, ospfwiz: ospfWizView, filterwiz: filterWizView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
+const VIEWS = { isps: ispsPage, checks: checksPage, messages: messagesPage, health: healthPage, cellular: cellularPage, wifi: wifiPage, gateways: gatewaysPage, gateway: gatewayPage, gwmaster: gatewayMasterPage, gwtunnel: gwTunnelWizard, compliance: compliancePage, blocking: blockingPage, vulns: vulnsPage, unifi: unifiPage, dashboard, routers, sites, subnets: subnetsPage, discovered: discoveredPage, security: securityPage, logs: logsPage, alerts: alertsPage, tasks: tasksView, vpns: vpnsView, vpn: vpnView, wizards: wizardsLanding, wgbuild: wgbuildView, ipsec: ipsecView, mpls: mplsView, mplscore: mplsCoreView, dualwan: dualWanView, logfwd: logFwdView, bgpwiz: bgpWizView, ospfwiz: ospfWizView, filterwiz: filterWizView, diag: diagView, upgrades: upgradesView, backups: backupsView, clients, users, audit, reports: reportsPage, billing: billingPage, tunnels: tunnelsView, admin: (tab) => admin(tab || undefined) };
 let navSeq = 0;   // bumped on every go(); a page load that finishes after a newer go() is stale and must not arm its auto-refresh
 async function go(v, arg) {
   const seq = ++navSeq;
