@@ -20,7 +20,7 @@ status() {   # state, detail
 }
 
 [[ -f "$REQ" && ! -L "$REQ" ]] || exit 0
-read -r ACTION PORT ID < <(head -c 80 -- "$REQ" | tr -dc 'a-z0-9 \n' | head -1) || true
+read -r ACTION PORT ID < <(timeout 5 runuser -u tikmanager -- head -c 80 -- "$REQ" 2>/dev/null | tr -dc 'a-z0-9 \n' | head -1) || true
 rm -f -- "$REQ"
 ID=${ID:0:32}
 if ! [[ "${PORT:-}" =~ ^[0-9]{1,5}$ ]] || (( PORT < 1 || PORT > 65535 )); then

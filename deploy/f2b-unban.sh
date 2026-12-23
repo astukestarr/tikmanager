@@ -9,7 +9,7 @@ REQ=/var/lib/tikmanager/unban-request
 STATE=/var/lib/tikmanager-update
 install -d -m 0750 -o root -g tikmanager "$STATE"
 [[ -f "$REQ" && ! -L "$REQ" ]] || exit 0
-read -r ACTION IP ID < <(head -c 120 -- "$REQ" | tr -dc 'a-zA-Z0-9.:_ \n-' | head -1) || true
+read -r ACTION IP ID < <(timeout 5 runuser -u tikmanager -- head -c 120 -- "$REQ" 2>/dev/null | tr -dc 'a-zA-Z0-9.:_ \n-' | head -1) || true
 rm -f -- "$REQ"
 ACTION=${ACTION:-list}; IP=${IP:-}; ID=${ID:0:32}
 RESULT="ok"; DETAIL=""

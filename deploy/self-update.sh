@@ -56,7 +56,7 @@ REPO=${REPO:-astukestarr/tikmanager}
 # else the newest release
 VER="${1:-}"
 FROM_WEB=0
-if [[ -z "$VER" && -f "$REQ" && ! -L "$REQ" ]]; then VER=$(head -c 24 -- "$REQ" | tr -dc '0-9a-z.-'); FROM_WEB=1; fi
+if [[ -z "$VER" && -f "$REQ" && ! -L "$REQ" ]]; then VER=$(timeout 5 runuser -u tikmanager -- head -c 24 -- "$REQ" 2>/dev/null | tr -dc '0-9a-z.-'); FROM_WEB=1; fi
 rm -f -- "$REQ"
 # version sort key: 1.2.3-beta.1 < 1.2.3-beta.2 < 1.2.3 (a release comes after its betas)
 VKEY='import re,sys

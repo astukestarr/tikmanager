@@ -345,6 +345,35 @@ def new_ticket(user_id, enroll=False):
     return t
 
 
+
+# Authenticator secrets are sealed with the vault like every other secret: a copied database alone doesn't give anyone
+# the second factor. Stored as "vault1:<base64>", bound to the user's id; older plain ones still work until sealed.
+TOTP_SEALED = "vault1:"
+
+
+def seal_totp(uid, secret):
+    blob, enc = backups.vault.seal(secret.encode(), f"totp:{uid}")
+    return secret if enc == "none" else TOTP_SEALED + base64.b64encode(blob).decode()
+
+
+def open_totp(uid, stored):
+    if not stored or not stored.startswith(TOTP_SEALED):
+        return stored
+    try:
+        return backups.vault.open(base64.b64decode(stored[len(TOTP_SEALED):]), "aes-gcm", f"totp:{uid}").decode()
+    except Exception:  # noqa: BLE001 - unreadable (master key replaced): no code will match; an admin resets MFA
+        traceback.print_exc()
+        return None
+
+
+def seal_totp_secrets():
+    """Seal authenticator secrets still stored the old way. Runs once, a while after start-up, so a version the
+    updater has to roll back never finds secrets it can't read."""
+    if not backups.vault.available:
+        return
+    for r in db.q("SELECT id, totp_secret FROM users WHERE totp_secret IS NOT NULL AND totp_secret NOT LIKE ?", (TOTP_SEALED + "%",)):
+        db.run("UPDATE users SET totp_secret=? WHERE id=? AND totp_secret=?", (seal_totp(r["id"], r["totp_secret"]), r["id"], r["totp_secret"]))
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "TikManager"
     sys_version = ""
@@ -467,6 +496,13 @@ class Handler(BaseHTTPRequestHandler):
     def client_perms(self, s):
         """The client (customer) permission set of a signed-in client user; empty for technicians."""
         return client_roles.perms(s.get("role")) if s.get("kind") == "client" else set()
+
+    def within_own(self, s, role_id):
+        """Whether a technician holds every permission of a role (administrators: always; no access: always)."""
+        if roles.is_admin(s) or role_id in (ROLE_NONE, "", None):
+            return True
+        r = roles.get(str(role_id))
+        return bool(r) and set(r["perms"]) <= roles.perms(s)
 
     def client_can(self, s, perm):
         return s.get("kind") == "client" and perm in client_roles.perms(s.get("role"))
@@ -5232,6 +5268,8 @@ class Handler(BaseHTTPRequestHandler):
             b = self.body()
             if not roles.is_admin(s) and set(b.get("perms") or []) - roles.perms(s):
                 raise HttpError(403, "You can only give a role permissions you have yourself.")
+            if b.get("id") and not self.within_own(s, b["id"]):   # nor rewrite a role broader than yours (and everyone on it)
+                raise HttpError(403, "You can only change a role whose permissions you all have yourself.")
             try:
                 r = roles.save(b, s["email"])
             except ValueError as e:
@@ -5240,6 +5278,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"ok": True, "role": r})
         if m := re.fullmatch(r"/api/roles/([\w-]+)/delete", path):
             s = self.require(tech=True, perm="techs")
+            if not self.within_own(s, m.group(1)):
+                raise HttpError(403, "You can only delete a role whose permissions you all have yourself.")
             try:
                 roles.delete(m.group(1))
             except ValueError as e:
@@ -5265,6 +5305,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/roles/default":   # {role}: what new Microsoft sign-ins get
             s = self.require(tech=True, perm="techs")
             rid = str(self.body().get("role") or "")
+            if not self.within_own(s, rid):   # new sign-ins would get more than whoever chose it has
+                raise HttpError(403, "You can only make a role the default if you have all its permissions yourself.")
             try:
                 roles.set_default(rid)
             except ValueError as e:
@@ -5438,6 +5480,12 @@ class Handler(BaseHTTPRequestHandler):
             if u["kind"] == "tech":
                 if role != ROLE_NONE and not roles.get(role):
                     raise HttpError(400, "No such role.")
+                if not self.can(s, "techs"):
+                    raise HttpError(403, f"Your role doesn't allow this - it needs: {PERM_LABEL['techs']}.")
+                # The 'techs' permission manages technicians, it doesn't make an administrator: a role you hand out (to
+                # yourself too) has only permissions you hold, and nobody broader than you is moved.
+                if not self.within_own(s, role) or not self.within_own(s, u["role"]):
+                    raise HttpError(403, "You can only give or change roles whose permissions you all have yourself.")
                 if (role == ROLE_ADMIN or u["role"] == ROLE_ADMIN) and not roles.is_admin(s):
                     raise HttpError(403, "Only administrators can make someone an administrator, or change an administrator's role.")
                 if u["email"] == s["email"] and role != ROLE_ADMIN and roles.is_admin(s):
@@ -5588,7 +5636,7 @@ class Handler(BaseHTTPRequestHandler):
             if not p["enroll_secret"]:
                 raise HttpError(400, "MFA is already set up for this account.")
             return self.json({"secret": p["enroll_secret"], "uri": totp_uri(p["enroll_secret"], u["email"])})
-        secret = p["enroll_secret"] or u["totp_secret"]
+        secret = p["enroll_secret"] or open_totp(u["id"], u["totp_secret"])
         code = "".join(ch for ch in str(b.get("code") or "") if ch.isdigit())
         with pending_lock:   # a code works once: one seen over a shoulder or through a phishing proxy can't be replayed
             for k in [k for k, t in used_codes.items() if now() - t > 120]:
@@ -5611,7 +5659,7 @@ class Handler(BaseHTTPRequestHandler):
             pending_logins.pop(str(b.get("ticket")), None)
             used_codes[(u["id"], code)] = now()
         if p["enroll_secret"]:
-            db.run("UPDATE users SET totp_secret=?, totp_enabled=1 WHERE id=?", (p["enroll_secret"], u["id"]))
+            db.run("UPDATE users SET totp_secret=?, totp_enabled=1 WHERE id=?", (seal_totp(u["id"], p["enroll_secret"]), u["id"]))
             db.audit(u["email"], "MFA set up", ip=ip, org_id=u["org_id"])
         return self.json({"ok": True}, headers=[("Set-Cookie", self.start_session(u))])
 
@@ -5969,6 +6017,7 @@ def main():
     wg.sync([(d["wg_pubkey"], d["tunnel_ip"]) for d in db.q("SELECT wg_pubkey, tunnel_ip FROM devices WHERE state='adopted' AND wg_pubkey IS NOT NULL")])
     db.run("UPDATE diag_runs SET status='failed', error='TikManager restarted during this test.' WHERE status='running'")
     poller.start()
+    threading.Timer(900, seal_totp_secrets).start()   # after the updater has seen this version start (it rolls back code, not data)
     backups.start()
     upgrades.start()
     tasks.start()

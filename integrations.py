@@ -9,8 +9,10 @@
 In dev mode, the value "demo" (CW site / IT Glue API key) returns sample data instead of calling the real services.
 """
 import base64
+import ipaddress
 import json
 import re
+import socket
 import threading
 import time
 import traceback
@@ -77,6 +79,16 @@ PLACE_NAMES = {"site": "site", "region": "region", "provider": "how it sends", "
                "s3_region": "S3 region", "s3_bucket": "bucket", "az_account": "storage account", "az_endpoint": "Azure endpoint"}
 
 
+def _public_host(host):
+    """Refuse a host name that resolves to a private, loopback or link-local address (or doesn't resolve)."""
+    try:
+        addrs = {a[4][0] for a in socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)}
+    except OSError:
+        raise ValueError(f"{host} can't be found - check the spelling.") from None
+    if not addrs or not all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addrs):
+        raise ValueError(f"{host} is on a private network address - the site has to be ConnectWise on the internet.")
+
+
 class Integrations:
     def __init__(self, db, vault, s):
         self.db, self.vault, self.s = db, vault, s
@@ -137,6 +149,8 @@ class Integrations:
             c["site"] = re.sub(r"^https?://", "", c["site"]).strip("/")
             if not re.fullmatch(r"[A-Za-z0-9.-]+", c["site"]):
                 raise ValueError("The site is a host name like api-na.myconnectwise.net.")
+            if c["site"] != "demo" and c["site"] != before.get("site"):
+                _public_host(c["site"])   # ConnectWise is on the internet: never this server or the network it sits on
         self._same_destination(kind, before, c, entered)
         if kind == "teams" and c.get("webhook") and c["webhook"] != "demo":
             u = urllib.parse.urlparse(c["webhook"])

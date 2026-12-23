@@ -3,6 +3,22 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.41.0-beta.4 - 2026-12-22
+
+The last of the smaller security fixes from the review. There's nothing you need to do after upgrading.
+
+- **Authenticator secrets are encrypted.** The secret behind each person's authenticator code is now stored sealed
+  with TikManager's vault, like every other secret, so a copy of the database alone doesn't give away anyone's second
+  factor. Existing ones are sealed automatically about 15 minutes after the upgrade; nobody has to set up MFA again.
+- **The Technicians permission no longer makes someone an administrator.** A technician who manages technicians (but
+  isn't an Administrator) can only hand out, change, delete or make default a role whose permissions they all hold
+  themselves, and can't change the role of someone with more permissions than they have. Changing a technician's role
+  also needs the Technicians permission now.
+- **ConnectWise:** the site has to be on the internet - a name that leads to this server or a private network address
+  is refused.
+- **Server helpers:** the root helpers behind Unblock, the WireGuard port move and Upgrade now read the web app's
+  request as the TikManager service user, so they can't be tricked into reading another file.
+
 ## 4.41.0-beta.3 - 2026-12-22
 
 A security fix for sign-in through an OIDC provider (Pocket ID, Authentik, Keycloak, Okta and the like). Microsoft
