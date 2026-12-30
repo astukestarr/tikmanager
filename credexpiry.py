@@ -31,6 +31,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+from ubnt import KINDS as NET_KINDS
 from version import __version__
 
 UA = f"TikManager/{__version__}"
@@ -110,9 +111,9 @@ class CredExpiry:
         for a in self.db.q("SELECT * FROM net_accounts ORDER BY name"):
             key = (self.unifi._secret(a) or {}).get("key") if self.unifi else None
             if key:
-                label = "UniFi Site Manager API key" if a["kind"] == "unifi" else "UISP API token"
-                out.append({"id": f"netacct:{a['id']}", "service": "UniFi" if a["kind"] == "unifi" else "UISP",
-                            "what": f"{label} - {a['name']}", "where": "UniFi / UISP > Connections", "method": None, "value": key, "ctx": {}})
+                label = {"unifi": "UniFi Site Manager API key", "uisp": "UISP API token", "engenius": "EnGenius Cloud API key"}[a["kind"]]
+                out.append({"id": f"netacct:{a['id']}", "service": NET_KINDS[a["kind"]],
+                            "what": f"{label} - {a['name']}", "where": "Admin > Integrations > UniFi, UISP & EnGenius", "method": None, "value": key, "ctx": {}})
         return out
 
     def _row(self, cid):

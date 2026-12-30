@@ -192,7 +192,7 @@ def build(raw, device, full=True, known=None):
     for mac, d in devices.items():
         k = known.get(_mac12(mac))
         port = port_of.get(mac, "")
-        if k and port and SWITCH_RX.search(f"{k.get('model') or ''} {k.get('name') or ''}"):
+        if k and port and (k.get("kind") == "switch" or not k.get("kind") and SWITCH_RX.search(f"{k.get('model') or ''} {k.get('name') or ''}")):
             best = sw_by_port.get(port)
             if not best or _ports(k) > _ports(known[_mac12(best)]):
                 sw_by_port[port] = mac
@@ -214,7 +214,7 @@ def build(raw, device, full=True, known=None):
 
     for d in devices.values():
         tag = ubnt_tag(d["mac"], d["name"], known)
-        kind = "network" if tag and tag.get("source") else kind_of(d["mac"], d["name"])
+        kind = ("camera" if tag.get("kind") == "camera" else "network") if tag and tag.get("source") else kind_of(d["mac"], d["name"])
         entry = {"name": d["name"] or (tag or {}).get("name") or d["ip"] or d["mac"], "ip": d["ip"] or (tag or {}).get("ip") or "", "mac": d["mac"],
                  "port": port_of.get(d["mac"], ""), "ubnt": tag, "bridge_only": bool(d.get("bridge_only"))}
         seen.add(_mac12(d["mac"]))

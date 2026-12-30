@@ -17,6 +17,9 @@ import json
 import time
 import urllib.parse
 
+from engenius import API as ENGENIUS_API
+from ubnt import KINDS as NET_KINDS, UNIFI_API
+
 GROUPS = [
     ("services", "Services TikManager signs in to"),
     ("alerts", "Where alerts are sent"),
@@ -114,13 +117,13 @@ def build(db, settings, integ, unifi, creds, apikeys, webhooks, logfwd_products=
         out.append(_entry("services", "Single sign-on (OIDC)", iss.hostname or "", "HTTPS" if iss.scheme != "http" else "HTTP", "client secret",
                           "signin:oidc", f + keyf("signin:oidc")))
     for a in unifi.accounts():
-        u = urllib.parse.urlsplit(a["url"] or ("https://api.ui.com" if a["kind"] == "unifi" else ""))
+        u = urllib.parse.urlsplit(a["url"] or {"unifi": UNIFI_API, "engenius": ENGENIUS_API}.get(a["kind"], ""))
         f = []
         if u.scheme == "http":
             f.append(("bad", "Plain HTTP - the API key is sent unencrypted."))
         if a.get("pinned"):
             f.append(("ok", "Self-signed certificate, pinned: only that exact certificate is accepted."))
-        out.append(_entry("services", f"{'UniFi' if a['kind'] == 'unifi' else 'UISP'} - {a['name']}", u.hostname or "", "HTTPS" if u.scheme != "http" else "HTTP",
+        out.append(_entry("services", f"{NET_KINDS.get(a['kind'], a['kind'])} - {a['name']}", u.hostname or "", "HTTPS" if u.scheme != "http" else "HTTP",
                           "API key" if a.get("key_set") else "no key", f"netacct:{a['id']}", f + keyf(f"netacct:{a['id']}"), "unifi"))
 
     # --- alert destinations -----------------------------------------------------------------------------------------

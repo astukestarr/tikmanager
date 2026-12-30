@@ -3,6 +3,20 @@
 Versions follow [semantic versioning](https://semver.org): **patch** (1.0.x) = fixes, **minor** (1.x.0) = new features,
 safe to upgrade with the button; **major** (x.0.0) = changes that need manual steps (described here).
 
+## 4.43.0-beta.1 - 2026-12-30
+
+- **EnGenius Cloud** (Admin > Integrations > UniFi, UISP & EnGenius): add a connection with an EnGenius Cloud API key - your
+  own account's, or a client's. Its networks show up with your UniFi and UISP sites, matched to clients by public IP, then
+  by the network's or organization's name (or chosen by hand). Each lists its access points, switches, gateways, PDUs and
+  cameras with status, address, firmware and Wi-Fi clients. TikManager only reads; it changes nothing in EnGenius.
+- EnGenius devices are recognised on routers' network maps and added to IPAM, and a site with offline devices raises the
+  same alert as a UniFi site.
+- **EnGenius licenses**: devices whose license has expired or is about to are marked, with a new alert (one per site). Turn
+  it off under Alerts > Settings if you let licenses lapse on purpose.
+- This is built from EnGenius's published API reference and tested with sample data, not yet with a real account: if a
+  connection fails or something looks wrong, please report what it says.
+- Changing a saved connection to another type now asks for its key again, so a key is never sent to a different service.
+
 ## 4.42.0 - 2026-12-23
 
 Everything from the 4.35 - 4.42 betas, in one stable release. Nothing to do after upgrading; read the two security notes

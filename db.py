@@ -432,8 +432,8 @@ CREATE TABLE IF NOT EXISTS alerts (
   cw_ticket INTEGER, cw_note TEXT, teams_note TEXT
 );
 CREATE INDEX IF NOT EXISTS alerts_open ON alerts(resolved_at, key);
-CREATE TABLE IF NOT EXISTS net_accounts (                -- UniFi / UISP connections (ubnt.py); org_id set = one client's own account
-  id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('unifi', 'uisp')), name TEXT NOT NULL, url TEXT,
+CREATE TABLE IF NOT EXISTS net_accounts (                -- UniFi / UISP / EnGenius connections (ubnt.py; its KINDS); org_id set = one client's own account
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, url TEXT,
   org_id INTEGER REFERENCES orgs(id) ON DELETE CASCADE, secret TEXT, last TEXT, created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS net_sites (
@@ -448,7 +448,9 @@ CREATE TABLE IF NOT EXISTS net_devices (
   id TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES net_accounts(id) ON DELETE CASCADE,
   site_key TEXT,                                          -- NULL: a UniFi multi-site console's device not matched to a site
   host TEXT, mac TEXT, name TEXT, model TEXT, ip TEXT, status TEXT, version TEXT, update_available TEXT,
-  is_console INTEGER NOT NULL DEFAULT 0, startup_time TEXT, offline_since REAL, updated_at REAL
+  is_console INTEGER NOT NULL DEFAULT 0, startup_time TEXT, offline_since REAL, updated_at REAL,
+  dev_kind TEXT,                                          -- ap / switch / gateway / pdu / camera, where the platform says (EnGenius)
+  license TEXT, license_until REAL                        -- EnGenius device license: 'expired' / 'soon' (NULL = fine or none), and when it ends
 );
 CREATE INDEX IF NOT EXISTS net_devices_site ON net_devices(site_key);
 CREATE TABLE IF NOT EXISTS api_keys (                 -- outbound read API tokens (apikeys.py): other systems pull data
@@ -857,6 +859,29 @@ class DB:
             for col, ddl in (("wan_ip", "TEXT"), ("matched", "TEXT"), ("org_manual", "INTEGER NOT NULL DEFAULT 0")):
                 if col not in cols:
                     c.execute(f"ALTER TABLE net_sites ADD COLUMN {col} {ddl}")
+        if "net_devices" in tables:   # 4.43: EnGenius device kinds and licenses
+            ncols = {r[1] for r in c.execute("PRAGMA table_info(net_devices)")}
+            for col, ddl in (("dev_kind", "TEXT"), ("license", "TEXT"), ("license_until", "REAL")):
+                if col not in ncols:
+                    c.execute(f"ALTER TABLE net_devices ADD COLUMN {col} {ddl}")
+        if "net_accounts" in tables:   # 4.43: EnGenius - the table only allowed 'unifi' and 'uisp' (rebuilt like devices, below)
+            sql = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='net_accounts'").fetchone()[0]
+            if "CHECK" in sql:
+                cols = ", ".join(r[1] for r in c.execute("PRAGMA table_info(net_accounts)"))
+                c.execute("PRAGMA foreign_keys=OFF")   # or dropping the old table would take every site and device with it
+                try:
+                    c.execute("BEGIN")
+                    c.execute("CREATE TABLE net_accounts_new" + SCHEMA.split("CREATE TABLE IF NOT EXISTS net_accounts")[1].split("\n);")[0] + "\n)")
+                    c.execute(f"INSERT INTO net_accounts_new ({cols}) SELECT {cols} FROM net_accounts")
+                    c.execute("DROP TABLE net_accounts")
+                    c.execute("ALTER TABLE net_accounts_new RENAME TO net_accounts")
+                    c.execute("COMMIT")
+                except Exception:
+                    if c.in_transaction:
+                        c.execute("ROLLBACK")
+                    raise
+                finally:
+                    c.execute("PRAGMA foreign_keys=ON")
         if "ra_users" in tables:
             rcols = {r[1] for r in c.execute("PRAGMA table_info(ra_users)")}
             for col, ddl in (("disabled", "INTEGER NOT NULL DEFAULT 0"), ("expires_at", "REAL"), ("reminded", "INTEGER NOT NULL DEFAULT 0"), ("access", "TEXT")):

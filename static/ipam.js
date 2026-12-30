@@ -439,7 +439,7 @@ async function settingsDialog() {
   await loadFields();
   const box = el("div");
   box.appendChild(el("h3", null, "Scheduled sync"));
-  box.appendChild(el("p", "muted small", "TikManager syncs every client's routers (and UniFi / UISP) in the background, so usage, each IP's history and " +
+  box.appendChild(el("p", "muted small", "TikManager syncs every client's routers (and UniFi / UISP / EnGenius) in the background, so usage, each IP's history and " +
     "the IPAM alerts (Alerts settings: subnet filling up, new device on a watched subnet) stay current. 0 turns it off." +
     (st.last_auto ? " Last run: " + new Date(st.last_auto * 1000).toLocaleString() + "." : "")));
   const mins = inp("f_auto", st.auto_minutes ?? 60); mins.type = "number"; mins.min = "0"; mins.max = "1440";
@@ -1409,7 +1409,7 @@ async function showLocations() {
   let r; try { r = await api("/api/ipam/locations"); } catch (e) { m.textContent = e.message; return; }
   locsCache = r.locations; m.textContent = ""; m.appendChild(locListHead(listHead("Locations", "+ Location", "newlocation")));
   m.appendChild(el("p", "muted small pad", "Sites where infrastructure lives — open one to manage its buildings, rooms and racks. "
-    + "Every new location starts with a Main Office building, a Data Room, and a Rack 1 (all renamable). Sync adds a location for each UniFi / UISP site."));
+    + "Every new location starts with a Main Office building, a Data Room, and a Rack 1 (all renamable). Sync adds a location for each UniFi / UISP / EnGenius site."));
   if (!r.locations.length) { m.appendChild(el("p", "muted pad", "No locations yet.")); return; }
   m.appendChild(table(["Location", "Address", "Client", "Buildings", "Devices", ...(readonly ? [] : [""])], r.locations, (l) => {
     const row = el("tr");

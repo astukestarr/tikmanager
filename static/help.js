@@ -172,8 +172,9 @@ const MANUAL = [
       { h: "Host firewall" },
       "The **Settings** tab also has a **Firewall** section that puts a managed **nftables** firewall on the box — **default-deny inbound**, installed automatically even on a minimal install. It's lock-out-proof by design: TikManager manages only its own nftables table and **always** keeps loopback, established traffic and both WireGuard interfaces (management + overlay) open, so turning it on can never cut off management or a tech's way in. Choose how **inbound SSH** is allowed — from anywhere, from the LAN and WireGuard only, or over WireGuard only — whether the box **answers ping**, and any **extra inbound TCP/UDP ports** to open. The overlay's own WireGuard port and the overlay-to-LAN routing are permitted for you — so **adding a tunnel or a client later needs no firewall change** (the whole overlay interface is already trusted). The gateway's **Overview** has a **Firewall** panel that confirms the real state on the box — *Active* once nftables is installed and the rules are loaded, or *Installing…* while the agent is still installing nftables. Turn the section off and the agent cleanly removes its firewall table and leaves the rest of the box's nftables alone.",
     ] },
-    { id: "unifi", title: "UniFi / UISP", body: [
-      "If you connect a UniFi or UISP controller (Admin > Integrations), its sites, gateways, switches and access points show up here alongside your MikroTiks, and their networks flow into IPAM. TikManager reads this gear; it doesn't reconfigure it.",
+    { id: "unifi", title: "UniFi, UISP, EnGenius", body: [
+      "If you connect a UniFi account, a UISP server or an EnGenius Cloud account (Admin > Integrations), its sites, gateways, switches and access points show up here alongside your MikroTiks, and flow into IPAM.",
+      "**EnGenius** is read-only: TikManager changes nothing there. Each EnGenius network is a site, and devices whose EnGenius license has expired or is about to are marked, with an alert per site.",
     ] },
   ] },
 

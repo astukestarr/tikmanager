@@ -3073,8 +3073,10 @@ class Ipam:
     _KIND_TYPE = {"router": "Router", "switch": "Switch", "ap": "Access point"}
 
     @staticmethod
-    def _unifi_type(model, is_console):
-        """Best-guess IPAM device type for a UniFi / UISP infrastructure device from its model code."""
+    def _unifi_type(model, is_console, kind=None):
+        """IPAM device type for a UniFi / UISP / EnGenius device: what the platform says it is, else a guess from its model code."""
+        if kind:
+            return {"ap": "Access point", "switch": "Switch", "gateway": "Gateway", "camera": "Camera"}.get(kind, "Other")
         m = str(model or "").upper()
         if is_console or any(k in m for k in ("UDM", "UXG", "USG", "UCG", "DREAM", "GATEWAY", "EDGEROUTER", "ER-")):
             return "Gateway"
@@ -3133,7 +3135,7 @@ class Ipam:
                 ip = str(info.get("ip") or "").split("/")[0].strip()
                 if not ip:
                     continue
-                tid = self._type_id(self._unifi_type(info.get("model"), info.get("console")))
+                tid = self._type_id(self._unifi_type(info.get("model"), info.get("console"), info.get("kind")))
                 lid = loc_by_site.get(info.get("site"))
                 row = self.db.one("SELECT id FROM ipam_devices WHERE device_id IS NULL AND COALESCE(org_id,0)=? AND management_ip=?", (org_id, ip))
                 if row:
@@ -3143,11 +3145,12 @@ class Ipam:
                 else:
                     did = self.db.run("INSERT INTO ipam_devices (name, type_id, location_id, org_id, management_ip, description, source_auto, "
                                       "created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,1,?,?,?)",
-                                      (info.get("name") or info.get("model") or "UniFi device", tid, lid, org_id, ip, info.get("model"), "sync", now, now))
+                                      (info.get("name") or info.get("model") or f"{info.get('source') or 'UniFi'} device", tid, lid, org_id, ip, info.get("model"), "sync", now, now))
                     summary["devices_added"] = summary.get("devices_added", 0) + 1
                 link_addr(ip, did)
 
     _GUESS = "Inferred from UniFi (no configured network found)"
+    _GUESS_EG = "Inferred from EnGenius devices"
 
     def _sync_unifi(self, org_id, now, summary):
         """Overlay the client's UniFi data onto IPAM, best source first:
@@ -3201,7 +3204,7 @@ class Ipam:
                 if vid:
                     self.db.run("UPDATE ipam_subnets SET vlan_id=COALESCE(vlan_id, ?) WHERE id=?", (vid, sid))
             for (oid, ono, orow) in subs():
-                if oid != sid and ono != netobj and ono.subnet_of(netobj) and (orow.get("notes") or "") == self._GUESS:
+                if oid != sid and ono != netobj and ono.subnet_of(netobj) and (orow.get("notes") or "") in (self._GUESS, self._GUESS_EG):
                     self.db.run("UPDATE OR IGNORE ipam_addresses SET subnet_id=? WHERE subnet_id=?", (sid, oid))
                     self.db.run("DELETE FROM ipam_subnets WHERE id=?", (oid,))
 
@@ -3215,7 +3218,7 @@ class Ipam:
             for mac, d in (unifi.known_for_org(org_id) or {}).items():
                 ip = str(d.get("ip") or "").split("/")[0].strip()
                 if ip:
-                    ips[ip] = {"mac": mac, "name": d.get("name") or d.get("model"), "site": d.get("site")}
+                    ips[ip] = {"mac": mac, "name": d.get("name") or d.get("model"), "site": d.get("site"), "source": d.get("source")}
         except Exception:
             pass
 
@@ -3249,27 +3252,28 @@ class Ipam:
                     match = (oid, ono)
             if match is None:
                 netobj = ipaddress.ip_network(f"{ip}/24", strict=False)
-                sid = self._upsert_subnet(org_id, netobj, {"id": None}, None, None, info.get("site") or "UniFi", now, summary, {})
-                self.db.run("UPDATE ipam_subnets SET notes=? WHERE id=? AND (notes IS NULL OR notes='')", (self._GUESS, sid))
+                sid = self._upsert_subnet(org_id, netobj, {"id": None}, None, None, info.get("site") or info.get("source") or "UniFi", now, summary, {})
+                self.db.run("UPDATE ipam_subnets SET notes=? WHERE id=? AND (notes IS NULL OR notes='')",
+                            (self._GUESS_EG if info.get("source") == "EnGenius" else self._GUESS, sid))
                 current = subs()
                 match = (sid, netobj)
-            self._put_unifi_address(match[0], ip, info.get("name"), info.get("mac"), now, summary)
+            self._put_unifi_address(match[0], ip, info.get("name"), info.get("mac"), now, summary, info.get("source") or "UniFi")
 
         if data.get("error"):
             summary["unifi_error"] = data["error"]
 
-    def _put_unifi_address(self, sid, ip, name, mac, now, summary):
+    def _put_unifi_address(self, sid, ip, name, mac, now, summary, source="UniFi"):
         row = self.db.one("SELECT id, source, mac FROM ipam_addresses WHERE subnet_id=? AND ip=?", (sid, ip))
-        self._hist_live(sid, ip, row, "UniFi", now, mac, "used", name)
+        self._hist_live(sid, ip, row, source, now, mac, "used", name)
         if not row:
             self.db.run("INSERT INTO ipam_addresses (subnet_id, ip, ip_sort, status, hostname, mac, source, last_seen, created_at, updated_at) "
-                        "VALUES (?,?,?,?,?,?,'unifi',?,?,?)", (sid, ip, _ipint(ip), "used", name, mac, now, now, now))
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)", (sid, ip, _ipint(ip), "used", name, mac, source.lower(), now, now, now))
             summary["addresses_added"] += 1
             summary["unifi"] += 1
         elif row["source"] != "manual":   # keep a manual record's fields; enrich a discovered/live one with the UniFi name
             self.db.run("UPDATE ipam_addresses SET status=CASE WHEN status='gateway' THEN 'gateway' ELSE 'used' END, "
-                        "hostname=COALESCE(?, hostname), mac=COALESCE(?, mac), source='unifi', last_seen=?, updated_at=? WHERE id=?",
-                        (name, mac, now, now, row["id"]))
+                        "hostname=COALESCE(?, hostname), mac=COALESCE(?, mac), source=?, last_seen=?, updated_at=? WHERE id=?",
+                        (name, mac, source.lower(), now, now, row["id"]))
             summary["addresses_updated"] += 1
             summary["unifi"] += 1
         else:

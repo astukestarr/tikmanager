@@ -2896,8 +2896,8 @@ const INTEGRATIONS = [
     about: "Post alerts to a Teams channel (set up on the Alerts page)." },
   { id: "webhooks", name: "Webhooks", cat: "Notifications", color: "#e8611a", link: "alerts",
     about: "Alerts to Slack, Discord, Telegram, ntfy or any HTTPS endpoint (Alerts page)." },
-  { id: "ubnt", name: "UniFi & UISP", cat: "Network", color: "#006fff",
-    about: "UniFi (unifi.ui.com) and UISP sites and devices - your accounts and clients' own - each site assigned to a client." },
+  { id: "ubnt", name: "UniFi, UISP & EnGenius", cat: "Network", color: "#006fff",
+    about: "UniFi (unifi.ui.com), UISP and EnGenius Cloud sites and devices - your accounts and clients' own - each site assigned to a client." },
   { id: "cloudflare", name: "Cloudflare Radar", cat: "Network", color: "#f38020", link: "isps",
     about: "Verified internet outages for the ISPs your routers use (free API token) - set up on Network > ISPs." },
   { id: "ipinfo", name: "IPinfo", cat: "Security", color: "#3f65f5", link: "region",
@@ -3013,13 +3013,14 @@ async function integDetail(r, kind) {
         <span class="status" id="iStatus_github"></span></div></div>`,
     ubnt: () => `
     <div class="card"><div class="row"><h2>Connections</h2></div>
-      <p class="small muted">Each connection is a <b>UniFi</b> account (unifi.ui.com - an API key from Settings &gt; API, Ubiquiti's read-only Site Manager API) or a
-        <b>UISP</b> server (its address + an API token from UISP &gt; Settings &gt; Users &gt; API tokens; read-only is enough). Mark a connection as a client's own
-        and everything in it belongs to that client; for your own (MSP) accounts, assign each site to a client on <a href="#unifi">Devices &gt; UniFi / UISP</a>.
+      <p class="small muted">Each connection is a <b>UniFi</b> account (unifi.ui.com - an API key from Settings &gt; API, Ubiquiti's read-only Site Manager API), a
+        <b>UISP</b> server (its address + an API token from UISP &gt; Settings &gt; Users &gt; API tokens; read-only is enough) or an <b>EnGenius Cloud</b> account
+        (its API key; TikManager only reads - it changes nothing there). Mark a connection as a client's own
+        and everything in it belongs to that client; for your own (MSP) accounts, assign each site to a client on <a href="#unifi">Devices &gt; UniFi &amp; others</a>.
         Read every 10 minutes.</p>
       <div class="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Belongs to</th><th>Sites</th><th>Last sync</th><th></th></tr></thead><tbody>
       ${r.ubnt.accounts.map((a) => `<tr><td><b>${esc(a.name)}</b>${a.url ? `<div class="small muted mono">${esc(a.url)}</div>` : ""}</td>
-        <td>${a.kind === "uisp" ? "UISP" : "UniFi"}${a.pinned ? ` <span class="pill" title="Self-signed certificate trusted by its fingerprint">pinned certificate</span>` : ""}</td>
+        <td>${netKind(a.kind)}${a.pinned ? ` <span class="pill" title="Self-signed certificate trusted by its fingerprint">pinned certificate</span>` : ""}</td>
         <td>${a.org ? esc(a.org) : `<span class="muted">Your MSP account</span>`}</td><td>${a.sites}</td>
         <td class="small">${a.last ? `<span class="${a.last.ok ? "status ok" : "status err"}">${a.last.ok ? "OK" : "Failed"}</span> ${ago(a.last.at)}<div class="muted">${esc(a.last.detail)}</div>` : "never"}</td>
         <td class="row"><button class="btn small" type="button" data-na="sync" data-id="${a.id}">Sync</button><button class="btn small" type="button" data-na="test" data-id="${a.id}">Test</button>
@@ -3067,14 +3068,15 @@ async function integDetail(r, kind) {
   if (kind === "itg" && r.itg.configured) loadItg(r, false);
   if (kind === "ubnt") wireNetAccounts(r);
 }
-// UniFi & UISP connections: add / edit / test / sync / remove
+const netKind = (k) => ({ unifi: "UniFi", uisp: "UISP", engenius: "EnGenius" }[k] || esc(k));
+// UniFi, UISP & EnGenius connections: add / edit / test / sync / remove
 async function wireNetAccounts(r) {
   const orgs = await api("/api/orgs").catch(() => []);
   const say = (m, ok) => { $("iStatus_ubnt").textContent = m; $("iStatus_ubnt").className = `status ${ok ? "ok" : "err"}`; };
   const form = (a) => {
     a = a || { kind: "unifi", name: "", url: "", org_id: null };
     $("naForm").innerHTML = `<h3>${a.id ? `Edit ${esc(a.name)}` : "Add a connection"}</h3>
-      <div class="grid2"><label class="field">Type <select id="naKind"><option value="unifi">UniFi (unifi.ui.com)</option><option value="uisp">UISP server</option></select></label>
+      <div class="grid2"><label class="field">Type <select id="naKind"><option value="unifi">UniFi (unifi.ui.com)</option><option value="uisp">UISP server</option><option value="engenius">EnGenius Cloud</option></select></label>
         <label class="field">Name <input id="naName" value="${esc(a.name)}" placeholder="e.g. Our UniFi account, Miller Farms UISP" maxlength="80"></label>
         <label class="field na-uisp">UISP address <input id="naUrl" value="${esc(a.url || "")}" placeholder="https://uisp.example.com" spellcheck="false"></label>
         <label class="field"><span id="naKeyLabel">API key</span> <input id="naKey" type="password" autocomplete="new-password" placeholder="${a.key_set ? "saved - leave blank to keep" : ""}" spellcheck="false"></label>
@@ -3082,6 +3084,8 @@ async function wireNetAccounts(r) {
         <label class="chk na-uisp"><input type="checkbox" id="naPin" ${a.pinned ? "checked" : ""}> Trust this server's certificate (self-signed)</label></div>
       <p class="small muted na-uisp">Only tick this for a UISP server with a self-signed certificate: TikManager records the certificate's fingerprint now and refuses the
         connection if it ever changes. A normal (e.g. Let's Encrypt) certificate needs nothing.</p>
+      <p class="small muted" id="naEg">Use the API key of an EnGenius Cloud account that can see every organization you want here. Each EnGenius network becomes a site, matched to a
+        client by its public IP, then by the network's or organization's name.</p>
       <div class="actions"><button class="btn primary" type="button" id="naSave">Save and sync</button><button class="btn" type="button" id="naCancel">Cancel</button></div>
       ${a.id ? `<div class="na-local" id="naLocal"><h4>Consoles you don't own — local API keys</h4>
         <p class="small muted">A console that returns <b>“not the owner” (403)</b> can still be read with a <b>local</b> API key created on it
@@ -3089,8 +3093,9 @@ async function wireNetAccounts(r) {
           <b>Test transports</b> to see which path reaches it.</p>
         <div id="naLocalList" class="small muted">Loading consoles…</div></div>` : ""}`;
     $("naKind").value = a.kind;
-    const kindUi = () => { const uisp = $("naKind").value === "uisp"; document.querySelectorAll(".na-uisp").forEach((el) => el.classList.toggle("hidden", !uisp));
-      $("naKeyLabel").textContent = uisp ? "API token" : "API key"; if ($("naLocal")) $("naLocal").classList.toggle("hidden", uisp); };
+    const kindUi = () => { const uisp = $("naKind").value === "uisp", eg = $("naKind").value === "engenius";
+      $("naEg").classList.toggle("hidden", !eg); document.querySelectorAll(".na-uisp").forEach((el) => el.classList.toggle("hidden", !uisp));
+      $("naKeyLabel").textContent = uisp ? "API token" : "API key"; if ($("naLocal")) $("naLocal").classList.toggle("hidden", uisp || eg); };
     $("naKind").addEventListener("change", kindUi); kindUi();
     if (a.id && a.kind === "unifi") loadLocalKeys(a.id);
     $("naCancel").addEventListener("click", () => { $("naForm").innerHTML = ""; });
@@ -3107,7 +3112,7 @@ async function wireNetAccounts(r) {
   document.querySelectorAll("[data-na]").forEach((b) => b.addEventListener("click", async () => {
     const a = r.ubnt.accounts.find((y) => y.id === +b.dataset.id), act = b.dataset.na;
     if (act === "edit") return form(a);
-    if (act === "delete" && !confirm(`Remove the connection "${a.name}"? Its sites and devices disappear from TikManager (nothing changes in UniFi / UISP).`)) return;
+    if (act === "delete" && !confirm(`Remove the connection "${a.name}"? Its sites and devices disappear from TikManager (nothing changes in ${netKind(a.kind)}).`)) return;
     say(act === "sync" ? "Syncing..." : act === "test" ? "Testing..." : "Removing...", true);
     try {
       const x = await post(`/api/net/accounts/${a.id}/${act}`);
@@ -5226,14 +5231,14 @@ const TOPO_ICONS = {
   iot: TI('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>'),
   unknown: TI('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6M12 17h.01"/>'),
 };
-const isAp = (i) => /ap|wap|cap|wifi|wireless|uap|u6|u7|access/i.test(`${i.model} ${i.name}`);
+const isAp = (i) => i.ubnt && i.ubnt.kind ? i.ubnt.kind === "ap" : /ap|wap|cap|wifi|wireless|uap|u6|u7|access/i.test(`${i.model} ${i.name}`);
 
 // UniFi / UISP / Ubiquiti badge for a map entry (topology.ubnt_tag)
 const ubBadge = (u) => !u ? "" : `<span class="pill ub-badge ${u.source ? "" : "ub-guess"} ${u.status && u.status !== "online" ? "ub-off" : ""}" title="${esc(u.source
   ? [`${u.source}: ${u.name || ""}`, u.model, u.site && `site ${u.site}`, u.status, u.version && `firmware ${u.version}`, u.update && `update ${u.update} available`].filter(Boolean).join(" · ")
-  : "Ubiquiti device (by its MAC address / announcement) - not in any UniFi / UISP connection")}">${esc(u.source || "Ubiquiti")}${u.update ? " ↑" : ""}</span>`;
+  : "Ubiquiti device (by its MAC address / announcement) - not in any UniFi / UISP connection of yours")}">${esc(u.source || "Ubiquiti")}${u.update ? " ↑" : ""}</span>`;
 const ubDevs = (groups) => groups.flatMap((g) => g.devices).filter((x) => x.ubnt && x.ubnt.source);
-const ubIsAp = (x) => /\b(ap|u6|u7|uap|ac|nano|lite|beam|rocket|mesh|in-?wall|pro max|flexhd|bea?con)\b/i.test(`${x.ubnt.model || ""} ${x.ubnt.name || x.name}`);
+const ubIsAp = (x) => x.ubnt.kind ? x.ubnt.kind === "ap" : /\b(ap|u6|u7|uap|ac|nano|lite|beam|rocket|mesh|in-?wall|pro max|flexhd|bea?con)\b/i.test(`${x.ubnt.model || ""} ${x.ubnt.name || x.name}`);
 const ubChips = (groups) => { const list = ubDevs(groups); return list.length ? `<div class="tubchips">${list.map((x) => { const on = !x.ubnt.status || x.ubnt.status === "online";
   return `<span class="tubchip ${on ? "" : "off"}" title="${esc([`${x.ubnt.source}: ${x.ubnt.name || x.name}`, x.ubnt.model, x.ip, x.port && `port ${x.port}`, x.bridge_only && "bridge table only",
     x.ubnt.version && `firmware ${x.ubnt.version}`, x.ubnt.update && `update ${x.ubnt.update} available`, x.ubnt.site && `site ${x.ubnt.site}`].filter(Boolean).join(" · "))}">
@@ -5250,7 +5255,7 @@ async function loadTopology(d, refresh = false) {
       title="${esc(g.label)}: ${g.count}"><span class="tic">${TOPO_ICONS[g.kind] || TOPO_ICONS.unknown}</span><b class="tcnt">${g.count}</b><span class="tlbl">${esc(g.label)}</span></button>`).join("");
   const gw = t.internet.gateways;
   card.innerHTML = `<div class="row"><h2>Network map</h2><span class="spacer"></span>
-      <span class="small muted">${t.infra} switch${t.infra === 1 ? "" : "es"} / APs · ${t.devices} devices${t.ubnt_matched ? ` · <button type="button" class="pill ub-badge" id="topoUb" title="List them">${t.ubnt_matched} UniFi / UISP</button>` : ""} · read ${ago(t.read_at)}</span>
+      <span class="small muted">${t.infra} switch${t.infra === 1 ? "" : "es"} / APs · ${t.devices} devices${t.ubnt_matched ? ` · <button type="button" class="pill ub-badge" id="topoUb" title="List them">${t.ubnt_matched} UniFi / UISP / EnGenius</button>` : ""} · read ${ago(t.read_at)}</span>
       <button class="btn" type="button" id="topoRefresh">Refresh</button></div>
     <div class="topo">
       <div class="tnode tcloud"><span class="tic">${TOPO_ICONS.cloud}</span><span><b>Internet</b>${gw.length ? `<small>${gw.map((g) => `via ${esc(g.gateway)}${gw.length > 1 ? (g.active ? " (active)" : " (standby)") : ""}`).join(" · ")}</small>` : ""}</span></div>
@@ -5275,7 +5280,7 @@ async function loadTopology(d, refresh = false) {
           : t.routes_hidden ? `<div class="troutes small muted">This router also routes to other networks (shown to technicians).</div>` : ""}
     <div id="topoList"></div>
     <p class="small muted">Switches and access points come from neighbour discovery (MNDP / LLDP / CDP); devices from the ARP table and
-      DHCP leases, recognised by maker and name - some stay Unidentified. <b>UniFi</b> / <b>UISP</b> badges: matched by MAC to your UniFi / UISP
+      DHCP leases, recognised by maker and name - some stay Unidentified. <b>UniFi</b> / <b>UISP</b> / <b>EnGenius</b> badges: matched by MAC to those
       connections - including devices only in the router's bridge table (no IP), placed at their port; <b>Ubiquiti</b>: Ubiquiti gear no
       connection knows. Only devices at this router's location are shown. Click a group to list its devices.</p>`;
   const show = (where, kind) => {
@@ -5296,8 +5301,8 @@ async function loadTopology(d, refresh = false) {
   card.querySelectorAll(".tbub").forEach((b) => b.addEventListener("click", () => show(b.dataset.where, b.dataset.kind)));
   $("topoUb")?.addEventListener("click", () => {   // every UniFi / UISP device on this map, with where it sits
     const rows = t.networks.flatMap((n) => [...ubDevs(n.groups).map((x) => [x, n.name]), ...n.infra.flatMap((i) => ubDevs(i.groups).map((x) => [x, `${n.name} › ${i.name}`]))]);
-    $("topoList").innerHTML = `<div class="topo-list"><div class="row"><b>UniFi / UISP devices here</b><span class="muted small">${rows.length}</span><span class="spacer"></span>
-        <a class="btn" href="#unifi">UniFi / UISP sites</a><button class="btn" type="button" id="topoClose">Close</button></div>
+    $("topoList").innerHTML = `<div class="topo-list"><div class="row"><b>UniFi / UISP / EnGenius devices here</b><span class="muted small">${rows.length}</span><span class="spacer"></span>
+        <a class="btn" href="#unifi">Their sites</a><button class="btn" type="button" id="topoClose">Close</button></div>
       <div class="table-wrap"><table><thead><tr><th>Device</th><th>Model</th><th>IP</th><th>Behind</th><th>Port</th><th>Status</th><th>Firmware</th></tr></thead><tbody>
       ${rows.map(([x, where]) => `<tr><td><b>${esc(x.ubnt.name || x.name)}</b> ${ubBadge(x.ubnt)}</td><td>${esc(x.ubnt.model || "")}</td><td class="mono small">${esc(x.ip || "")}${x.bridge_only ? `<div class="small muted">bridge table</div>` : ""}</td>
         <td class="small">${esc(where)}</td><td class="mono small">${esc(x.port || "")}</td><td>${esc(x.ubnt.status || "")}</td>
@@ -10677,7 +10682,7 @@ const NAV = [
   { group: "Devices", icon: "routers", count: "devices", items: [
     { view: "routers", label: "All devices", count: "devices" }, { view: "routers", arg: "ap", label: "Access points", count: "ap" },
     { view: "routers", arg: "router", label: "Routers", count: "router" }, { view: "routers", arg: "switch", label: "Switches", count: "switch" },
-    { view: "unifi", label: "UniFi / UISP", count: "unifi", who: "unifi" },
+    { view: "unifi", label: "UniFi & others", count: "unifi", who: "unifi" },
     { view: "gateways", label: "Gateways", who: "tech" }] },
   { group: "Network", icon: "network", items: [
     { view: "sites", label: "Site map" }, { view: "isps", label: "ISPs" }, { view: "discovered", label: "Discovered", who: "tech" },
@@ -10737,17 +10742,17 @@ async function unifiPage() {
   let x;
   try { x = await api("/api/unifi"); } catch (e) { $("main").innerHTML = `<h1>UniFi</h1><p class="status err">${esc(e.message)}</p>`; return; }
   const tech = isTech();
-  $("main").innerHTML = `<div class="row"><div><h1>UniFi / UISP</h1><p class="muted">${tech ? "Sites and devices from your UniFi and UISP connections. Assign each site of your own accounts to a client - client users see their own sites here."
-      : "Your UniFi network: sites, devices and their health."}</p></div><span class="spacer"></span>
+  $("main").innerHTML = `<div class="row"><div><h1>UniFi, UISP, EnGenius</h1><p class="muted">${tech ? "Sites and devices from your UniFi, UISP and EnGenius connections. Assign each site of your own accounts to a client - client users see their own sites here."
+      : "Your network: sites, devices and their health."}</p></div><span class="spacer"></span>
       ${tech ? `<button class="btn" type="button" id="uSync" ${x.running ? "disabled" : ""}>${x.running ? "Syncing..." : "Sync now"}</button>` : ""}</div>
-    ${!x.configured && tech ? `<div class="card"><p>Add a UniFi or UISP connection on <a href="#admin">Admin &gt; Integrations &gt; UniFi &amp; UISP</a> to see sites here.</p></div>` : ""}
+    ${!x.configured && tech ? `<div class="card"><p>Add a UniFi, UISP or EnGenius connection on <a href="#admin">Admin &gt; Integrations &gt; UniFi, UISP &amp; EnGenius</a> to see sites here.</p></div>` : ""}
     <div class="card"><div class="row">
       ${tech ? `<select id="uOrg" aria-label="Client"><option value="">All clients</option><option value="none">Not assigned</option>${(x.orgs || []).map((o) => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}</select>` : ""}
       ${tech ? `<select id="uMatch" aria-label="Match"><option value="">All sites</option><option value="matched">Matched to a client</option>
         <option value="auto">Matched automatically</option><option value="manual">Chosen by hand</option><option value="none">Not matched</option>
         <option value="nomk">No MikroTik attached</option></select>` : ""}
       <input id="uQ" type="search" placeholder="Search sites, consoles, devices" value="${esc(uView.q)}" aria-label="Search">
-      <label class="chk"><input type="checkbox" id="uProb" ${uView.problems ? "checked" : ""}> Offline or updates only</label><span class="spacer"></span>
+      <label class="chk"><input type="checkbox" id="uProb" ${uView.problems ? "checked" : ""}> Problems or updates only</label><span class="spacer"></span>
       ${tech ? (x.accounts || []).filter((a) => a.last && !a.last.ok).map((a) => `<span class="small status err" title="${esc(a.last.detail)}">${esc(a.name)}: sync failed</span>`).join(" ") : ""}</div>
       <div class="table-wrap"><table><thead><tr><th>Site</th>${tech ? "<th>Client</th>" : ""}<th>Source</th><th>Devices</th><th>Offline</th><th>Updates</th><th>Clients</th><th>WAN uptime</th><th>ISP</th></tr></thead>
         <tbody id="uRows"></tbody></table></div></div>
@@ -10767,21 +10772,22 @@ async function unifiPage() {
     const q = uView.q.toLowerCase();
     const rows = x.sites.filter((s) => (!uView.org || (uView.org === "none" ? !s.org_id : String(s.org_id) === uView.org))
       && (!q || `${s.name} ${s.internal} ${s.console || ""} ${s.account || ""} ${s.org || ""} ${s.isp || ""} ${s.address || ""}`.toLowerCase().includes(q))
-      && (!uView.problems || s.offline || s.updates) && byMatch(s));
-    $("uRows").innerHTML = rows.map((s) => `<tr class="click" data-usite="${esc(s.id)}"><td><b>${esc(s.name)}</b>${s.type === "endpoint" ? ` <span class="pill">subscriber</span>` : ""}${s.internet_issues ? ` <span class="pill up-failed">internet issues</span>` : ""}${s.has_gateway && s.org_id && !s.has_mikrotik ? ` <span class="pill" title="UniFi gateway here, but this client has no MikroTik managed in TikManager">no MikroTik</span>` : ""}
+      && (!uView.problems || s.offline || s.updates || s.licenses?.expired || s.licenses?.soon) && byMatch(s));
+    $("uRows").innerHTML = rows.map((s) => `<tr class="click" data-usite="${esc(s.id)}"><td><b>${esc(s.name)}</b>${s.type === "endpoint" ? ` <span class="pill">subscriber</span>` : ""}${s.internet_issues ? ` <span class="pill up-failed">internet issues</span>` : ""}${s.has_gateway && s.org_id && !s.has_mikrotik ? ` <span class="pill" title="${netKind(s.kind)} gateway here, but this client has no MikroTik managed in TikManager">no MikroTik</span>` : ""}
+${s.licenses?.expired ? ` <span class="pill up-failed" title="EnGenius device licenses that have ended">${s.licenses.expired} license${s.licenses.expired === 1 ? "" : "s"} expired</span>` : ""}${s.licenses?.soon ? ` <span class="pill up-run" title="EnGenius device licenses ending soon">${s.licenses.soon} license${s.licenses.soon === 1 ? "" : "s"} ending soon</span>` : ""}
         ${s.address ? `<div class="small muted">${esc(s.address)}</div>` : ""}${s.wan_ip ? `<div class="small muted mono" title="Public IP">${esc(s.wan_ip)}</div>` : ""}</td>
       ${tech ? `<td class="noclick">${canWrite() && !s.own_account ? `<select data-uassign="${esc(s.id)}" aria-label="Client for ${esc(s.name)}">
           <option value="auto">${s.manual ? "↺ Match automatically" : "— automatic —"}</option><option value="" ${s.manual && !s.org_id ? "selected" : ""}>— not assigned —</option>${(x.orgs || []).map((o) =>
         `<option value="${o.id}" ${o.id === s.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>
           <div class="small muted">${s.matched ? esc(s.matched.startsWith("chosen") ? "chosen by hand" : s.matched === "name" ? "matched by name" : s.matched) : s.org_id ? "" : "no match"}</div>`
         : `${esc(s.org || "—")}${s.own_account ? ` <span class="small muted">(their own)</span>` : ""}`}</td>` : ""}
-      <td class="small"><span class="pill">${s.kind === "uisp" ? "UISP" : "UniFi"}</span> ${esc(s.account || "")}${s.console ? `<div class="muted">${esc(s.console)}</div>` : ""}</td><td>${s.devices}</td>
+      <td class="small"><span class="pill">${netKind(s.kind)}</span> ${esc(s.account || "")}${s.console ? `<div class="muted">${esc(s.console)}</div>` : ""}</td><td>${s.devices}</td>
       <td>${s.offline ? `<span class="status err">${s.offline}</span>${s.offline_since ? `<div class="small muted">since ${ago(s.offline_since)}</div>` : ""}` : `<span class="status ok">0</span>`}</td>
       <td>${s.updates ? `<span class="pill up-run">${s.updates}</span>` : "0"}</td>
-      <td class="small">${s.wifi_clients != null || s.wired_clients != null ? `${(s.wifi_clients || 0) + (s.wired_clients || 0)} <span class="muted">(${s.wifi_clients || 0} WiFi · ${s.wired_clients || 0} wired)</span>` : "—"}</td>
+      <td class="small">${s.wifi_clients != null || s.wired_clients != null ? `${(s.wifi_clients || 0) + (s.wired_clients || 0)} <span class="muted">(${s.wifi_clients || 0} WiFi${s.wired_clients == null ? "" : ` · ${s.wired_clients} wired`})</span>` : "—"}</td>
       <td>${pct(s.wan_uptime)}</td><td class="small">${esc(s.isp || "—")}</td></tr>
       ${uView.open === s.id ? `<tr class="u-detail"><td colspan="${tech ? 9 : 8}"><div id="uDev"><p class="small muted">Loading devices...</p></div></td></tr>` : ""}`).join("")
-      || `<tr><td colspan="9" class="muted">${x.sites.length ? "Nothing matches." : tech ? "No sites yet - sync, or check the API key." : "No UniFi sites are assigned to you yet."}</td></tr>`;
+      || `<tr><td colspan="9" class="muted">${x.sites.length ? "Nothing matches." : tech ? "No sites yet - sync, or check the API key." : "No sites are assigned to you yet."}</td></tr>`;
     if (uView.open && $("uDev")) loadUDevices(uView.open);
   };
   draw();
@@ -10810,12 +10816,14 @@ async function unifiPage() {
 }
 const uStatus = (d) => { const on = String(d.status || "").toLowerCase() === "online";
   return `<span class="small ${on ? "status ok" : "status err"}"><span class="dot ${on ? "on" : "off"}"></span>${esc(d.status || "unknown")}</span>${!on && d.offline_since ? `<div class="small muted">since ${ago(d.offline_since)}</div>` : ""}`; };
+const uLicense = (d) => !d.license ? "" : ` <span class="pill ${d.license === "expired" ? "up-failed" : "up-run"}">license ${d.license === "expired" ? "ended" : "ends"}${
+  d.license_until ? ` ${esc(new Date(d.license_until * 1000).toLocaleDateString())}` : d.license === "expired" ? "" : " soon"}</span>`;
 async function loadUDevices(key) {
   let r;
   try { r = await api(`/api/unifi/sites/${encodeURIComponent(key)}`); } catch (e) { if ($("uDev")) $("uDev").innerHTML = `<p class="status err small">${esc(e.message)}</p>`; return; }
   if (!$("uDev") || uView.open !== key) return;
   $("uDev").innerHTML = r.devices.length ? `<div class="table-wrap"><table><thead><tr><th>Device</th><th>Model</th><th>IP</th><th>Status</th><th>Firmware</th><th>Up since</th></tr></thead><tbody>
-    ${r.devices.map((d) => `<tr><td><b>${esc(d.name)}</b>${d.is_console ? ` <span class="pill">console</span>` : ""}<div class="small muted mono">${esc(fmtMac(d.mac))}</div></td>
+    ${r.devices.map((d) => `<tr><td><b>${esc(d.name)}</b>${d.is_console ? ` <span class="pill">console</span>` : ""}${uLicense(d)}<div class="small muted mono">${esc(fmtMac(d.mac))}</div></td>
       <td>${esc(d.model || d.shortname || "")}</td><td class="mono small">${esc(d.ip || "")}</td><td>${uStatus(d)}</td>
       <td class="small">${esc(d.version || "")}${d.update_available ? ` <span class="pill up-run" title="Update available">→ ${esc(d.update_available)}</span>` : ""}</td>
       <td class="small">${d.startup_time && String(d.status).toLowerCase() === "online" ? esc(new Date(d.startup_time).toLocaleString()) : ""}</td></tr>`).join("")}</tbody></table></div>`

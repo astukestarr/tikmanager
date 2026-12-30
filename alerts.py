@@ -50,7 +50,8 @@ KINDS = {   # kind -> (label, on by default, threshold name, default threshold)
     "memory": ("Router memory high (10-minute average)", False, "percent", 90),
     "temperature": ("Router too hot (3 readings in a row, 15 minutes)", False, "celsius", 70),
     "firmware": ("New RouterOS available for a router", False, None, None),
-    "unifi": ("UniFi / UISP site has offline devices (one alert per site)", True, "minutes", 10),
+    "unifi": ("UniFi / UISP / EnGenius site has offline devices (one alert per site)", True, "minutes", 10),
+    "net_license": ("EnGenius device licenses expired or ending soon (one alert per site)", True, None, None),
     "bgp": ("BGP peer drops 3 times in an hour, or is down (a configured BGP connection without an established session)", True, "minutes", 3),
     "ospf": ("OSPF neighbor drops 3 times in an hour, or is down (one that was connected is gone, or is stuck connecting)", True, "minutes", 3),
     "isp_outage": ("Possible ISP outage (several routers on the same ISP lost that link or went offline together - Network > ISPs)", True, None, None),
@@ -388,6 +389,11 @@ class Alerts:
                 out.update(uni.conditions(k["unifi"].get("minutes") or 10))
             except Exception:  # noqa: BLE001 - UniFi trouble must not stop the other alerts
                 traceback.print_exc()
+        if k.get("net_license", {}).get("on") and uni:
+            try:
+                out.update(uni.license_conditions())
+            except Exception:  # noqa: BLE001 - as above
+                traceback.print_exc()
         ipam = getattr(self, "ipam", None)
         if ipam and (k.get("ipam_full", {}).get("on") or k.get("ipam_new", {}).get("on")):
             try:
@@ -411,12 +417,12 @@ class Alerts:
         base = (getattr(self.s, "public_url", "") or "").rstrip("/")
         if kind in ("ipam_full", "ipam_new"):
             return f"{base}/ipam"
-        return f"{base}/#router/{device_id}" if device_id else f"{base}/#unifi" if kind == "unifi" else f"{base}/#security"
+        return f"{base}/#router/{device_id}" if device_id else f"{base}/#unifi" if kind in ("unifi", "net_license") else f"{base}/#security"
 
     MAX_PLACES = 10
 
     def places(self, a) -> list:
-        """Where the router (or a UniFi / UISP site's offline devices) an alert is about stand, from IPAM's locations:
+        """Where the router (or a UniFi / UISP / EnGenius site's offline devices) an alert is about stand, from IPAM's locations:
         [{name, text, link}]. Never stops an alert going out: no placement, or trouble finding it, is just an empty list."""
         ipam, uni = getattr(self, "ipam", None), getattr(self, "unifi", None)
         if not ipam:

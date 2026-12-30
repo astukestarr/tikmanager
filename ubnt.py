@@ -19,6 +19,7 @@ Health per site: devices online / offline (and since when), firmware updates, pl
 clients, ISP, WAN uptime, internet issues). Alerts: one "site has offline devices" alert per site (alerts.py).
 The one change TikManager makes on UniFi: guest SSIDs (guest_ssid / guest_ssid_remove, for Router Wizard > Guest network)
 - a Wi-Fi broadcast on the MikroTik's guest VLAN, and a VLAN-only network for it if the site has none; nothing else.
+A third kind, "engenius" (EnGenius Cloud, read-only), is read by engenius.py and handled the same from there on.
 In dev mode the key "demo" returns sample data instead of calling Ubiquiti.
 """
 import base64
@@ -56,7 +57,7 @@ def plain(v, n=80):
     return re.sub(r"[\[\]()<>*_`#|~\\!]", " ", s).strip()
 
 
-KINDS = {"unifi": "UniFi", "uisp": "UISP"}
+KINDS = {"unifi": "UniFi", "uisp": "UISP", "engenius": "EnGenius"}
 
 
 def _host(url):
@@ -116,7 +117,8 @@ def public_in(obj, depth=0):
 
 # --- platform clients: each returns (sites, devices) in one shape ------------------------------------------------------------
 #   site:   {ext, name, internal, console, gateway_mac, type, stats}
-#   device: {ext, site_ext | None, host, mac, name, model, ip, status, version, update, is_console, startup}
+#   device: {ext, site_ext | None, host, mac, name, model, ip, status, version, update, is_console, startup,
+#            and where the platform says: kind (ap / switch / gateway / pdu / camera), license (expired / soon), license_until}
 
 class UnifiClient:
     def __init__(self, key, demo=False):
@@ -390,16 +392,18 @@ class Ubnt:
 
     def save(self, aid, kind, name, url, key, org_id, trust_cert=False):
         if kind not in KINDS:
-            raise ValueError("Pick UniFi or UISP.")
+            raise ValueError("Pick UniFi, UISP or EnGenius.")
         name = str(name or "").strip()[:80] or KINDS[kind]
         old = self.db.one("SELECT * FROM net_accounts WHERE id=?", (aid,)) if aid else None
         if aid and not old:
             raise ValueError("Connection not found.")
         sec = self._secret(old) if old else {}
+        if old and old["kind"] != kind and not key:   # a saved key only ever goes to the service it was saved for
+            raise ValueError(f"This connection was saved for {KINDS.get(old['kind'], old['kind'])} - paste the {KINDS[kind]} key to change its type.")
         if key:
             sec["key"] = str(key).strip()[:500]
         if not sec.get("key"):
-            raise ValueError("Paste the API key." if kind == "unifi" else "Paste the UISP API token.")
+            raise ValueError("Paste the UISP API token." if kind == "uisp" else "Paste the API key.")
         url = UispClient.check_url(url) if kind == "uisp" else None
         if old and not key and old["kind"] == "uisp" and _host(old["url"]) != _host(url):
             # the saved token only ever goes where it was saved for - not to a new address someone typed
@@ -428,20 +432,31 @@ class Ubnt:
         demo = self.s.dev and sec.get("key") == "demo"
         if a["kind"] == "unifi":
             return UnifiClient(sec.get("key") or "", demo)
+        if a["kind"] == "engenius":
+            from engenius import EngeniusClient   # (it uses this module's helpers)
+            return EngeniusClient(sec.get("key") or "", demo)
         return UispClient(a["url"] or "https://uisp.invalid", sec.get("key") or "", sec.get("pin"), demo)
 
     def test(self, aid):
         a = self.db.one("SELECT * FROM net_accounts WHERE id=?", (aid,))
         if not a:
             raise NetError("Connection not found.")
-        sites, devs = self.client(a).fetch()
-        return f"Connected: {len(sites)} sites, {len(devs)} devices."
+        cl = self.client(a)
+        sites, devs = cl.fetch()
+        return f"Connected: {len(sites)} sites, {len(devs)} devices{self._skipped(cl)}."
+
+    @staticmethod
+    def _skipped(client):
+        """Organizations an EnGenius key couldn't read - said, so a missing client isn't a mystery."""
+        s = getattr(client, "skipped", None) or []
+        return f" - no access to {len(s)} organization{'s' if len(s) != 1 else ''}: {', '.join(s[:5])}{' ...' if len(s) > 5 else ''}" if s else ""
 
     # sync
     def sync_account(self, a, who="schedule"):
         now = time.time()
         try:
-            sites, devs = self.client(a).fetch()
+            cl = self.client(a)
+            sites, devs = cl.fetch()
             from integrations import norm
             by_name = {norm(o["name"]): o["id"] for o in self.db.q("SELECT id, name FROM orgs WHERE active=1")}
             by_ip = {}   # routers' WAN / public addresses -> (client, router)
@@ -487,7 +502,7 @@ class Ubnt:
                     self.db.run("""INSERT INTO net_sites (account_id, name, internal, console, gateway_mac, type, org_id, stats, seen_at, wan_ip, matched,
                                    org_manual, id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", (*vals, key))
             for d in devs:
-                for k in ("ext", "site_ext", "host", "name", "model", "ip", "status", "version", "update", "startup"):
+                for k in ("ext", "site_ext", "host", "name", "model", "ip", "status", "version", "update", "startup", "kind", "license"):
                     d[k] = txt(d.get(k))
                 d["mac"] = macnorm(d.get("mac"))[:12]
                 if not d["ext"]:
@@ -496,17 +511,18 @@ class Ubnt:
                 prev = self.db.one("SELECT offline_since FROM net_devices WHERE id=?", (did,))
                 off = None if online(d["status"]) else ((prev or {}).get("offline_since") or now)
                 vals = (a["id"], f"{a['id']}:{d['site_ext']}" if d["site_ext"] else None, d["host"], d["mac"], d["name"], d["model"], d["ip"], d["status"],
-                        d["version"], d["update"], int(d["is_console"]), d["startup"], off, now)
+                        d["version"], d["update"], int(d["is_console"]), d["startup"], off, d["kind"], d["license"], d.get("license_until"), now)
                 if prev is not None:
                     self.db.run("""UPDATE net_devices SET account_id=?, site_key=?, host=?, mac=?, name=?, model=?, ip=?, status=?, version=?, update_available=?,
-                                   is_console=?, startup_time=?, offline_since=?, updated_at=? WHERE id=?""", (*vals, did))
+                                   is_console=?, startup_time=?, offline_since=?, dev_kind=?, license=?, license_until=?, updated_at=? WHERE id=?""", (*vals, did))
                 else:
                     self.db.run("""INSERT INTO net_devices (account_id, site_key, host, mac, name, model, ip, status, version, update_available, is_console,
-                                   startup_time, offline_since, updated_at, id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (*vals, did))
+                                   startup_time, offline_since, dev_kind, license, license_until, updated_at, id)
+                                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (*vals, did))
             # gone from the account for a day: drop them
             self.db.run("DELETE FROM net_devices WHERE account_id=? AND updated_at < ?", (a["id"], now - 86400))
             self.db.run("DELETE FROM net_sites WHERE account_id=? AND seen_at < ?", (a["id"], now - 86400))
-            last = {"ok": True, "at": now, "detail": f"{len(sites)} sites, {len(devs)} devices", "by": who}
+            last = {"ok": True, "at": now, "detail": f"{len(sites)} sites, {len(devs)} devices{self._skipped(cl)}", "by": who}
         except NetError as e:
             last = {"ok": False, "at": now, "detail": str(e), "by": who}
         except Exception as e:  # noqa: BLE001 - one broken connection must not stop the others
@@ -543,7 +559,7 @@ class Ubnt:
         rows = self.db.q(f"""SELECT s.*, o.name AS org, a.name AS account, a.kind, a.org_id AS account_org FROM net_sites s
                              JOIN net_accounts a ON a.id = s.account_id LEFT JOIN orgs o ON o.id = s.org_id WHERE {where}
                              ORDER BY o.name, s.name""", args)
-        devs = self.db.q("SELECT site_key, status, update_available, offline_since FROM net_devices WHERE site_key IS NOT NULL")
+        devs = self.db.q("SELECT site_key, status, update_available, offline_since, license FROM net_devices WHERE site_key IS NOT NULL")
         by = {}
         for d in devs:
             by.setdefault(d["site_key"], []).append(d)
@@ -556,6 +572,7 @@ class Ubnt:
                         "account": r["account"], "own_account": bool(r["account_org"]), "org_id": r["org_id"], "org": r["org"],
                         "devices": len(mine) if mine else st.get("total") or 0, "offline": len(off) if mine else st.get("offline") or 0,
                         "updates": sum(1 for d in mine if d["update_available"]) if mine else st.get("updates") or 0,
+                        "licenses": {k: n for k in ("expired", "soon") if (n := sum(1 for d in mine if d["license"] == k))},
                         "offline_since": min([d["offline_since"] for d in off if d["offline_since"]], default=None),
                         "wifi_clients": st.get("wifi_clients"), "wired_clients": st.get("wired_clients"), "isp": st.get("isp"),
                         "wan_uptime": st.get("wan_uptime"), "internet_issues": st.get("internet_issues") or 0, "address": st.get("address"),
@@ -565,8 +582,8 @@ class Ubnt:
         return out
 
     def devices(self, site_key):
-        return self.db.q("""SELECT id, name, model, mac, ip, status, version, update_available, is_console, startup_time, offline_since
-                            FROM net_devices WHERE site_key=? ORDER BY is_console DESC, name""", (site_key,))
+        return self.db.q("""SELECT id, name, model, mac, ip, status, version, update_available, is_console, startup_time, offline_since,
+                            dev_kind, license, license_until FROM net_devices WHERE site_key=? ORDER BY is_console DESC, name""", (site_key,))
 
     def offline_devices(self, site_id):
         """[(name, ip)] of the devices that are offline at a site (alerts.py says where they stand)."""
@@ -576,11 +593,11 @@ class Ubnt:
         """{mac: device} for the UniFi / UISP devices of one client's sites - what the network map tags and adds."""
         if not org_id:
             return {}
-        rows = self.db.q("""SELECT d.mac, d.name, d.model, d.ip, d.status, d.version, d.update_available, d.is_console, s.id AS site_id, s.name AS site,
+        rows = self.db.q("""SELECT d.mac, d.name, d.model, d.ip, d.status, d.version, d.update_available, d.is_console, d.dev_kind, s.id AS site_id, s.name AS site,
                             a.kind FROM net_devices d JOIN net_sites s ON s.id = d.site_key JOIN net_accounts a ON a.id = d.account_id
                             WHERE s.org_id = ? AND d.mac IS NOT NULL AND d.mac != ''""", (org_id,))
         # devices a multi-site console couldn't place on a site: still this client's when every site of that console is theirs
-        rows += self.db.q("""SELECT d.mac, d.name, d.model, d.ip, d.status, d.version, d.update_available, d.is_console, NULL AS site_id,
+        rows += self.db.q("""SELECT d.mac, d.name, d.model, d.ip, d.status, d.version, d.update_available, d.is_console, d.dev_kind, NULL AS site_id,
                              d.host AS site, a.kind FROM net_devices d JOIN net_accounts a ON a.id = d.account_id
                              WHERE d.site_key IS NULL AND d.mac IS NOT NULL AND d.mac != '' AND d.host IS NOT NULL
                                AND EXISTS (SELECT 1 FROM net_sites s WHERE s.account_id = d.account_id AND s.console = d.host AND s.org_id = ?)
@@ -588,7 +605,7 @@ class Ubnt:
                                                AND (s.org_id IS NULL OR s.org_id != ?))""", (org_id, org_id))
         return {r["mac"]: {"source": KINDS.get(r["kind"], r["kind"]), "platform": KINDS.get(r["kind"], r["kind"]), "name": r["name"], "model": r["model"],
                            "ip": r["ip"], "status": "online" if online(r["status"]) else (r["status"] or "offline"), "version": r["version"],
-                           "update": r["update_available"], "console": bool(r["is_console"]), "site": r["site"], "site_id": r["site_id"]} for r in rows}
+                           "update": r["update_available"], "console": bool(r["is_console"]), "kind": r["dev_kind"], "site": r["site"], "site_id": r["site_id"]} for r in rows}
 
     @staticmethod
     def _first_cidr(obj):
@@ -1039,10 +1056,25 @@ class Ubnt:
             if s["offline"] and s["offline_since"] and s["offline_since"] < limit:
                 names = [plain(d["name"]) for d in self.devices(s["id"]) if not online(d["status"])]
                 plat = KINDS.get(s["kind"], "")
-                where = plain(s["account"]) + (f" / console {plain(s['console'])}" if s["console"] else "")
+                where = plain(s["account"]) + (f" / {'organization' if s['kind'] == 'engenius' else 'console'} {plain(s['console'])}" if s["console"] else "")
                 more = " ..." if len(names) > 20 else ""
                 out[f"net:{s['id']}"] = ("unifi", None, s["org_id"], f"{plat} {plain(s['name'])}: {s['offline']} device{'s' if s['offline'] != 1 else ''} offline",
                                          f"{where}. Offline: {', '.join(names[:20])}{more}")
+        return out
+
+    def license_conditions(self):
+        """One alert per site with devices whose EnGenius license has ended or is about to (alerts.py)."""
+        out = {}
+        for s in self.sites():
+            if not s["licenses"]:
+                continue
+            lines = []
+            for d in sorted((d for d in self.devices(s["id"]) if d["license"]), key=lambda d: d["license_until"] or 0):
+                on = f" on {time.strftime('%Y-%m-%d', time.localtime(d['license_until']))}" if d["license_until"] else ""
+                lines.append(f"- {plain(d['name'])} ({plain(d['model'])}): {'license ended' if d['license'] == 'expired' else 'license ends'}{on}")
+            what = " and ".join(f"{s['licenses'][k]} {t}" for k, t in (("expired", "expired"), ("soon", "ending soon")) if s["licenses"].get(k))
+            out[f"netlic:{s['id']}"] = ("net_license", None, s["org_id"], f"{KINDS.get(s['kind'], '')} {plain(s['name'])}: device licenses - {what}",
+                                        "\n".join(lines[:20]) + ("\n..." if len(lines) > 20 else ""))
         return out
 
 

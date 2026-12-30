@@ -30,7 +30,7 @@ PERMS = [
     ("clients", "Clients", "Add and edit clients, invite client users, client Winbox / VPN access, View as a client"),
     ("techs", "Admin", "Technicians and roles: change people's roles, disable accounts, reset sign-in"),
     ("alerts", "Admin", "Alert settings, webhooks and log alert rules"),
-    ("integrations", "Admin", "Integrations: ConnectWise, IT Glue, email, UniFi / UISP, GitHub, IPinfo"),
+    ("integrations", "Admin", "Integrations: ConnectWise, IT Glue, email, UniFi / UISP / EnGenius, GitHub, IPinfo"),
     ("settings", "Admin", "Settings, branding, updates, off-site backup, WireGuard port, adoption command, messages to everyone"),
 ]
 PERM_IDS = [p[0] for p in PERMS]

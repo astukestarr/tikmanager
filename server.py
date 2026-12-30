@@ -4097,7 +4097,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"ok": True, "detail": integ.cw_test() if m.group(1) == "cw" else integ.itg_test()})
             except IntegrationError as e:
                 return self.json({"ok": False, "detail": str(e)})
-        if path == "/api/net/accounts":   # add / change a UniFi or UISP connection {id?, kind, name, url, key, org_id, trust_cert}
+        if path == "/api/net/accounts":   # add / change a UniFi, UISP or EnGenius connection {id?, kind, name, url, key, org_id, trust_cert}
             s = self.require(tech=True, admin=True)
             b = self.body()
             org = db.one("SELECT id, name FROM orgs WHERE id=?", (int(b.get("org_id") or 0),)) if b.get("org_id") else None
@@ -4108,7 +4108,7 @@ class Handler(BaseHTTPRequestHandler):
                                  str(b.get("key") or "").strip(), org["id"] if org else None, bool(b.get("trust_cert")))
             except (ValueError, NetError) as e:
                 raise HttpError(400, str(e)) from None
-            db.audit(s["email"], "UniFi / UISP connection saved", str(b.get("name") or b.get("kind")), self.client_ip(), org_id=org["id"] if org else None,
+            db.audit(s["email"], "UniFi / UISP / EnGenius connection saved", str(b.get("name") or b.get("kind")), self.client_ip(), org_id=org["id"] if org else None,
                      detail=f"{b.get('kind')}{' ' + str(b.get('url')) if b.get('url') else ''}, {'client ' + org['name'] if org else 'MSP account'}"
                             f"{', certificate pinned' if b.get('trust_cert') else ''}")
             threading.Thread(target=unifi.sync, args=(s["email"], aid), daemon=True, name="net-sync-now").start()
@@ -4120,7 +4120,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(404, "Connection not found.")
             if m.group(2) == "delete":
                 unifi.delete(a["id"])
-                db.audit(s["email"], "UniFi / UISP connection removed", a["name"], self.client_ip(), org_id=a["org_id"])
+                db.audit(s["email"], "UniFi / UISP / EnGenius connection removed", a["name"], self.client_ip(), org_id=a["org_id"])
                 return self.json({"ok": True})
             if m.group(2) == "test":
                 try:
@@ -4152,14 +4152,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(400, "This site comes from a client's own connection - everything in it belongs to that client.")
             if b.get("org_id") == "auto":   # back to automatic matching (public IP, then name) at the next sync
                 db.run("UPDATE net_sites SET org_manual=0, org_id=NULL, matched=NULL WHERE id=?", (site["id"],))   # decided afresh
-                db.audit(s["email"], "UniFi / UISP site set to automatic matching", site["name"], self.client_ip(), org_id=site["org_id"])
+                db.audit(s["email"], "UniFi / UISP / EnGenius site set to automatic matching", site["name"], self.client_ip(), org_id=site["org_id"])
                 threading.Thread(target=unifi.sync, args=(s["email"], site["account_id"]), daemon=True, name="net-sync-now").start()
                 return self.json({"ok": True})
             org = db.one("SELECT id, name FROM orgs WHERE id=?", (int(b.get("org_id") or 0),)) if b.get("org_id") else None
             if b.get("org_id") and not org:
                 raise HttpError(400, "Client not found.")
             db.run("UPDATE net_sites SET org_id=?, org_manual=1, matched=? WHERE id=?", (org["id"] if org else None, f"chosen by {s['email']}", site["id"]))
-            db.audit(s["email"], "UniFi / UISP site assigned", f"{site['name']} -> {org['name'] if org else 'no client'}", self.client_ip(),
+            db.audit(s["email"], "UniFi / UISP / EnGenius site assigned", f"{site['name']} -> {org['name'] if org else 'no client'}", self.client_ip(),
                      org_id=org["id"] if org else site["org_id"])
             return self.json({"ok": True})
         if path == "/api/integrations/cw/link":   # {cw_id, org_id} links; {cw_id} alone imports the company as a new client
